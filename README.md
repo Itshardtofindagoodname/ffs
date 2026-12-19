@@ -9,11 +9,11 @@ A fast, animated terminal, written in Rust.
 On Windows, run this in PowerShell. It downloads the latest installer, checks it and runs it. The same line updates ffs.
 
 ```powershell
-irm https://raw.githubusercontent.com/debarjunthakur/ffs/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.ps1 | iex
 ```
 
 For macOS get the `.dmg`, for Linux the `.deb`, `.AppImage` or `.tar.gz` from the
-[latest release](https://github.com/debarjunthakur/ffs/releases/latest). The installer for Windows is there too.
+[latest release](https://github.com/Itshardtofindagoodname/ffs/releases/latest). The installer for Windows is there too.
 
 The files are not signed yet. Windows shows "Windows protected your PC" for an installer you downloaded with a browser:
 choose "More info", then "Run anyway". On macOS, allow ffs under System Settings, Privacy & Security.
@@ -270,5 +270,5 @@ settings file.
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). Themes come from [aniterm](https://github.com/debarjunthakur/aniterm) and belong to their
+GPL-3.0-or-later, see [LICENSE](LICENSE). Themes come from [aniterm](https://github.com/Itshardtofindagoodname/aniterm) and belong to their
 authors. Font licenses are in `assets/fonts`. `vendor/wgpu-hal` is wgpu-hal (MIT or Apache-2.0) with one line changed.

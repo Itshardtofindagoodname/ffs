@@ -1,10 +1,10 @@
 [package]
 name = "ffs"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "A fast, animated terminal"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/debarjunthakur/ffs"
+repository = "https://github.com/Itshardtofindagoodname/ffs"
 default-run = "ffs"
 
 [[bin]]
@@ -59,7 +59,7 @@ windows-core = "0.62"
 winresource = "0.1"
 
 [package.metadata.deb]
-maintainer = "debarjunthakur <debarjunthakur@users.noreply.github.com>"
+maintainer = "Itshardtofindagoodname <debarjunthakur020@gmail.com>"
 section = "utils"
 depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libxcursor1, libxi6, libvulkan1 | libgl1"
 assets = [

@@ -5,8 +5,8 @@
 AppId={{6B1B0E0B-7C53-4C0E-9C0E-2F6C5A0F1D7A}
 AppName=ffs
 AppVersion={#Version}
-AppPublisher=debarjunthakur
-AppPublisherURL=https://github.com/debarjunthakur/ffs
+AppPublisher=Itshardtofindagoodname
+AppPublisherURL=https://github.com/Itshardtofindagoodname/ffs
 DefaultDirName={autopf}\ffs
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes

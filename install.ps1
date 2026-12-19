@@ -1,11 +1,11 @@
 # Installs the latest ffs, or updates it:
-#   irm https://raw.githubusercontent.com/debarjunthakur/ffs/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.ps1 | iex
 
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $release = 'https://github.com/debarjunthakur/ffs/releases/latest/download'
+    $release = 'https://github.com/Itshardtofindagoodname/ffs/releases/latest/download'
     $folder = Join-Path ([IO.Path]::GetTempPath()) "ffs-$([guid]::NewGuid())"
     [void](New-Item -ItemType Directory $folder)
     try {
