@@ -334,4 +334,55 @@ mod tests {
         }
         assert_eq!((screen(&term), term.history_size()), before);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn typing_works_after_a_pane_was_narrower_than_the_prompt() {
+        let [wide, narrow] = [100, 18].map(|cols| GridSize { cols, lines: 20 });
+        let cell = |g: GridSize| WindowSize {
+            num_lines: g.lines as u16,
+            num_cols: g.cols as u16,
+            cell_width: 10,
+            cell_height: 20,
+        };
+        // The profile of whoever runs this must not matter.
+        let config = Config {
+            shell: Some(crate::config::Shell { program: "powershell".into(), args: vec!["-NoProfile".into()] }),
+            ..Config::default()
+        };
+        let mut launch = Launch::new(&config);
+        launch.env.remove("FFS_SETTINGS");
+        let options = tty::Options {
+            shell: Some(tty::Shell::new(launch.program, launch.args)),
+            working_directory: Some(std::env::temp_dir()),
+            env: launch.env,
+            escape_args: true,
+            ..Default::default()
+        };
+        let term = Arc::new(FairMutex::new(Term::new(TermConfig::default(), &wide, VoidListener)));
+        let blocks = Arc::new(Mutex::new(Blocks::default()));
+        let marked = blocks.clone();
+        let on_mark = move |mark: Mark, term: &mut Term<VoidListener>| {
+            lock(&marked).apply(&mark, term);
+        };
+        let source = pty::Source::Shell(tty::new(&options, cell(wide), 0).unwrap());
+        let shell = pty::spawn(source, term.clone(), VoidListener, on_mark, || {}).unwrap();
+        let wait = |what: &dyn Fn() -> bool| {
+            let start = std::time::Instant::now();
+            while !what() && start.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(what(), "{:#?}", screen(&term.lock()));
+        };
+        let shows = |text: &str| screen(&term.lock()).concat().contains(text);
+        wait(&|| lock(&blocks).at_prompt());
+        for (size, typed) in [(narrow, "PS> q"), (wide, "PS> qq")] {
+            resize_like_conpty(&mut term.lock(), size);
+            shell.send(Msg::Resize(cell(size)));
+            std::thread::sleep(Duration::from_millis(500));
+            shell.send(Msg::Input(b"q".to_vec()));
+            wait(&|| shows(typed));
+        }
+        shell.send(Msg::Stop);
+    }
 }

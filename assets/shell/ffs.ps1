@@ -1,7 +1,14 @@
 # ffs shell integration for PowerShell (OSC 133 and 7).
 
 if ($global:FfsShell) { return }
-$global:FfsShell = @{ Prompt = $function:prompt; ReadLine = $function:PSConsoleHostReadLine; Ran = $false }
+$global:FfsShell = @{ Prompt = $function:prompt; ReadLine = $function:PSConsoleHostReadLine; Ran = $false; Settings = $env:FFS_SETTINGS }
+Remove-Item Env:\FFS_SETTINGS -ErrorAction Ignore
+
+# Whether ffs hides the prompt above a box of its own. Read each time, the setting may change.
+function global:Test-FfsBox {
+    $file = $global:FfsShell.Settings
+    -not ($file -and [IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -match '(?m)^\s*input\s*=\s*["'']inline')
+}
 
 function global:prompt {
     # Must be read first.
@@ -22,7 +29,8 @@ function global:prompt {
     if (-not $ok) { Write-Error 'ffs' -ErrorAction Ignore }
     $text = (& $ffs.Prompt) -join ''
     $global:LASTEXITCODE = $code
-    if (-not $text) { $text = 'PS>' }
+    # PSReadLine loses its place for good when a prompt wraps in a narrow pane, and then types over it.
+    if (-not $text -or (Test-FfsBox)) { $text = 'PS> ' }
     $ffs.Lines = $text.Split("`n").Count - 1
     "$text$([char]27)]133;B$([char]7)"
 }

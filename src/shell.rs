@@ -52,6 +52,9 @@ impl Launch {
                 let file = path("ffs.ps1").replace('\'', "''");
                 let load = format!(". ([ScriptBlock]::Create([IO.File]::ReadAllText('{file}')))");
                 self.args.extend(["-NoExit".into(), "-Command".into(), load]);
+                if let Some(settings) = Config::path() {
+                    self.env.insert("FFS_SETTINGS".into(), settings.to_string_lossy().into_owned());
+                }
                 self.marked = true;
             }
             "bash" => {
