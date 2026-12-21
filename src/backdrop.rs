@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn every_backdrop_shows_something_but_not_everywhere_the_same() {
-        let theme = Theme::find("ffs").unwrap();
+        let theme = Theme::find("ffs-dark").unwrap();
         for name in NAMES {
             let picture = paint(name, theme).unwrap();
             let alphas = || picture.pixels().map(|p| p[3]);

@@ -122,7 +122,7 @@ pub struct Named {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            theme: "ffs".into(),
+            theme: "ffs-light".into(),
             input: Input::Bottom,
             scrollback: 10_000,
             padding: 24.0,
@@ -180,12 +180,14 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let config: Self = toml::from_str(text).map_err(|e| {
+        let mut config: Self = toml::from_str(text).map_err(|e| {
             let line = e.span().map_or(1, |s| text[..s.start].matches('\n').count() + 1);
             format!("ffs.toml line {line}: {}", e.message())
         })?;
-        if Theme::find(&config.theme).is_none() {
-            return Err(format!("ffs.toml: there is no theme named \"{}\"", config.theme));
+        match Theme::find(&config.theme) {
+            // An old name becomes the one in the list.
+            Some(theme) => config.theme = theme.name.into(),
+            None => return Err(format!("ffs.toml: there is no theme named \"{}\"", config.theme)),
         }
         for (name, value, min, max) in [
             ("font.size", config.font.size, 6.0, 96.0),

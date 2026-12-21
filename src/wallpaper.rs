@@ -138,6 +138,6 @@ mod tests {
     #[test]
     fn a_missing_picture_is_reported() {
         let w = Wallpaper { image: "no/such.png".into(), ..Default::default() };
-        assert!(load(&w, Theme::find("ffs").unwrap()).unwrap_err().contains("such.png"));
+        assert!(load(&w, Theme::find("ffs-dark").unwrap()).unwrap_err().contains("such.png"));
     }
 }

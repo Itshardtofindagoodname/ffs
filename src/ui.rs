@@ -398,7 +398,7 @@ fn tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, hits
         let (active, hover) = (i == view.active, contains(rect, mouse));
         match look.style {
             TabStyle::Pill if active => {
-                let bg = if side { ui.pressed } else { theme.bg };
+                let bg = if side && ui.tab == theme.bg { ui.pressed } else { ui.tab };
                 frame.fade([x, y + 1.0, w, h], 6.0 * s, 2.0 * s, [0, 0, 0], 28);
                 frame.fill(rect, 6.0 * s, bg);
             }
@@ -418,7 +418,12 @@ fn tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, hits
         if hover && !active {
             frame.fill(rect, 6.0 * s, ui.hover);
         }
-        let color = if active || hover { theme.fg } else { ui.muted };
+        let (strong, weak) = if active && look.style == TabStyle::Pill {
+            (ui.on_tab, mix(ui.tab, ui.on_tab, 0.7))
+        } else {
+            (theme.fg, ui.muted)
+        };
+        let color = if active || hover { strong } else { weak };
         let font = if active { SemiBold } else { Medium };
         let room = w - extra(tab);
         let text_w = frame.label_width(&tab.label, font, 12.0 * s).min(room + u(2.0));
@@ -433,7 +438,7 @@ fn tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, hits
             frame.fill(close, 5.0 * s, ui.danger_bg);
         }
         if active || hover {
-            frame.icon(icon::CLOSE, close[0] + u(9.0), mid, 13.0 * s, if over { ui.danger } else { ui.muted });
+            frame.icon(icon::CLOSE, close[0] + u(9.0), mid, 13.0 * s, if over { ui.danger } else { weak });
         }
         hits.push((close, Action::CloseTab(i)));
     }

@@ -533,6 +533,11 @@ impl<'a> Frame<'a> {
         self.under.push(quad);
     }
 
+    /// Nothing shows through the window.
+    pub fn solid(&self) -> bool {
+        self.opacity == 1.0 && self.gpu.wallpaper.is_none()
+    }
+
     /// How much is below the text, for `raise`.
     pub fn below(&self) -> usize {
         self.under.len()

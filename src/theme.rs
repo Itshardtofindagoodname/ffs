@@ -23,6 +23,13 @@ pub struct Ui {
     pub alert: Rgb,
     pub danger: Rgb,
     pub danger_bg: Rgb,
+    /// Around the panels of a pane.
+    pub desk: Rgb,
+    /// The input box.
+    pub field: Rgb,
+    /// The tab in use.
+    pub tab: Rgb,
+    pub on_tab: Rgb,
 }
 
 pub fn mix(a: Rgb, b: Rgb, amount: f32) -> Rgb {
@@ -50,11 +57,7 @@ impl Theme {
 
     pub fn is_colorful(&self) -> bool {
         let (most, least) = (*self.bg.iter().max().unwrap_or(&0), *self.bg.iter().min().unwrap_or(&0));
-        if self.is_light() {
-            most - least > 24
-        } else {
-            most > 24 && least as f32 * 1.6 < most as f32 && self.name != "ffs"
-        }
+        if self.is_light() { most - least > 24 } else { most > 24 && least as f32 * 1.6 < most as f32 }
     }
 
     pub fn text_on(&self, bg: Rgb) -> Rgb {
@@ -64,7 +67,7 @@ impl Theme {
 
     pub fn ui(&self) -> Ui {
         let up = |amount| mix(self.bg, self.fg, amount);
-        Ui {
+        let flat = Ui {
             bar: up(0.05),
             raised: up(0.1),
             hover: up(0.16),
@@ -76,12 +79,29 @@ impl Theme {
             alert: self.ansi[3],
             danger: self.ansi[1],
             danger_bg: mix(self.bg, self.ansi[1], 0.25),
+            desk: self.bg,
+            field: self.bg,
+            tab: self.bg,
+            on_tab: self.fg,
+        };
+        // Ours are layered, the panels lie on a frame of another shade.
+        let ours = |bar, back, field| Ui { bar, back, field, desk: bar, tab: self.accent, on_tab: self.bg, ..flat };
+        match self.name {
+            "ffs-dark" => ours([16, 16, 15], [22, 22, 21], [38, 37, 35]),
+            "ffs-light" => Ui {
+                raised: [217, 215, 208],
+                hover: [208, 205, 198],
+                pressed: [198, 195, 187],
+                line: [208, 205, 198],
+                ..ours([230, 228, 223], [240, 239, 235], [255, 255, 255])
+            },
+            _ => flat,
         }
     }
 
     pub fn find(name: &str) -> Option<&'static Theme> {
-        // The name of our dark theme before 1.0.
-        let name = if name == "ffsdark" { "ffs" } else { name };
+        // The names of our dark theme before 1.4.
+        let name = if matches!(name, "ffs" | "ffsdark") { "ffs-dark" } else { name };
         THEMES.iter().find(|t| t.name == name).or_else(|| crate::packs::themes().into_iter().find(|t| t.name == name))
     }
 
@@ -102,10 +122,10 @@ impl Theme {
 
 #[rustfmt::skip]
 pub static THEMES: &[Theme] = &[
-    Theme { name: "ffs", bg: [8, 22, 27], fg: [224, 234, 238], dim: [121, 144, 154], selection: [6, 69, 79], accent: [79, 230, 238],
-        ansi: [[39, 56, 63], [252, 122, 115], [112, 221, 132], [241, 201, 97], [129, 170, 247], [227, 143, 219], [79, 230, 238], [186, 198, 203]] },
-    Theme { name: "ffs-light", bg: [255, 255, 255], fg: [14, 34, 42], dim: [92, 115, 124], selection: [191, 235, 240], accent: [3, 110, 119],
-        ansi: [[14, 34, 42], [197, 30, 33], [29, 118, 53], [138, 96, 4], [40, 92, 194], [158, 45, 152], [3, 110, 119], [92, 115, 124]] },
+    Theme { name: "ffs-light", bg: [248, 247, 244], fg: [31, 30, 28], dim: [104, 102, 96], selection: [217, 214, 205], accent: [31, 30, 28],
+        ansi: [[31, 30, 28], [178, 52, 40], [60, 110, 47], [131, 92, 12], [50, 92, 156], [138, 61, 128], [34, 103, 106], [106, 103, 95]] },
+    Theme { name: "ffs-dark", bg: [27, 27, 26], fg: [230, 227, 220], dim: [146, 142, 135], selection: [64, 62, 58], accent: [242, 239, 232],
+        ansi: [[58, 57, 54], [232, 123, 111], [147, 197, 131], [224, 184, 99], [140, 175, 221], [204, 155, 198], [136, 194, 189], [201, 197, 188]] },
     Theme { name: "glass", bg: [26, 29, 36], fg: [243, 249, 255], dim: [124, 128, 135], selection: [63, 78, 97], accent: [158, 203, 255],
         ansi: [[65, 69, 75], [240, 124, 148], [130, 221, 156], [235, 207, 125], [140, 183, 255], [210, 161, 246], [110, 221, 233], [204, 209, 216]] },
     Theme { name: "glass-ocean", bg: [11, 34, 51], fg: [236, 249, 255], dim: [112, 131, 143], selection: [35, 83, 108], accent: [95, 208, 255],
@@ -286,7 +306,7 @@ mod tests {
 
     #[test]
     fn text_is_readable_on_colored_backgrounds() {
-        let t = Theme::find("ffs").unwrap();
+        let t = Theme::find("ffs-dark").unwrap();
         assert_eq!(t.text_on(t.ansi[4]), t.bg);
         assert_eq!(t.text_on(t.bg), t.fg);
         assert_eq!(t.text_on(t.selection), t.fg);
@@ -304,6 +324,19 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), THEMES.len());
+    }
+
+    #[test]
+    fn default_themes_are_carbon_and_off_white() {
+        for t in ["ffs-dark", "ffs-light"].map(|name| Theme::find(name).unwrap()) {
+            let ui = t.ui();
+            for c in [t.bg, t.fg, t.dim, t.selection, t.accent, ui.desk, ui.field] {
+                assert!(c.iter().max().unwrap() - c.iter().min().unwrap() < 20, "{}: {c:?} is a color", t.name);
+            }
+            assert!(contrast(ui.on_tab, ui.tab) > 7.0 && contrast(ui.muted, ui.bar) > 4.5, "{}: tabs", t.name);
+            assert!(contrast(t.fg, t.selection) > 7.0 && contrast(t.dim, t.bg) > 4.5, "{}: text", t.name);
+            assert!(t.ansi[1..7].iter().all(|c| contrast(*c, t.bg) > 4.5), "{}: ansi", t.name);
+        }
     }
 
     #[test]

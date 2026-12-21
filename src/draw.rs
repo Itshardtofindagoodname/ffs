@@ -115,7 +115,18 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
     let (colors, cell, grid) = (content.colors, frame.cell, term.grid());
     let default_bg = table_color(NamedColor::Background as usize, colors, theme);
     let own_bg = default_bg == theme.bg;
-    frame.base(area, if own_bg && !pane.active { ui.back } else { default_bg });
+    let panel = if own_bg && !pane.active { ui.back } else { default_bg };
+    match pane.boxes.filter(|_| ui.desk != theme.bg && frame.solid()) {
+        Some([output, input]) => {
+            let s = pane.scale;
+            frame.base(area, ui.desk);
+            for (rect, color) in [(output, panel), (input, if pane.active { ui.field } else { ui.back })] {
+                frame.pad([rect[0], rect[1] + 2.0 * s, rect[2], rect[3]], 10.0 * s, 8.0 * s, [0; 3], 0.16);
+                frame.pad(rect, 10.0 * s, 0.0, color, 1.0);
+            }
+        }
+        None => frame.base(area, panel),
+    }
     let cursor = content.cursor;
     let shape = pane.cursor.shown(cursor.shape).map(|shape| if pane.focused { shape } else { Shape::Outline });
     // Text on the cursor changes its color only while the cursor is really there.

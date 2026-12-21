@@ -1,37 +1,47 @@
 {
   "name": "defaultTheme",
   "dark": {
-    "bg": "#08161b",
-    "fg": "#e0eaee",
-    "dim": "#79909a",
-    "selection": "#06454f",
-    "accent": "#4fe6ee",
+    "bg": "#1b1b1a",
+    "fg": "#e6e3dc",
+    "dim": "#928e87",
+    "selection": "#403e3a",
+    "accent": "#f2efe8",
+    "layers": {
+      "frame": "#10100f",
+      "panel": "#1b1b1a",
+      "input": "#262523"
+    },
     "ansi": {
-      "black": "#27383f",
-      "red": "#fc7a73",
-      "green": "#70dd84",
-      "yellow": "#f1c961",
-      "blue": "#81aaf7",
-      "magenta": "#e38fdb",
-      "cyan": "#4fe6ee",
-      "white": "#bac6cb"
+      "black": "#3a3936",
+      "red": "#e87b6f",
+      "green": "#93c583",
+      "yellow": "#e0b863",
+      "blue": "#8cafdd",
+      "magenta": "#cc9bc6",
+      "cyan": "#88c2bd",
+      "white": "#c9c5bc"
     }
   },
   "light": {
-    "bg": "#ffffff",
-    "fg": "#0e222a",
-    "dim": "#5c737c",
-    "selection": "#bfebf0",
-    "accent": "#036e77",
+    "bg": "#f8f7f4",
+    "fg": "#1f1e1c",
+    "dim": "#686660",
+    "selection": "#d9d6cd",
+    "accent": "#1f1e1c",
+    "layers": {
+      "frame": "#e6e4df",
+      "panel": "#f8f7f4",
+      "input": "#ffffff"
+    },
     "ansi": {
-      "black": "#0e222a",
-      "red": "#c51e21",
-      "green": "#1d7635",
-      "yellow": "#8a6004",
-      "blue": "#285cc2",
-      "magenta": "#9e2d98",
-      "cyan": "#036e77",
-      "white": "#5c737c"
+      "black": "#1f1e1c",
+      "red": "#b23428",
+      "green": "#3c6e2f",
+      "yellow": "#835c0c",
+      "blue": "#325c9c",
+      "magenta": "#8a3d80",
+      "cyan": "#22676a",
+      "white": "#6a675f"
     }
   }
 }

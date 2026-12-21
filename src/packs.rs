@@ -293,7 +293,8 @@ pub fn install(bytes: &[u8]) -> Result<String, String> {
     let others = || loaded.packs.iter().filter(|p| p.name != pack.name);
     for theme in &pack.themes {
         let taken = others().flat_map(|p| &p.themes).copied().chain(THEMES.iter()).any(|t| t.name == theme.name);
-        if taken {
+        // Our dark theme had these names, they still lead to it.
+        if taken || matches!(theme.name, "ffs" | "ffsdark") {
             return Err(wrong(format!("there already is a theme named {}", theme.name)));
         }
     }

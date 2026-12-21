@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="public/ffs-light.svg">
+  <img src="public/ffs.svg" width="96" height="96" alt="The ffs logo, a winking face">
+</picture>
+
 # ffs
 
 A fast, animated terminal, written in Rust.
@@ -339,7 +344,7 @@ Ctrl+, opens the panel. The same settings work from any shell: `ffs typing blur`
 Changes apply when you save it. The defaults:
 
 ```toml
-theme = "ffs"            # or "ffs-light", "crimson", "espresso", "mint", "glass" and 82 more
+theme = "ffs-light"      # or "ffs-dark", "crimson", "espresso", "mint", "glass" and 82 more
 input = "bottom"         # or "inline"
 scrollback = 10000
 padding = 24

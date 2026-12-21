@@ -140,6 +140,7 @@ impl Setting {
             Kind::Font if value == "default" => "".into(),
             Picture if matches!(value, "off" | "none") => "".into(),
             Kind::Font | Picture => value.into(),
+            Kind::Theme if Theme::find(value).is_some() => value.into(),
             _ if choices.iter().any(|c| c == value) => value.into(),
             _ => return Err(format!("{} cannot be \"{value}\". Choose one of: {}", self.name, choices.join(", "))),
         };
@@ -1055,7 +1056,7 @@ mod tests {
     #[test]
     fn wrong_values_change_nothing() {
         for (name, value, want) in [
-            ("theme", "nope", "Choose one of: ffs, ffs-light"),
+            ("theme", "nope", "Choose one of: ffs-light, ffs-dark"),
             ("opacity", "5", "from 10 to 100"),
             ("speed", "nan", "from 0.25 to 4"),
             ("blur", "maybe", "on or off"),
@@ -1064,6 +1065,8 @@ mod tests {
             let e = set("", name, value).unwrap_err();
             assert!(e.contains(want), "{name} {value}: {e}");
         }
+        let old = Config::parse(&set("", "theme", "ffs").unwrap()).unwrap();
+        assert_eq!((old.theme.as_str(), Config::default().theme().name), ("ffs-dark", "ffs-light"));
         assert!(set("theme = \"nope\"", "opacity", "50").unwrap_err().contains("Nothing was changed"));
     }
 
