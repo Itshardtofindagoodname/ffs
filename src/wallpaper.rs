@@ -11,6 +11,15 @@ pub struct Wallpaper {
     pub image: String,
     pub style: Look,
     pub transparency: u8,
+    pub fit: Fit,
+    pub blur: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    Fill,
+    Whole,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -23,11 +32,14 @@ pub enum Look {
 
 impl Default for Wallpaper {
     fn default() -> Self {
-        Self { image: String::new(), style: Look::Image, transparency: 70 }
+        Self { image: String::new(), style: Look::Image, transparency: 70, fit: Fit::Fill, blur: 0 }
     }
 }
 
 pub fn load(wallpaper: &Wallpaper, theme: &Theme) -> Result<RgbaImage, String> {
+    if let Some(picture) = crate::backdrop::paint(&wallpaper.image, theme) {
+        return Ok(finish(DynamicImage::from(picture), wallpaper, theme));
+    }
     let path = match wallpaper.image.strip_prefix('~').filter(|rest| rest.starts_with(['/', '\\'])) {
         _ if wallpaper.image == "desktop" => {
             crate::platform::desktop_picture().ok_or("The desktop has no picture that ffs can find.")?
@@ -38,14 +50,25 @@ pub fn load(wallpaper: &Wallpaper, theme: &Theme) -> Result<RgbaImage, String> {
     let problem = |e: &dyn std::fmt::Display| format!("Wallpaper {}: {e}", path.display());
     let reader = image::ImageReader::open(&path).and_then(|r| r.with_guessed_format()).map_err(|e| problem(&e))?;
     let picture = reader.decode().map_err(|e| problem(&e))?;
-    Ok(match wallpaper.style {
+    Ok(finish(picture, wallpaper, theme))
+}
+
+fn finish(picture: DynamicImage, wallpaper: &Wallpaper, theme: &Theme) -> RgbaImage {
+    let picture = if wallpaper.blur > 0 {
+        // Small pictures blur faster, and nobody can tell.
+        let small = picture.resize(960, 960, FilterType::Triangle);
+        small.fast_blur(wallpaper.blur as f32 * 0.3)
+    } else {
+        picture
+    };
+    match wallpaper.style {
         Look::Image if picture.width().max(picture.height()) > 2560 => {
             picture.resize(2560, 2560, FilterType::Triangle).into_rgba8()
         }
         Look::Image => picture.into_rgba8(),
         Look::Ascii => ascii(&picture, None, theme.is_light()),
         Look::AsciiTheme => ascii(&picture, Some(theme.accent), theme.is_light()),
-    })
+    }
 }
 
 #[cfg(any(windows, target_os = "macos"))]

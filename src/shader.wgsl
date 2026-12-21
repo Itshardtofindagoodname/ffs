@@ -2,7 +2,7 @@ struct Quad {
     @location(0) rect: vec4<f32>,  // left, top, right, bottom in clip space
     @location(1) uv: vec4<f32>,    // the same corners in the atlas, 0 to 1
     @location(2) color: vec4<f32>,
-    @location(3) kind: u32,        // 0 solid, 1 tinted glyph, 2 colored glyph, 3 dust, 4 outline, 5 picture, 16 pack
+    @location(3) kind: u32,        // 0 solid, 1 tinted glyph, 2 colored glyph, 3 dust, 4 outline, 5 picture, 6 glass, 16 pack
     // px. solid: w, h, radius, soft edge. glyph: w, h, blur, split. picture: w, h, level
     @location(4) shape: vec4<f32>,
 };
@@ -85,9 +85,13 @@ fn soft_glyph(in: Pixel) -> vec4<f32> {
     return vec4<f32>(mixed, min(all, 1.0) * in.color.a);
 }
 
-fn coverage(p: vec2<f32>, shape: vec4<f32>) -> f32 {
+fn outside_by(p: vec2<f32>, shape: vec4<f32>) -> f32 {
     let q = abs(p) - shape.xy / 2.0 + shape.z;
-    let outside = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - shape.z;
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - shape.z;
+}
+
+fn coverage(p: vec2<f32>, shape: vec4<f32>) -> f32 {
+    let outside = outside_by(p, shape);
     if shape.w > 0.0 {
         return 1.0 - smoothstep(-shape.w, shape.w, outside);
     }
@@ -112,6 +116,15 @@ fn fragment(in: Pixel) -> @location(0) vec4<f32> {
             let outer = coverage(in.from_center, vec4<f32>(in.shape.xyz, 0.0));
             let inside = vec4<f32>(in.shape.xy - 2.0 * in.shape.w, max(in.shape.z - in.shape.w, 0.0), 0.0);
             return vec4<f32>(in.color.rgb, in.color.a * (outer - coverage(in.from_center, inside)));
+        }
+        case 6u: {
+            // Light comes from the top left and leaves at the bottom right.
+            let depth = -outside_by(in.from_center, in.shape);
+            let side = normalize(in.from_center / in.shape.xy + vec2<f32>(0.0001));
+            let facing = pow(abs(dot(side, normalize(vec2<f32>(0.45, 1.0)))), 2.0);
+            let sheen = 0.035 + 0.05 * clamp(0.5 - in.from_center.y / in.shape.y, 0.0, 1.0);
+            let rim = exp(-max(depth, 0.0) / in.shape.w) * (0.12 + 0.5 * facing);
+            return vec4<f32>(in.color.rgb, clamp(depth + 0.5, 0.0, 1.0) * (sheen + rim) * in.color.a);
         }
         default: { return vec4<f32>(texel.rgb, texel.a * in.color.a); }
     }

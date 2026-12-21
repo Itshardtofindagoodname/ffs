@@ -170,7 +170,6 @@ starship and the like.
 
 | keys | |
 |---|---|
-| Ctrl+Shift+Up, Ctrl+Shift+Down | previous, next command |
 | Ctrl+Shift+O | copy its output |
 | Ctrl+Shift+E, or click the bar next to it | fold its output |
 | Ctrl+Shift+R | type it again |
@@ -215,25 +214,58 @@ programs like vim.
 [animations]
 enabled = true          # follows the system setting by default
 speed = 1.0             # 0.25 to 4
-typing = "glitch"       # blink, particles, blur, spring, tracking, none
-backspace = "dissolve"  # blink, erase, particles, accelerate, blur, none
-completion = "scramble" # typeout, particles, snap, blur, none
-history = "wipe"        # blur, typeout, scramble, particles, none
+typing = "glitch"       # `ffs typing` lists them all, the same goes for the next three
+backspace = "dissolve"
+completion = "scramble"
+history = "wipe"
 submit = true           # fade the command on Enter
 reveal = true           # fade in output
 power = true            # sparks and cursor trail
 ```
 
-### Wallpaper and opacity
+### Cursor
+
+```toml
+cursor_blink = true
+
+[cursor]
+shape = "block"         # rounded, bar, underline, outline
+motion = "glide"        # jump, spring, stretch
+blink = "blink"         # fade, pulse
+glow = false
+```
+
+Programs like vim can still ask for another shape.
+
+### Tabs
+
+```toml
+[tabs]
+place = "top"           # bottom, left
+style = "pill"          # line, block, plain
+label = "shell"         # folder, both
+width = "fit"           # equal
+```
+
+### Glass
+
+The themes that start with `glass` show what is behind the window, frosted, with light on the edges of the panes. They
+look best over a colorful desktop, or with a background of their own: `ffs theme glass-ocean`, `ffs wallpaper aurora`.
+Lower `opacity` to see more. The blur needs Windows 11 or macOS, on Linux it depends on the desktop.
+
+### Background and opacity
 
 ```toml
 opacity = 85            # 10 to 100
 blur = true
 
 [wallpaper]
-image = "~/Pictures/hills.jpg"   # or "desktop" (Windows)
+image = "~/Pictures/hills.jpg"   # or "desktop" (Windows), or painted by ffs in the colors of the theme:
+                                 # aurora, gradient, haze, waves, stars, grid, dots, rain
 style = "image"                  # or "ascii", "ascii-theme"
 transparency = 70
+fit = "fill"                     # or "whole"
+blur = 0                         # to 100
 ```
 
 ## Packs
@@ -273,7 +305,7 @@ Ctrl+, opens the panel. The same settings work from any shell: `ffs typing blur`
 Changes apply when you save it. The defaults:
 
 ```toml
-theme = "ffs"            # or "ffs-light", "crimson", "espresso", "mint" and 75 more
+theme = "ffs"            # or "ffs-light", "crimson", "espresso", "mint", "glass" and 82 more
 input = "bottom"         # or "inline"
 scrollback = 10000
 padding = 24
@@ -285,7 +317,8 @@ shell_integration = true
 suggestions = "ghost"   # keycap, off
 
 [font]
-family = ""             # any installed monospace font
+family = ""             # any installed monospace font, or one of ffs: JetBrains Mono, IBM Plex Mono,
+                        # Source Code Pro, Fira Mono, DM Mono, Space Mono, Courier Prime, VT323
 size = 13
 line_height = 1.7
 

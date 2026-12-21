@@ -22,13 +22,23 @@ pub enum Style {
     Typeout,
     Snap,
     Wipe,
+    Fade,
+    Drop,
+    Rise,
+    Slide,
+    Zoom,
+    Wave,
+    Bounce,
+    Neon,
+    Matrix,
     Pack(&'static str),
 }
 
 use Style::*;
 
-const OWN: [Style; 14] = [
+const OWN: [Style; 23] = [
     None, Glitch, Blink, Particles, Blur, Spring, Tracking, Dissolve, Erase, Accelerate, Scramble, Typeout, Snap, Wipe,
+    Fade, Drop, Rise, Slide, Zoom, Wave, Bounce, Neon, Matrix,
 ];
 
 impl Style {
@@ -59,10 +69,15 @@ impl Serialize for Style {
     }
 }
 
-pub const TYPING: &[Style] = &[Glitch, Blink, Particles, Blur, Spring, Tracking, None];
-pub const BACKSPACE: &[Style] = &[Dissolve, Blink, Erase, Particles, Accelerate, Blur, None];
-pub const COMPLETION: &[Style] = &[Scramble, Typeout, Particles, Snap, Blur, None];
-pub const HISTORY: &[Style] = &[Wipe, Blur, Typeout, Scramble, Particles, None];
+pub const TYPING: &[Style] = &[
+    Glitch, Blink, Particles, Blur, Spring, Tracking, Fade, Drop, Rise, Slide, Zoom, Wave, Bounce, Neon, Matrix, None,
+];
+pub const BACKSPACE: &[Style] =
+    &[Dissolve, Blink, Erase, Particles, Accelerate, Blur, Fade, Drop, Rise, Slide, Zoom, Neon, Matrix, None];
+pub const COMPLETION: &[Style] =
+    &[Scramble, Typeout, Particles, Snap, Blur, Fade, Drop, Rise, Slide, Zoom, Wave, Neon, Matrix, None];
+pub const HISTORY: &[Style] =
+    &[Wipe, Blur, Typeout, Scramble, Particles, Fade, Drop, Rise, Slide, Zoom, Wave, Neon, Matrix, None];
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -636,6 +651,22 @@ impl Effect {
             Pack(name) => Motion { pack: Some((name, progress)), ..still },
             Erase => Motion { instead: Some('_'), ..still },
             Typeout => still,
+            Fade => Motion { alpha: progress, ..still },
+            Drop => Motion { dy: soft * if leaves { 1.1 } else { -1.1 }, alpha, ..still },
+            Rise => Motion { dy: soft * if leaves { -1.1 } else { 1.1 }, alpha, ..still },
+            Slide => Motion { dx: -soft * 1.8, alpha, ..still },
+            Zoom => Motion { scale: 1.0 + soft * 1.4, blur: soft * 2.0, alpha, ..still },
+            Wave => Motion { dy: -(progress * std::f32::consts::TAU).sin() * 0.45 * (1.0 - progress), alpha, ..still },
+            Bounce => {
+                let high = (progress * std::f32::consts::PI * 2.5).cos().abs() * (1.0 - progress);
+                Motion { dy: -high * 0.9, alpha, ..still }
+            }
+            Neon => Motion { flash: 1.0 - progress, blur: soft * 5.0, alpha, ..still },
+            Matrix => {
+                let digit = if hash(seed as f32, (progress * 14.0).floor()) < 0.5 { '0' } else { '1' };
+                let instead = (progress < 0.7).then_some(digit);
+                Motion { instead, flash: (1.0 - progress) * 0.9, dy: -soft * 0.5, alpha, ..still }
+            }
             _ => Motion { blur: soft * 6.0, scale: 1.0 + soft * 0.25, dy: soft * 0.2, alpha, ..still },
         }
     }
@@ -649,7 +680,7 @@ pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
-fn ease_in_out(t: f32) -> f32 {
+pub fn ease_in_out(t: f32) -> f32 {
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(3) / 2.0 }
 }
 

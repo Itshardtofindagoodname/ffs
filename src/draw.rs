@@ -9,10 +9,11 @@ use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 
 use crate::blocks::{self, Blocks, Row};
+use crate::cursor::{self, Cursor, Place, Shape};
 use crate::font::{PLAIN, UiFont, Variant};
 use crate::fx::{Effects, Light, Screen, Shown};
 use crate::gpu::{Frame, Rect, wide};
-use crate::theme::{Rgb, Theme, Ui};
+use crate::theme::{Rgb, Theme, Ui, mix};
 use crate::ui;
 
 pub fn table_color(i: usize, changed: &Colors, theme: &Theme) -> Rgb {
@@ -54,7 +55,10 @@ pub struct Pane<'a, T> {
     pub boxes: Option<[Rect; 2]>,
     pub active: bool,
     pub focused: bool,
-    pub cursor_on: bool,
+    /// How strong the cursor is, from its blinking.
+    pub cursor_alpha: f32,
+    pub cursor: &'a Cursor,
+    pub moves: &'a Place,
     pub preedit: &'a str,
     pub fx: &'a Effects,
     pub scale: f32,
@@ -79,9 +83,17 @@ pub fn boxes<T>(frame: &mut Frame, pane: &Pane<T>, hint: &Hint, theme: &Theme, u
     let Some([output, input]) = pane.boxes else { return };
     let (s, cell) = (pane.scale, frame.cell);
     let thin = s.round().max(1.0);
-    frame.outline(output, 10.0 * s, thin, ui.line);
+    if theme.is_glass() {
+        let light = if theme.is_light() { [255; 3] } else { mix([255; 3], theme.accent, 0.15) };
+        frame.glass(output, 14.0 * s, 2.0 * s, light);
+        frame.glass(input, 14.0 * s, 2.0 * s, light);
+    } else {
+        frame.outline(output, 10.0 * s, thin, ui.line);
+    }
     let (width, color) = if pane.active { ((1.5 * s).round(), theme.accent) } else { (thin, ui.line) };
-    frame.outline(input, 10.0 * s, width, color);
+    if !theme.is_glass() || pane.active {
+        frame.outline(input, if theme.is_glass() { 14.0 } else { 10.0 } * s, width, color);
+    }
     let y = input[1] + (ui::BOX_INSIDE * s).round();
     let mid = y + cell.h / 2.0;
     if let Hint::Running(_) = hint {
@@ -91,33 +103,23 @@ pub fn boxes<T>(frame: &mut Frame, pane: &Pane<T>, hint: &Hint, theme: &Theme, u
         frame.char('>', pane.at.0, y, color, Variant { bold: true, italic: false }, 1);
     }
     if let Hint::Muted(text) | Hint::Running(text) = hint {
-        let x = pane.at.0 + 2.0 * cell.w + if matches!(hint, Hint::Muted(_)) { cell.w * 1.5 } else { 0.0 };
+        let x = pane.at.0 + 2.0 * cell.w;
         let room = input[0] + input[2] - x - ui::BOX_SIDE * s;
         frame.label(text, (x, mid), UiFont::Medium, 13.0 * s, ui.muted, room);
     }
 }
 
 pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &Theme, ui: &Ui) {
-    let Pane { term, blocks, rows, area, at, .. } = *pane;
+    let Pane { term, rows, area, at, .. } = *pane;
     let content = term.renderable_content();
     let (colors, cell, grid) = (content.colors, frame.cell, term.grid());
     let default_bg = table_color(NamedColor::Background as usize, colors, theme);
     let own_bg = default_bg == theme.bg;
     frame.base(area, if own_bg && !pane.active { ui.back } else { default_bg });
-    let [left, _, width, _] = pane.boxes.map_or(area, |b| b[0]);
-    for row in rows {
-        if row.block.is_some() && row.block == blocks.selected {
-            frame.background([left + 1.0, at.1 + row.y, width - 2.0, cell.h], ui.raised);
-        }
-    }
-
     let cursor = content.cursor;
-    let shape = match cursor.shape {
-        CursorShape::Hidden => CursorShape::Hidden,
-        _ if !pane.focused => CursorShape::HollowBlock,
-        _ if !pane.cursor_on => CursorShape::Hidden,
-        shape => shape,
-    };
+    let shape = pane.cursor.shown(cursor.shape).map(|shape| if pane.focused { shape } else { Shape::Outline });
+    // Text on the cursor changes its color only while the cursor is really there.
+    let covers = matches!(shape, Some(Shape::Block | Shape::Rounded)) && pane.moves.there && pane.cursor_alpha > 0.5;
     let mut cursor_span = 1;
     let history = term.history_size();
     let mut moving = pane.fx.letters(history);
@@ -139,7 +141,7 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
             }
             if point == cursor.point {
                 cursor_span = span;
-                if shape == CursorShape::Block {
+                if covers {
                     fg = default_bg;
                 }
             }
@@ -176,6 +178,7 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
 
     let Some((mut x, y)) = pane.place(cursor.point.line.0, cursor.point.column.0 as f32, cell) else { return };
     let (h, t) = (cell.h, cell.stroke);
+    let still = x;
 
     for c in pane.preedit.chars() {
         let span = wide(c);
@@ -192,17 +195,11 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
     let (top, tall) = ((y + cell.baseline - cell.glyph_h).round(), (cell.glyph_h * 1.25).round());
     let w = cell.w * cursor_span as f32;
     let tint = table_color(NamedColor::Cursor as usize, colors, theme);
-    match shape {
-        CursorShape::Block => frame.background([x, top, w, tall], tint),
-        CursorShape::Underline => frame.fill([x, top + tall - 2.0 * t, w, 2.0 * t], 0.0, tint),
-        CursorShape::Beam => frame.fill([x, top, 2.0 * t, tall], 0.0, tint),
-        CursorShape::HollowBlock => {
-            for side in [[x, top, w, t], [x, top + tall - t, w, t], [x, top, t, tall], [x + w - t, top, t, tall]] {
-                frame.fill(side, 0.0, tint);
-            }
-        }
-        CursorShape::Hidden => {}
-    }
+    let Some(shape) = shape else { return };
+    let (x, y, extra) = if pane.active { (pane.moves.x, pane.moves.y, pane.moves.extra) } else { (still, y, 0.0) };
+    let top = top - pane.place(cursor.point.line.0, 0.0, cell).map_or(y, |p| p.1) + y;
+    let alpha = if pane.focused { pane.cursor_alpha } else { 1.0 };
+    cursor::draw(frame, pane.cursor, shape, [x, top, w + extra, tall], tint, alpha, pane.scale);
 }
 
 /// Marks what a search has found, and the link under the mouse.
@@ -246,7 +243,11 @@ pub fn suggestion<T: EventListener>(
     let cell = frame.cell;
     let Some((x, y)) = pane.place(cursor.point.line.0, cursor.point.column.0 as f32, cell) else { return };
     let grey = crate::theme::mix(theme.bg, theme.fg, 0.5);
-    let solid = pane.focused && pane.cursor_on && cursor.shape == CursorShape::Block;
+    let shape = pane.cursor.shown(cursor.shape);
+    let solid = pane.focused
+        && pane.moves.there
+        && pane.cursor_alpha > 0.5
+        && matches!(shape, Some(Shape::Block | Shape::Rounded));
     let mut at = 0;
     for (i, c) in text.chars().enumerate() {
         let span = wide(c) as usize;

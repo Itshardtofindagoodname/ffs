@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::EventListener;
-use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
+use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::term::{Term, TermMode};
@@ -46,7 +46,6 @@ pub struct Blocks {
     list: BTreeMap<u32, Block>,
     current: u32,
     phase: Phase,
-    pub selected: Option<u32>,
     kept: Vec<Text>,
     kept_until: Option<Instant>,
 }
@@ -325,35 +324,9 @@ impl Blocks {
         self.list.is_empty()
     }
 
-    pub fn jump<T: EventListener>(&mut self, term: &mut Term<T>, down: bool) {
-        let grid = term.grid();
-        let heads: Vec<(i32, u32)> = (grid.topmost_line().0..term.screen_lines() as i32)
-            .filter_map(|line| {
-                let (kind, id) = link(grid, Line(line))?;
-                is_head(grid, line, kind, id).then_some((line, id))
-            })
-            .collect();
-        let at = self.selected.and_then(|id| heads.iter().position(|h| h.1 == id));
-        let next = match (at, down) {
-            (None, false) => heads.len().checked_sub(if self.at_prompt() { 2 } else { 1 }),
-            (None, true) => None,
-            (Some(i), false) => Some(i.saturating_sub(1)),
-            (Some(i), true) => Some(i + 1),
-        };
-        let Some(&(line, id)) = next.and_then(|i| heads.get(i)) else {
-            self.selected = None;
-            return term.scroll_display(Scroll::Bottom);
-        };
-        self.selected = Some(id);
-        let offset = grid.display_offset() as i32;
-        let screen = term.screen_lines() as i32;
-        if !(-offset..screen - offset).contains(&line) {
-            term.scroll_display(Scroll::Delta((-line).clamp(0, term.history_size() as i32) - offset));
-        }
-    }
-
+    /// The last command that has ended.
     pub fn target(&self) -> Option<u32> {
-        self.selected.or_else(|| self.list.iter().rev().find(|(_, b)| b.took.is_some()).map(|(&id, _)| id))
+        self.list.iter().rev().find(|(_, b)| b.took.is_some()).map(|(&id, _)| id)
     }
 
     pub fn output<T: EventListener>(&self, term: &Term<T>, id: u32) -> Option<String> {
@@ -468,6 +441,7 @@ pub fn time(took: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::grid::Scroll;
     use alacritty_terminal::term::Config;
     use alacritty_terminal::vte::ansi::Processor;
 
@@ -634,22 +608,6 @@ mod tests {
             s.blocks.rows(&s.term).iter().filter(|r| r.head).map(|r| (r.line.0, r.block.unwrap())).collect();
         assert_eq!(heads, [(0, 1), (3, 2), (5, 3), (7, 4)]);
         assert_eq!(s.blocks.output(&s.term, 1).unwrap(), "out");
-    }
-
-    #[test]
-    fn jumping_goes_through_the_prompts() {
-        let mut s = Shell::new(20, 4);
-        for i in 0..10 {
-            s.run(&format!("cmd{i}"), "out\r\n", 0);
-        }
-        s.print("\x1b]133;A\x07$ \x1b]133;B\x07");
-        for want in [10, 9, 8] {
-            s.blocks.jump(&mut s.term, false);
-            assert_eq!(s.blocks.selected, Some(want));
-            assert!(s.blocks.rows(&s.term).iter().any(|r| r.head && r.block == Some(want)), "{want} is not visible");
-        }
-        s.blocks.jump(&mut s.term, true);
-        assert_eq!(s.blocks.target(), Some(9));
     }
 
     #[test]

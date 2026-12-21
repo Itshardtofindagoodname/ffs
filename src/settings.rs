@@ -4,13 +4,14 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 
 use crate::command::{self, Keys};
 use crate::config::{Config, Shell};
-use crate::font::PLAIN;
+use crate::cursor::{self, Motion, Moves};
 use crate::font::UiFont::{Medium, SemiBold};
+use crate::font::{PLAIN, Variant};
 use crate::fx::{self, Effects, Style};
 use crate::gpu::{Frame, Rect};
 use crate::packs;
 use crate::shell::{self, Found};
-use crate::theme::{THEMES, Theme};
+use crate::theme::{THEMES, Theme, mix};
 use crate::ui::{Action, contains, icon};
 use crate::update::{self, State};
 
@@ -37,18 +38,28 @@ const fn setting(name: &'static str, path: &'static [&'static str], label: &'sta
 
 use Kind::*;
 
-static SETTINGS: [Setting; 28] = [
+static SETTINGS: [Setting; 38] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("opacity", &["opacity"], "Opacity", Number(10.0, 100.0, 5.0, "%")),
-    setting("blur", &["blur"], "Blur what shows through", Switch),
+    setting("blur", &["blur"], "Blur", Switch),
     setting("font", &["font", "family"], "Font", Kind::Font),
     setting("size", &["font", "size"], "Text size", Number(6.0, 40.0, 1.0, " px")),
     setting("line-height", &["font", "line_height"], "Line height", Number(1.0, 2.5, 0.1, "×")),
     setting("padding", &["padding"], "Space around the text", Number(0.0, 60.0, 4.0, " px")),
-    setting("cursor-blink", &["cursor_blink"], "Blinking cursor", Switch),
+    setting("cursor", &["cursor", "shape"], "Shape", Choice(&["block", "rounded", "bar", "underline", "outline"])),
+    setting("cursor-motion", &["cursor", "motion"], "Movement", Choice(&["jump", "glide", "spring", "stretch"])),
+    setting("cursor-blink", &["cursor_blink"], "Blink", Switch),
+    setting("blink-style", &["cursor", "blink"], "Blink style", Choice(&["blink", "fade", "pulse"])),
+    setting("cursor-glow", &["cursor", "glow"], "Glow", Switch),
+    setting("tabs", &["tabs", "place"], "Position", Choice(&["top", "bottom", "left"])),
+    setting("tab-style", &["tabs", "style"], "Style", Choice(&["pill", "line", "block", "plain"])),
+    setting("tab-label", &["tabs", "label"], "Name", Choice(&["shell", "folder", "both"])),
+    setting("tab-width", &["tabs", "width"], "Width", Choice(&["fit", "equal"])),
     setting("wallpaper", &["wallpaper", "image"], "Picture", Picture),
     setting("wallpaper-style", &["wallpaper", "style"], "Show it as", Choice(&["image", "ascii", "ascii-theme"])),
+    setting("wallpaper-fit", &["wallpaper", "fit"], "Size", Choice(&["fill", "whole"])),
+    setting("wallpaper-blur", &["wallpaper", "blur"], "Blur", Number(0.0, 100.0, 5.0, "%")),
     setting("transparency", &["wallpaper", "transparency"], "Transparency", Number(0.0, 100.0, 5.0, "%")),
     setting("animations", &["animations", "enabled"], "Animations", Switch),
     setting("speed", &["animations", "speed"], "Speed", Number(0.25, 4.0, 0.25, "×")),
@@ -251,14 +262,17 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
         let now = setting.read(&Config::load()?);
         let choices = match setting.kind {
             Number(min, max, _, _) => format!("from {min} to {max}"),
-            Kind::Font => "any installed monospace font, or default".into(),
-            Picture => "a file, desktop, or off".into(),
+            Kind::Font => {
+                let ours: Vec<_> = crate::font::ours().collect();
+                format!("any installed monospace font, or {}", ours.join(", "))
+            }
+            Picture => format!("a file, or {}", pictures().join(", ")),
             _ => setting.choices().join(", "),
         };
         return Ok(format!("{} is {now}\nchoose: {choices}", setting.name));
     };
     let value = match setting.kind {
-        Picture if !matches!(value, "off" | "none" | "desktop") && !value.starts_with('~') => {
+        Picture if value != "none" && !pictures().contains(&value) && !value.starts_with('~') => {
             let path = std::path::absolute(value).map_err(|e| e.to_string())?;
             if !path.is_file() {
                 return Err(format!("There is no picture {}", path.display()));
@@ -285,19 +299,47 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
     Ok(done)
 }
 
-const PAGES: [&str; 7] = ["Look", "Text", "Wallpaper", "Motion", "Shell", "General", "Keys"];
-pub const GENERAL: usize = 5;
-const WIDTH: f32 = 400.0;
+/// The name of a page and what it is for.
+const PAGES: [(&str, &str); 10] = [
+    ("Themes", "Colors for the text and everything around it"),
+    ("Window", "How much shows through, and how much space there is"),
+    ("Tabs", "Where the tabs are and what they look like"),
+    ("Text", "Fonts, sizes and where you type"),
+    ("Cursor", "How it looks, moves and blinks"),
+    ("Background", "A picture behind the text"),
+    ("Motion", "What happens when text comes and goes"),
+    ("Shell", "What new tabs start"),
+    ("General", "Updates and how ffs behaves"),
+    ("Keyboard", "Every shortcut, and how to change it"),
+];
+const CURSOR: usize = 4;
+const MOTION: usize = 6;
+pub const GENERAL: usize = 8;
+
+const WIDTH: f32 = 640.0;
+const NAV: f32 = 148.0;
+/// Theme tiles in a row.
+const ACROSS: usize = 3;
 
 pub enum Row {
+    /// The title of a section.
+    Head(&'static str),
     Setting(&'static Setting, String),
-    Theme(&'static Theme, bool),
+    Themes(Vec<(&'static Theme, bool)>),
     Font(String, bool),
     Key(usize, String, bool),
     Shell(Found, bool),
     /// What is known about a new version, and what the button says.
     Update(String, &'static str),
+    /// Text in the font of the terminal, with the cursor.
+    Sample,
     Note(&'static str),
+}
+
+impl Row {
+    fn can_be_chosen(&self) -> bool {
+        !matches!(self, Row::Head(_) | Row::Note(_) | Row::Sample)
+    }
 }
 
 pub struct Panel {
@@ -305,11 +347,16 @@ pub struct Panel {
     pub first: usize,
     visible: usize,
     pub selected: usize,
+    /// In a row of themes.
+    pub column: usize,
+    /// The selection moved, and has to be seen.
+    reveal: bool,
     pub focused: bool,
     pub sliding: Option<(usize, Rect)>,
     pub capturing: Option<usize>,
     demos: [Effects; 4],
     demo_round: Option<u128>,
+    moves: Moves,
     opened: std::time::Instant,
     families: Vec<String>,
 }
@@ -320,20 +367,24 @@ impl Panel {
             page: 0,
             first: 0,
             visible: 1,
-            selected: 0,
+            selected: 1,
+            column: 0,
+            reveal: false,
             focused: true,
             sliding: None,
             capturing: None,
             demos: Default::default(),
             demo_round: None,
+            moves: Moves::default(),
             opened: std::time::Instant::now(),
             families: crate::font::families(),
         }
     }
 
+    /// Every page starts with a title, so the second row is the first to choose.
     pub fn show(&mut self, page: usize) {
-        (self.page, self.first, self.selected, self.capturing) = (page % PAGES.len(), 0, 0, None);
-        self.demo_round = None;
+        (self.page, self.first, self.selected, self.column) = (page % PAGES.len(), 0, 1, 0);
+        (self.capturing, self.demo_round) = (None, None);
     }
 
     pub fn pages(&self) -> usize {
@@ -341,67 +392,88 @@ impl Panel {
     }
 
     pub fn animating(&self, config: &Config) -> bool {
-        self.page == 3 && config.animations.on()
+        (self.page == MOTION && config.animations.on()) || self.page == CURSOR
     }
 
     pub fn rows(&self, config: &Config) -> Vec<Row> {
         let named = |names: &[&str]| -> Vec<Row> {
             names.iter().filter_map(|n| find(n)).map(|s| Row::Setting(s, s.read(config))).collect()
         };
+        let section = |title, rows: Vec<Row>| std::iter::once(Row::Head(title)).chain(rows);
         match self.page {
             0 => {
-                let themes = themes().map(|t| Row::Theme(t, std::ptr::eq(t, config.theme())));
-                named(&["opacity", "blur"]).into_iter().chain(themes).collect()
+                let group = |title, wanted: &dyn Fn(&Theme) -> bool| {
+                    let all: Vec<_> = themes().filter(|t| wanted(t)).collect();
+                    let tiles = all
+                        .chunks(ACROSS)
+                        .map(|line| Row::Themes(line.iter().map(|t| (*t, std::ptr::eq(*t, config.theme()))).collect()));
+                    section(title, tiles.collect()).collect::<Vec<_>>()
+                };
+                let mut rows = group("Glass", &|t| t.is_glass());
+                rows.extend(group("Colors", &|t| !t.is_glass() && t.is_colorful() && !t.is_light()));
+                rows.extend(group("Dark", &|t| !t.is_glass() && !t.is_colorful() && !t.is_light()));
+                rows.extend(group("Light", &|t| !t.is_glass() && t.is_light()));
+                rows
             }
             1 => {
-                let bundled = Row::Font("default".into(), config.font.family.is_empty());
-                let fonts = self.families.iter().map(|f| Row::Font(f.clone(), *f == config.font.family));
-                named(&["input", "size", "line-height", "padding", "cursor-blink"])
-                    .into_iter()
-                    .chain([bundled])
-                    .chain(fonts)
+                let glass = section("See-through", named(&["opacity", "blur"]));
+                glass.chain(section("Space", named(&["padding"]))).collect()
+            }
+            2 => {
+                let place = section("Layout", named(&["tabs", "tab-style"]));
+                place.chain(section("Names", named(&["tab-label", "tab-width"]))).collect()
+            }
+            3 => {
+                let ours = crate::font::ours().map(|f| {
+                    let on = if f == "default" { config.font.family.is_empty() } else { f == config.font.family };
+                    Row::Font(f.into(), on)
+                });
+                let theirs = self.families.iter().map(|f| Row::Font(f.clone(), *f == config.font.family));
+                let mut text = named(&["size", "line-height"]);
+                text.push(Row::Sample);
+                section("Size", text)
+                    .chain(section("Input", named(&["input", "suggestions"])))
+                    .chain(section("Fonts in ffs", ours.collect()))
+                    .chain(section("Fonts on this computer", theirs.collect()))
                     .collect()
             }
-            2 => named(&["wallpaper", "wallpaper-style", "transparency"]),
-            3 => named(&[
-                "animations",
-                "speed",
-                "typing",
-                "backspace",
-                "completion",
-                "history",
-                "submit",
-                "reveal",
-                "power",
-            ]),
-            4 => {
+            CURSOR => {
+                let mut look = named(&["cursor", "cursor-glow"]);
+                look.push(Row::Sample);
+                section("Shape", look)
+                    .chain(section("Movement", named(&["cursor-motion", "cursor-blink", "blink-style"])))
+                    .collect()
+            }
+            5 => section("Picture", named(&["wallpaper", "wallpaper-style", "wallpaper-fit"]))
+                .chain(section("Strength", named(&["transparency", "wallpaper-blur"])))
+                .collect(),
+            MOTION => section("All animations", named(&["animations", "speed"]))
+                .chain(section("Text", named(&["typing", "backspace", "completion", "history"])))
+                .chain(section("Extras", named(&["submit", "reveal", "power"])))
+                .collect(),
+            7 => {
                 let shells = shell::all(config).into_iter().map(|found| {
                     let on = found.is_default(config);
                     Row::Shell(found, on)
                 });
-                let mut rows: Vec<Row> = shells.collect();
-                rows.push(Row::Note("New tabs and windows start the marked one."));
-                rows.push(Row::Note("For one tab with another shell, use the arrow next to +."));
+                let mut rows: Vec<Row> = section("New tabs start", shells.collect()).collect();
+                rows.push(Row::Head("More"));
+                rows.push(Row::Note("The arrow next to + opens one tab with another shell."));
                 rows.push(Row::Note("Add your own under [[shells]] in ffs.toml, see the README."));
                 rows
             }
             GENERAL => {
-                let mut rows = vec![update_row()];
-                rows.extend(named(&[
-                    "updates",
-                    "background",
-                    "prewarm",
-                    "notifications",
-                    "suggestions",
-                    "recording",
-                    "scrollback",
-                ]));
-                rows.push(Row::Note("Drop a pack (.zip) here to add its themes and effects."));
-                rows
+                let mut updates = vec![update_row()];
+                updates.extend(named(&["updates"]));
+                section("Updates", updates)
+                    .chain(section("Start", named(&["background", "prewarm"])))
+                    .chain(section("Terminal", named(&["notifications", "scrollback", "recording"])))
+                    .chain([Row::Head("Packs"), Row::Note("Drop a pack (.zip) here to add its themes and effects.")])
+                    .collect()
             }
             _ => {
                 let key = |i| Row::Key(i, command::chord(i, &config.keys), self.capturing == Some(i));
-                let mut rows: Vec<Row> = (0..command::count()).map(key).collect();
+                let mut rows: Vec<Row> = section("Shortcuts", (0..command::count()).map(key).collect()).collect();
                 rows.push(Row::Note("Click one, then press the new keys. Backspace brings back the usual ones."));
                 rows
             }
@@ -409,16 +481,25 @@ impl Panel {
     }
 
     pub fn select(&mut self, down: bool, rows: &[Row]) {
-        let next =
-            if down { (self.selected + 1).min(rows.len().saturating_sub(1)) } else { self.selected.saturating_sub(1) };
-        if !matches!(rows.get(next), None | Some(Row::Note(_))) {
-            self.selected = next;
+        let next = if down {
+            (self.selected + 1..rows.len()).find(|&i| rows[i].can_be_chosen())
+        } else {
+            (0..self.selected.min(rows.len())).rev().find(|&i| rows[i].can_be_chosen())
+        };
+        self.selected = next.unwrap_or(self.selected);
+        // The title above it too.
+        if self.selected <= self.first {
+            self.first = self.selected.saturating_sub(1);
         }
-        if self.selected < self.first {
-            self.first = self.selected;
-        } else if self.selected >= self.first + self.visible {
-            self.first = self.selected + 1 - self.visible;
-        }
+        self.reveal = true;
+    }
+
+    /// To the next theme in the row. Returns false if this row is something else.
+    pub fn step(&mut self, right: bool, rows: &[Row]) -> bool {
+        let Some(Row::Themes(tiles)) = rows.get(self.selected) else { return false };
+        let last = tiles.len() - 1;
+        self.column = if right { (self.column + 1).min(last) } else { self.column.min(last).saturating_sub(1) };
+        true
     }
 
     pub fn scroll(&mut self, lines: i32, rows: usize) {
@@ -448,194 +529,309 @@ impl Panel {
         let (top, bottom) = (u(crate::ui::HEADER), frame.size.1 - u(crate::ui::STATUS));
         let w = u(WIDTH).min(frame.size.0 - u(24.0));
         let x = frame.size.0 - w;
-        frame.fade([x, top + u(6.0), w, bottom - top - u(12.0)], 0.0, 18.0 * s, [0; 3], 46);
+        frame.fade([x, top + u(6.0), w, bottom - top - u(12.0)], 0.0, 24.0 * s, [0; 3], 70);
         frame.fill([x, top, w, bottom - top], 0.0, theme.bg);
+        frame.fill([x, top, u(NAV), bottom - top], 0.0, ui.bar);
         frame.fill([x, top, 1.0, bottom - top], 0.0, ui.line);
         hits.push(([x, top, w, bottom - top], Action::Panel));
-        let (left, right) = (x + u(20.0), x + w - u(20.0));
 
-        frame.label("Settings", (left, top + u(28.0)), SemiBold, 15.0 * s, theme.fg, f32::MAX);
-        let close = [right - u(22.0), top + u(14.0), u(28.0), u(28.0)];
+        frame.label("Settings", (x + u(20.0), top + u(32.0)), SemiBold, 15.0 * s, theme.fg, f32::MAX);
+        let step = u(34.0).min((bottom - top - u(66.0)) / PAGES.len() as f32);
+        for (i, (name, _)) in PAGES.iter().enumerate() {
+            let rect = [x + u(10.0), top + u(58.0) + i as f32 * step, u(NAV - 20.0), step - u(4.0)];
+            let (on, hover) = (i == self.page, contains(rect, mouse));
+            if on || hover {
+                frame.fill(rect, 7.0 * s, if on { ui.pressed } else { ui.hover });
+            }
+            let color = if on || hover { theme.fg } else { ui.muted };
+            let font = if on { SemiBold } else { Medium };
+            frame.label(name, (rect[0] + u(10.0), rect[1] + rect[3] / 2.0), font, 13.0 * s, color, f32::MAX);
+            hits.push((rect, Action::Page(i)));
+        }
+
+        let (left, right) = (x + u(NAV + 22.0), x + w - u(22.0));
+        let (title, about) = PAGES[self.page];
+        frame.label(title, (left, top + u(32.0)), SemiBold, 18.0 * s, theme.fg, f32::MAX);
+        frame.label(about, (left, top + u(55.0)), Medium, 12.0 * s, ui.muted, right - left);
+        let close = [right - u(28.0), top + u(16.0), u(28.0), u(28.0)];
         let hover = contains(close, mouse);
         if hover {
             frame.fill(close, 8.0 * s, ui.hover);
         }
-        frame.icon(
-            icon::CLOSE,
-            close[0] + u(14.0),
-            close[1] + u(14.0),
-            16.0 * s,
-            if hover { theme.fg } else { ui.muted },
-        );
+        let color = if hover { theme.fg } else { ui.muted };
+        frame.icon(icon::CLOSE, close[0] + u(14.0), close[1] + u(14.0), 16.0 * s, color);
         hits.push((close, Action::ClosePanel));
-
-        let mut at = x + u(14.0);
-        for (i, name) in PAGES.iter().enumerate() {
-            let rect = [at, top + u(50.0), frame.label_width(name, Medium, 12.0 * s).ceil() + u(16.0), u(26.0)];
-            let (on, hover) = (i == self.page, contains(rect, mouse));
-            if on || hover {
-                frame.fill(rect, 8.0 * s, if on { ui.pressed } else { ui.hover });
-            }
-            let color = if on { theme.fg } else { ui.muted };
-            frame.label(name, (at + u(8.0), rect[1] + u(13.0)), Medium, 12.0 * s, color, f32::MAX);
-            hits.push((rect, Action::Page(i)));
-            at += rect[2] + u(2.0);
-        }
-        frame.fill([x, top + u(86.0), w, 1.0], 0.0, ui.line);
 
         self.play_demos(config);
         let rows = self.rows(config);
-        let mut y = top + u(94.0);
-        self.visible = 0;
-        for (i, row) in rows.iter().enumerate().skip(self.first) {
-            let chips = chips(frame, row, right - left, s);
-            let lines = chips.last().map_or(0.0, |c| c.1[1] + c.1[3]);
-            let h = match row {
-                Row::Setting(Setting { kind: Switch, .. }, _) => u(40.0),
-                Row::Setting(Setting { kind: Number(..), .. }, _) => u(56.0),
-                Row::Setting(..) => u(34.0) + lines + u(10.0),
-                Row::Theme(..) | Row::Font(..) | Row::Key(..) | Row::Shell(..) => u(34.0),
-                Row::Update(..) => u(44.0),
-                Row::Note(_) => u(40.0),
-            };
-            if y + h > bottom - u(8.0) {
-                break;
-            }
-            self.visible += 1;
-            let rect = [x + u(10.0), y, w - u(20.0), h];
-            let row_hover =
-                contains(rect, mouse) && matches!(row, Row::Theme(..) | Row::Font(..) | Row::Key(..) | Row::Shell(..));
-            if row_hover {
-                frame.fill([rect[0], y + 1.0, rect[2], h - 2.0], 8.0 * s, ui.bar);
-            }
-            if self.focused && self.selected == i {
-                frame.fill([rect[0] - u(4.0), y + u(8.0), u(3.0), h - u(16.0)], 1.5 * s, theme.accent);
-            }
-            let mid = y + if chips.is_empty() && !matches!(row, Row::Setting(Setting { kind: Number(..), .. }, _)) {
-                h / 2.0
-            } else {
-                u(18.0)
-            };
-            match row {
-                Row::Setting(setting, value) => {
-                    let end =
-                        frame.label(setting.label, (left, mid), Medium, 13.0 * s, theme.fg, right - left - u(60.0));
-                    match setting.kind {
-                        Switch => {
-                            let on = value == "on";
-                            let pill = [right - u(34.0), mid - u(10.0), u(34.0), u(20.0)];
-                            frame.fill(pill, 10.0 * s, if on { theme.accent } else { ui.pressed });
-                            let knob = if on { pill[0] + u(16.0) } else { pill[0] + u(2.0) };
-                            frame.fill(
-                                [knob, pill[1] + u(2.0), u(16.0), u(16.0)],
-                                8.0 * s,
-                                if on { ui.on_accent } else { theme.bg },
-                            );
-                            hits.push((rect, Action::Row(i, 0)));
-                        }
-                        Number(min, max, _, unit) => {
-                            let text = format!("{value}{unit}");
-                            let text_w = frame.label_width(&text, Medium, 12.0 * s);
-                            frame.label(&text, (right - text_w, mid), Medium, 12.0 * s, ui.muted, f32::MAX);
-                            let track = [left, y + u(38.0), right - left, u(4.0)];
-                            let part =
-                                ((value.parse::<f64>().unwrap_or(min) - min) / (max - min)).clamp(0.0, 1.0) as f32;
-                            frame.fill(track, 2.0 * s, ui.pressed);
-                            frame.fill([left, track[1], track[2] * part, track[3]], 2.0 * s, theme.accent);
-                            let knob = left + track[2] * part;
-                            frame.fill([knob - u(8.0), track[1] - u(6.0), u(16.0), u(16.0)], 8.0 * s, theme.accent);
-                            frame.fill([knob - u(4.0), track[1] - u(2.0), u(8.0), u(8.0)], 4.0 * s, ui.on_accent);
-                            hits.push(([left - u(8.0), y + u(28.0), track[2] + u(16.0), u(24.0)], Action::Slide(i)));
-                        }
-                        Kind::Style(_) => self.draw_demo(frame, setting.name, config, (end + u(12.0), mid, right), s),
-                        Picture if value != "off" && value != "desktop" => {
-                            let name = value.rsplit(['/', '\\']).next().unwrap_or_default();
-                            frame.label(name, (end + u(12.0), mid), Medium, 12.0 * s, ui.muted, right - end - u(12.0));
-                        }
-                        _ => {}
-                    }
-                }
-                Row::Theme(other, on) => {
-                    let swatch = [left, mid - u(10.0), u(52.0), u(20.0)];
-                    frame.fill([swatch[0] - 1.0, swatch[1] - 1.0, swatch[2] + 2.0, swatch[3] + 2.0], 7.0 * s, ui.line);
-                    frame.fill(swatch, 6.0 * s, other.bg);
-                    for (k, color) in
-                        [other.accent, other.ansi[1], other.ansi[2], other.ansi[4]].into_iter().enumerate()
-                    {
-                        frame.fill([left + u(7.0 + 10.0 * k as f32), mid - u(4.0), u(8.0), u(8.0)], 4.0 * s, color);
-                    }
-                    self.choice(frame, other.name, left + u(64.0), right, mid, *on, theme, s);
-                    hits.push((rect, Action::Row(i, 0)));
-                }
-                Row::Font(name, on) => {
-                    let name = if name == "default" { "Spline Sans Mono (comes with ffs)" } else { name };
-                    self.choice(frame, name, left, right, mid, *on, theme, s);
-                    hits.push((rect, Action::Row(i, 0)));
-                }
-                Row::Shell(found, on) => {
-                    self.choice(frame, &found.name, left, right, mid, *on, theme, s);
-                    hits.push((rect, Action::Row(i, 0)));
-                }
-                Row::Update(text, button) => {
-                    let mut end = right;
-                    if !button.is_empty() {
-                        let w = frame.label_width(button, Medium, 12.0 * s).ceil() + u(24.0);
-                        end -= w;
-                        let area = [end, mid - u(14.0), w, u(28.0)];
-                        let (bg, fg) = match () {
-                            _ if matches!(update::state(), State::Out(_)) => (theme.accent, ui.on_accent),
-                            _ if contains(area, mouse) => (ui.hover, theme.fg),
-                            _ => (ui.raised, theme.fg),
-                        };
-                        frame.fill(area, 8.0 * s, bg);
-                        frame.label(button, (end + u(12.0), mid), Medium, 12.0 * s, fg, f32::MAX);
-                        hits.push((area, Action::Row(i, 0)));
-                    }
-                    frame.label(text, (left, mid), Medium, 13.0 * s, theme.fg, end - left - u(8.0));
-                }
-                Row::Key(command, chord, waiting) => {
-                    let text = if *waiting { "Press keys..." } else { chord.as_str() };
-                    let text_w = frame.label_width(text, Medium, 12.0 * s).ceil();
-                    let key = [right - text_w - u(12.0), mid - u(11.0), text_w + u(12.0), u(22.0)];
-                    frame.fill(key, 5.0 * s, if *waiting { theme.accent } else { ui.raised });
-                    let color = if *waiting { ui.on_accent } else { ui.muted };
-                    frame.label(text, (key[0] + u(6.0), mid), Medium, 12.0 * s, color, f32::MAX);
-                    let room = key[0] - left - u(8.0);
-                    frame.label(command::name(*command), (left, mid), Medium, 13.0 * s, theme.fg, room);
-                    hits.push((rect, Action::Row(i, 0)));
-                }
-                Row::Note(text) => {
-                    frame.label(text, (left, mid), Medium, 11.0 * s, ui.muted, right - left);
-                }
-            }
-            for (k, (text, chip, on)) in chips.into_iter().enumerate() {
-                let chip = [left + chip[0], y + u(34.0) + chip[1], chip[2], chip[3]];
-                let hover = contains(chip, mouse);
-                let (bg, fg) = match () {
-                    _ if on => (theme.accent, ui.on_accent),
-                    _ if hover => (ui.hover, theme.fg),
-                    _ => (ui.raised, ui.muted),
-                };
-                frame.fill(chip, 7.0 * s, bg);
-                frame.label(&text, (chip[0] + u(9.0), chip[1] + u(12.0)), Medium, 12.0 * s, fg, f32::MAX);
-                hits.push((chip, Action::Row(i, k)));
-            }
-            y += h;
+        // Inside of the cards.
+        let (from, to) = (left + u(16.0), right - u(16.0));
+        let start = top + u(76.0);
+        let heights: Vec<f32> = rows.iter().map(|row| height(frame, row, to - from, right - left, s)).collect();
+        let fit = |first: usize| {
+            let room = bottom - u(10.0) - start;
+            let mut used = 0.0;
+            heights[first..].iter().take_while(|h| (used + **h <= room).then(|| used += **h).is_some()).count()
+        };
+        self.first = self.first.min(rows.len().saturating_sub(1));
+        self.visible = fit(self.first).max(1);
+        while std::mem::take(&mut self.reveal) && self.selected >= self.first + self.visible {
+            self.first += 1;
+            self.visible = fit(self.first).max(1);
+            self.reveal = true;
         }
-        if self.first + self.visible < rows.len() || self.first > 0 {
-            let track = bottom - top - u(102.0);
+
+        let last = (self.first + self.visible).min(rows.len());
+        let tops: Vec<f32> = heights[self.first..last]
+            .iter()
+            .scan(start, |y, h| {
+                *y += h;
+                Some(*y - h)
+            })
+            .collect();
+        let in_card = |i: usize| i < last && !matches!(rows[i], Row::Head(_) | Row::Themes(_));
+        for i in self.first..last {
+            let (row, y, h) = (&rows[i], tops[i - self.first], heights[i]);
+            if in_card(i) && (i == self.first || !in_card(i - 1)) {
+                let end = (i..last).take_while(|&k| in_card(k)).last().unwrap_or(i);
+                let tall = tops[end - self.first] + heights[end] - y;
+                frame.fill([left - 1.0, y - 1.0, right - left + 2.0, tall + 2.0], 11.0 * s, ui.line);
+                frame.fill([left, y, right - left, tall], 10.0 * s, mix(theme.bg, theme.fg, 0.035));
+            } else if in_card(i) {
+                frame.fill([from, y, to - from, 1.0], 0.0, ui.line);
+            }
+            let chosen = self.focused && self.selected == i;
+            if chosen && in_card(i) {
+                frame.fill([left + u(5.0), y + u(11.0), u(3.0), h - u(22.0)], 1.5 * s, theme.accent);
+            }
+            let space = Space { left, right, from, to, y, h, s, mouse };
+            self.draw_row(frame, config, i, row, &space, hits);
+        }
+        if last < rows.len() || self.first > 0 {
+            let track = bottom - start - u(10.0);
             let (size, at) = (self.visible as f32 / rows.len() as f32, self.first as f32 / rows.len() as f32);
-            frame.fill([x + w - u(6.0), top + u(94.0) + track * at, u(3.0), track * size], 1.5 * s, ui.pressed);
+            frame.fill([x + w - u(8.0), start + track * at, u(4.0), track * size], 2.0 * s, ui.pressed);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn choice(&self, frame: &mut Frame, name: &str, x: f32, right: f32, mid: f32, on: bool, theme: &Theme, s: f32) {
-        let font = if on { SemiBold } else { Medium };
-        frame.label(name, (x, mid), font, 13.0 * s, theme.fg, right - x - 20.0 * s);
-        if on {
-            frame.fill([right - 10.0 * s, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, theme.accent);
+    fn draw_row(
+        &mut self,
+        frame: &mut Frame,
+        config: &Config,
+        i: usize,
+        row: &Row,
+        space: &Space,
+        hits: &mut Vec<(Rect, Action)>,
+    ) {
+        let (theme, ui) = (config.theme(), config.theme().ui());
+        let Space { left, right, from, to, y, h, s, mouse } = *space;
+        let u = |v: f32| (v * s).round();
+        let mid = y + h / 2.0;
+        let whole = [left, y, right - left, h];
+        let hover = contains(whole, mouse);
+        if hover && matches!(row, Row::Font(..) | Row::Key(..) | Row::Shell(..)) {
+            frame.fill([left + u(6.0), y + u(3.0), right - left - u(12.0), h - u(6.0)], 7.0 * s, ui.hover);
         }
+        match row {
+            Row::Head(title) => {
+                frame.label(title, (left + u(2.0), y + h - u(14.0)), SemiBold, 12.0 * s, ui.muted, right - left);
+            }
+            Row::Setting(setting, value) => self.draw_setting(frame, config, i, (setting, value), space, hits),
+            Row::Themes(tiles) => {
+                let gap = u(10.0);
+                let w = (right - left - gap * (ACROSS - 1) as f32) / ACROSS as f32;
+                for (k, (other, on)) in tiles.iter().enumerate() {
+                    let tile = [left + k as f32 * (w + gap), y + 1.0, w, h - gap];
+                    let chosen = self.focused && self.selected == i && self.column.min(tiles.len() - 1) == k;
+                    self.draw_theme(frame, theme, other, *on, chosen || contains(tile, mouse), tile, s);
+                    hits.push((tile, Action::Row(i, k)));
+                }
+            }
+            Row::Font(family, on) => {
+                let name = if family == "default" { "Spline Sans Mono" } else { family };
+                let font = frame.fonts.sample(family);
+                let end = frame.label(name, (from, mid), font, 14.0 * s, theme.fg, (to - from) * 0.6);
+                let sample = "{ 0O 1lI } => 42";
+                let w = frame.label_width(sample, font, 13.0 * s);
+                if !*on && end + u(16.0) < to - w {
+                    frame.label(sample, (to - w, mid), font, 13.0 * s, theme.dim, f32::MAX);
+                }
+                mark_chosen(frame, *on, (to, mid), theme, s);
+                hits.push((whole, Action::Row(i, 0)));
+            }
+            Row::Shell(found, on) => {
+                let end = frame.label(&found.name, (from, mid), Medium, 13.0 * s, theme.fg, (to - from) * 0.5);
+                let command = found.shell.program.rsplit('/').next().unwrap_or_default();
+                frame.label(command, (end + u(10.0), mid), Medium, 12.0 * s, theme.dim, to - end - u(90.0));
+                mark_chosen(frame, *on, (to, mid), theme, s);
+                hits.push((whole, Action::Row(i, 0)));
+            }
+            Row::Update(text, button) => {
+                let mut end = to;
+                if !button.is_empty() {
+                    let w = frame.label_width(button, SemiBold, 12.0 * s).ceil() + u(28.0);
+                    end -= w;
+                    let area = [end, mid - u(15.0), w, u(30.0)];
+                    let (bg, fg) = match () {
+                        _ if matches!(update::state(), State::Out(_)) => (theme.accent, ui.on_accent),
+                        _ if contains(area, mouse) => (ui.hover, theme.fg),
+                        _ => (ui.raised, theme.fg),
+                    };
+                    frame.fill(area, 8.0 * s, bg);
+                    frame.label(button, (end + u(14.0), mid), SemiBold, 12.0 * s, fg, f32::MAX);
+                    hits.push((area, Action::Row(i, 0)));
+                }
+                frame.label(text, (from, mid), Medium, 13.0 * s, theme.fg, end - from - u(8.0));
+            }
+            Row::Key(command, chord, waiting) => {
+                let text = match chord.as_str() {
+                    _ if *waiting => "Press keys...",
+                    "" => "None",
+                    chord => chord,
+                };
+                let text_w = frame.label_width(text, Medium, 12.0 * s).ceil();
+                let key = [to - text_w - u(16.0), mid - u(12.0), text_w + u(16.0), u(24.0)];
+                frame.fill(key, 6.0 * s, if *waiting { theme.accent } else { ui.pressed });
+                let color = if *waiting { ui.on_accent } else { theme.fg };
+                frame.label(text, (key[0] + u(8.0), mid), Medium, 12.0 * s, color, f32::MAX);
+                let room = key[0] - from - u(8.0);
+                frame.label(command::name(*command), (from, mid), Medium, 13.0 * s, theme.fg, room);
+                hits.push((whole, Action::Row(i, 0)));
+            }
+            Row::Sample => self.draw_sample(frame, config, space),
+            Row::Note(text) => {
+                frame.label(text, (from, mid), Medium, 12.0 * s, ui.muted, to - from);
+            }
+        }
+    }
+
+    fn draw_setting(
+        &self,
+        frame: &mut Frame,
+        config: &Config,
+        i: usize,
+        (setting, value): (&'static Setting, &str),
+        space: &Space,
+        hits: &mut Vec<(Rect, Action)>,
+    ) {
+        let (theme, ui) = (config.theme(), config.theme().ui());
+        let Space { left, right, from, to, y, h, s, mouse } = *space;
+        let u = |v: f32| (v * s).round();
+        let (chips, beside) = chips(frame, setting, value, to - from, s);
+        let hint = hint(setting.name);
+        // The label, with a line below it that explains it.
+        let mid = y + u(23.0);
+        let end = frame.label(setting.label, (from, mid), Medium, 13.0 * s, theme.fg, (to - from) * 0.6);
+        if !hint.is_empty() {
+            let room = if beside { to - from - chips.iter().map(|c| c.1[2]).sum::<f32>() - u(24.0) } else { to - from };
+            let room = if matches!(setting.kind, Switch) { to - from - u(54.0) } else { room };
+            frame.label(hint, (from, mid + u(18.0)), Medium, 11.5 * s, ui.muted, room);
+        }
+        match setting.kind {
+            Switch => {
+                let (on, mid) = (value == "on", y + h / 2.0);
+                let pill = [to - u(38.0), mid - u(11.0), u(38.0), u(22.0)];
+                frame.fill(pill, 11.0 * s, if on { theme.accent } else { ui.pressed });
+                let knob = if on { pill[0] + u(18.0) } else { pill[0] + u(2.0) };
+                let color = if on { ui.on_accent } else { theme.fg };
+                frame.fill([knob, pill[1] + u(2.0), u(18.0), u(18.0)], 9.0 * s, color);
+                hits.push(([left, y, right - left, h], Action::Row(i, 0)));
+            }
+            Number(min, max, _, unit) => {
+                let text = format!("{value}{unit}");
+                let text_w = frame.label_width(&text, SemiBold, 12.0 * s);
+                frame.label(&text, (to - text_w, mid), SemiBold, 12.0 * s, theme.fg, f32::MAX);
+                let track = [from, y + h - u(18.0), to - from, u(4.0)];
+                let part = ((value.parse::<f64>().unwrap_or(min) - min) / (max - min)).clamp(0.0, 1.0) as f32;
+                frame.fill(track, 2.0 * s, ui.pressed);
+                frame.fill([from, track[1], track[2] * part, track[3]], 2.0 * s, theme.accent);
+                let knob = (from + track[2] * part).clamp(from + u(8.0), to - u(8.0));
+                frame.fade([knob - u(8.0), track[1] - u(5.0), u(16.0), u(16.0)], 8.0 * s, 2.0 * s, [0; 3], 60);
+                frame.fill([knob - u(8.0), track[1] - u(6.0), u(16.0), u(16.0)], 8.0 * s, theme.accent);
+                frame.fill([knob - u(3.0), track[1] - u(1.0), u(6.0), u(6.0)], 3.0 * s, ui.on_accent);
+                hits.push(([from - u(8.0), track[1] - u(10.0), track[2] + u(16.0), u(24.0)], Action::Slide(i)));
+            }
+            Kind::Style(_) => self.draw_demo(frame, setting.name, config, (end + u(12.0), mid, to), s),
+            Picture if !pictures().contains(&value) => {
+                let name = value.rsplit(['/', '\\']).next().unwrap_or_default();
+                let room = to - end - u(12.0);
+                let w = frame.label_width(name, Medium, 12.0 * s).min(room);
+                frame.label(name, (to - w, mid), Medium, 12.0 * s, ui.muted, room);
+            }
+            _ => {}
+        }
+        for (k, (text, chip, on)) in chips.into_iter().enumerate() {
+            let chip = [from + chip[0], y + chip[1], chip[2], chip[3]];
+            let (bg, fg) = match () {
+                _ if on => (theme.accent, ui.on_accent),
+                _ if contains(chip, mouse) => (ui.hover, theme.fg),
+                _ => (ui.raised, theme.fg),
+            };
+            frame.fill(chip, 7.0 * s, bg);
+            let font = if on { SemiBold } else { Medium };
+            let text_w = frame.label_width(&text, font, 12.0 * s);
+            let at = chip[0] + (chip[2] - text_w) / 2.0;
+            frame.label(&text, (at, chip[1] + chip[3] / 2.0), font, 12.0 * s, fg, f32::MAX);
+            hits.push((chip, Action::Row(i, k)));
+        }
+    }
+
+    /// A small terminal in the colors of a theme.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_theme(&self, frame: &mut Frame, theme: &Theme, other: &Theme, on: bool, near: bool, tile: Rect, s: f32) {
+        let u = |v: f32| (v * s).round();
+        let [x, y, w, h] = tile;
+        let edge = if on || near { theme.accent } else { theme.ui().pressed };
+        let thick = if on { u(2.0) } else { 1.0 };
+        frame.fill([x - thick, y - thick, w + 2.0 * thick, h + 2.0 * thick], 9.0 * s + thick, edge);
+        frame.fill(tile, 9.0 * s, other.bg);
+        if other.is_glass() {
+            frame.glass_above(tile, 9.0 * s, 2.0 * s, if other.is_light() { other.accent } else { [255; 3] });
+        }
+        frame.label(&pretty(other.name), (x + u(12.0), y + u(18.0)), SemiBold, 12.0 * s, other.fg, w - u(24.0));
+        let colors = [other.accent, other.ansi[1], other.ansi[2], other.ansi[3], other.ansi[4], other.ansi[5]];
+        for (k, color) in colors.into_iter().enumerate() {
+            let at = x + u(12.0) + k as f32 * u(15.0);
+            frame.fill([at, y + h - u(20.0), u(10.0), u(10.0)], 5.0 * s, color);
+        }
+    }
+
+    /// Types a command again and again, to show the font and the cursor.
+    fn draw_sample(&mut self, frame: &mut Frame, config: &Config, space: &Space) {
+        const TEXT: &str = "git commit -m \"0O 1lI => {}\"";
+        let (theme, cell) = (config.theme(), frame.cell);
+        let Space { from, to, y, h, s, .. } = *space;
+        let (x, top) = (from + cell.w * 2.0, (y + (h - cell.h) / 2.0).round());
+        let room = ((to - x) / cell.w) as usize;
+        let animated = self.page == CURSOR && config.animations.on();
+        let since = self.opened.elapsed();
+        let long = TEXT.len().min(room.saturating_sub(1));
+        // Typing, then a pause in which it blinks.
+        let step = (since.as_millis() / 130) as usize % (long + 26);
+        let typed = if animated { step.min(long) } else { long };
+        frame.char('>', from, top, theme.accent, Variant { bold: true, italic: false }, 1);
+        for (i, c) in TEXT.chars().take(typed).enumerate() {
+            let color = if i < 3 {
+                theme.accent
+            } else if i < 10 {
+                theme.fg
+            } else {
+                theme.ansi[2]
+            };
+            frame.char(c, x + i as f32 * cell.w, top, color, PLAIN, 1);
+        }
+        if self.page != CURSOR {
+            return;
+        }
+        let (look, speed) = (&config.cursor, config.animations.speed);
+        let motion = if animated { look.motion } else { Motion::Jump };
+        self.moves.go((x + typed as f32 * cell.w, top), motion, speed);
+        let place = self.moves.place(motion, speed);
+        let alpha = if config.cursor_blink && typed == long { look.alpha(since) } else { 1.0 };
+        let (up, tall) = ((cell.baseline - cell.glyph_h).round(), (cell.glyph_h * 1.25).round());
+        let area = [place.x, place.y + up, cell.w + place.extra, tall];
+        // The card is above what `cursor::draw` paints, so it is painted again on top.
+        cursor::draw_above(frame, look, area, theme.accent, alpha, s);
     }
 
     fn play_demos(&mut self, config: &Config) {
@@ -699,32 +895,122 @@ fn update_row() -> Row {
 
 const DEMO: [&str; 4] = ["hello world", "delete this", "Documents", "git status"];
 
-fn chips(frame: &Frame, row: &Row, width: f32, s: f32) -> Vec<(String, Rect, bool)> {
-    let Row::Setting(setting, value) = row else { return Vec::new() };
-    let choices: Vec<(String, bool)> = match setting.kind {
-        Kind::Style(_) | Choice(_) => setting.choices().into_iter().map(|c| (c.clone(), c == *value)).collect(),
-        Picture => vec![
-            ("off".into(), value == "off"),
-            ("desktop".into(), value == "desktop"),
-            ("choose a file...".into(), value != "off" && value != "desktop"),
-        ],
-        _ => Vec::new(),
-    };
-    let (mut x, mut y, h) = (0.0, 0.0, (24.0 * s).round());
-    let place = |(text, on): (String, bool)| {
-        let w = frame.label_width(&text, Medium, 12.0 * s).ceil() + (18.0 * s).round();
-        if x > 0.0 && x + w > width {
-            (x, y) = (0.0, y + h + (5.0 * s).round());
+/// Where a row is, and the mouse. Rows with a card have their text between `from` and `to`.
+struct Space {
+    left: f32,
+    right: f32,
+    from: f32,
+    to: f32,
+    y: f32,
+    h: f32,
+    s: f32,
+    mouse: (f32, f32),
+}
+
+fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
+    let u = |v: f32| (v * s).round();
+    match row {
+        Row::Head(_) => u(38.0),
+        Row::Setting(setting, value) => {
+            let hint = if hint(setting.name).is_empty() { 0.0 } else { u(18.0) };
+            let (chips, beside) = chips(frame, setting, value, inside, s);
+            match (&setting.kind, chips.last()) {
+                (Number(..), _) => u(62.0) + hint,
+                (_, Some((_, last, _))) if !beside => last[1] + last[3] + u(14.0),
+                _ => u(46.0) + hint * 0.8,
+            }
         }
-        let rect = [x, y, w, h];
-        x += w + (5.0 * s).round();
+        Row::Themes(_) => (whole * 0.115).round().max(u(58.0)) + u(10.0),
+        Row::Font(..) | Row::Shell(..) => u(42.0),
+        Row::Key(..) | Row::Note(_) => u(40.0),
+        Row::Update(..) => u(54.0),
+        Row::Sample => frame.cell.h + u(28.0),
+    }
+}
+
+fn mark_chosen(frame: &mut Frame, on: bool, (to, mid): (f32, f32), theme: &Theme, s: f32) {
+    if on {
+        let w = frame.label_width("In use", SemiBold, 11.0 * s).ceil() + (16.0 * s).round();
+        frame.fill([to - w, mid - (10.0 * s).round(), w, (20.0 * s).round()], 10.0 * s, theme.accent);
+        let color = theme.ui().on_accent;
+        frame.label("In use", (to - w + (8.0 * s).round(), mid), SemiBold, 11.0 * s, color, f32::MAX);
+    }
+}
+
+/// `ascii-theme` becomes `Ascii theme`.
+fn pretty(name: &str) -> String {
+    let name = name.replace('-', " ");
+    let mut letters = name.chars();
+    letters.next().map_or(String::new(), |first| first.to_uppercase().collect::<String>() + letters.as_str())
+}
+
+fn hint(name: &str) -> &'static str {
+    match name {
+        "blur" => "Frosts what is behind the window",
+        "opacity" => "Glass themes are see-through at 100% already",
+        "input" => "In a box, or after the prompt",
+        "suggestions" => "From what you ran before",
+        "tab-label" => "What a tab says while no program runs",
+        "cursor-glow" => "A soft light around it",
+        "cursor-motion" => "On the way to the next letter",
+        "wallpaper" => "Paint one in the colors of the theme, or use your own",
+        "wallpaper-fit" => "Fill cuts off the edges, whole shows all of it",
+        "animations" => "Off means that text simply appears",
+        "power" => "Little lights where you type and where the cursor goes",
+        "updates" => "Asks GitHub once a day",
+        "background" => "Windows open at once, even after you closed the last one",
+        "prewarm" => "New tabs do not have to wait for their prompt",
+        "notifications" => "When a long command ends or a program needs you",
+        _ => "",
+    }
+}
+
+type Chip = (String, Rect, bool);
+
+/// The choices of a setting, from the top left corner of its row. Few of them fit next to the label.
+fn chips(frame: &Frame, setting: &Setting, value: &str, width: f32, s: f32) -> (Vec<Chip>, bool) {
+    let u = |v: f32| (v * s).round();
+    let mut choices: Vec<(String, bool)> = match setting.kind {
+        Kind::Style(_) | Choice(_) => setting.choices().into_iter().map(|c| (pretty(&c), c == value)).collect(),
+        Picture => pictures().iter().map(|&c| (pretty(c), c == value)).collect(),
+        _ => return (Vec::new(), true),
+    };
+    if matches!(setting.kind, Picture) {
+        let own = !choices.iter().any(|c| c.1);
+        choices.push(("Choose a file...".into(), own));
+    }
+    let gap = u(6.0);
+    let wide = |text: &str| frame.label_width(text, SemiBold, 12.0 * s).ceil() + u(20.0);
+    let all = choices.iter().map(|c| wide(&c.0) + gap).sum::<f32>() - gap;
+    let hinted = !hint(setting.name).is_empty();
+    let beside = matches!(setting.kind, Choice(_)) && all < width * 0.6;
+    let (mut x, mut y) = match beside {
+        true => (width - all, if hinted { u(17.0) } else { u(10.0) }),
+        false => (0.0, if hinted { u(56.0) } else { u(40.0) }),
+    };
+    let place = |(text, on): (String, bool)| {
+        let w = wide(&text);
+        if !beside && x > 0.0 && x + w > width {
+            (x, y) = (0.0, y + u(26.0) + gap);
+        }
+        let rect = [x, y, w, u(26.0)];
+        x += w + gap;
         (text, rect, on)
     };
-    choices.into_iter().map(place).collect()
+    (choices.into_iter().map(place).collect(), beside)
+}
+
+/// The backgrounds that are not files.
+fn pictures() -> &'static [&'static str] {
+    static ALL: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
+        let desktop = cfg!(windows).then_some("desktop");
+        std::iter::once("off").chain(desktop).chain(crate::backdrop::NAMES).collect()
+    });
+    &ALL
 }
 
 pub fn picture_choice(i: usize) -> Option<&'static str> {
-    ["off", "desktop"].get(i).copied()
+    pictures().get(i).copied()
 }
 
 pub fn check_keys(keys: &Keys) -> Result<(), String> {
@@ -799,9 +1085,35 @@ mod tests {
     }
 
     #[test]
+    fn keys_reach_every_row_of_every_page_and_skip_titles() {
+        let config = Config::default();
+        for (page, (name, _)) in PAGES.iter().enumerate() {
+            let mut panel = Panel::new();
+            panel.show(page);
+            let rows = panel.rows(&config);
+            let all: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].can_be_chosen()).collect();
+            assert_eq!(panel.selected, all[0], "{name}");
+            let mut seen = vec![panel.selected];
+            for _ in 1..all.len() {
+                panel.select(true, &rows);
+                seen.push(panel.selected);
+            }
+            assert_eq!(seen, all, "{name}");
+            panel.select(true, &rows);
+            assert_eq!(panel.selected, all[all.len() - 1]);
+        }
+        let mut panel = Panel::new();
+        let shown: usize = panel.rows(&config).iter().map(|r| if let Row::Themes(t) = r { t.len() } else { 0 }).sum();
+        assert!(shown >= THEMES.len());
+        let rows = panel.rows(&config);
+        assert!(panel.step(true, &rows) && panel.column == 1);
+    }
+
+    #[test]
     fn shortcuts_are_saved_and_checked() {
         let text = write_key("", "new-tab", "Ctrl+Alt+N").unwrap();
         assert_eq!(Config::parse(&text).unwrap().keys["new-tab"], "Ctrl+Alt+N");
+        assert!(write_key("", "next-command", "Ctrl+Shift+Down").is_ok());
         assert!(write_key("", "fly", "Ctrl+F").unwrap_err().contains("not a command"));
         assert!(write_key("", "new-tab", "N").unwrap_err().contains("not a shortcut"));
     }

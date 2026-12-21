@@ -20,7 +20,8 @@ use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, Wind
 use crate::blocks::Row;
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
-use crate::config::{Config, Shell};
+use crate::config::{Config, Shell, TabLabel, TabPlace};
+use crate::cursor::{Blink, Motion, Moves};
 use crate::font::{Cell, Fonts};
 use crate::fx::{Effects, Pressed};
 use crate::gpu::{Frame, Gpu, Layers, Rect};
@@ -42,6 +43,8 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const AZURE: &str = "https://shell.azure.com";
 const LONG: Duration = Duration::from_secs(10);
 const FRAME: Duration = Duration::from_millis(8);
+/// Between two frames of a cursor that fades.
+const BREATH: Duration = Duration::from_millis(33);
 const BLINK: Duration = Duration::from_millis(500);
 /// Shorter commands do not change the input box.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -129,6 +132,7 @@ struct Pane {
     boxed: bool,
     /// Where the cursor was in the last frame.
     cursor: (f32, f32),
+    moves: Moves,
     rows: Vec<Row>,
     alert: bool,
     messaged: Option<Instant>,
@@ -178,6 +182,8 @@ struct Win {
     /// The bar between panes that is being moved.
     dragging: Option<usize>,
     held: Option<Held>,
+    /// Where the tabs are.
+    tabs_at: TabPlace,
     panel: Option<Panel>,
     mouse: PhysicalPosition<f64>,
     mouse_inside: bool,
@@ -241,9 +247,9 @@ impl Tab {
         Some(pane)
     }
 
-    fn label(&self) -> String {
+    fn label(&self, what: TabLabel) -> String {
         match (self.panes.get(self.focus), &self.preview) {
-            (Some(pane), _) => pane.session.label(),
+            (Some(pane), _) => pane.session.name(what),
             (None, Some(preview)) => preview.title.clone(),
             (None, None) => String::new(),
         }
@@ -278,8 +284,11 @@ impl Win {
 
     /// Where tabs show their content.
     fn area(&self) -> Rect {
-        let [top, bottom] = [ui::HEADER, ui::STATUS].map(|v| (v * self.scale()).round());
-        [0.0, top, self.size.width as f32, (self.size.height as f32 - top - bottom).max(0.0)]
+        ui::content(self.tabs_at, self.across(), self.scale())
+    }
+
+    fn across(&self) -> (f32, f32) {
+        (self.size.width as f32, self.size.height as f32)
     }
 
     /// Where the text of a pane starts, and how much fits.
@@ -306,7 +315,7 @@ impl Win {
         self.px = ((config.font.size + self.zoom) * self.scale()).clamp(6.0, 200.0);
         let cell = fonts.cell(self.px, config.font.line_height);
         let changed = cell != self.cell;
-        self.cell = cell;
+        (self.cell, self.tabs_at) = (cell, config.tabs.place);
         let area = self.area();
         let mut tabs = std::mem::take(&mut self.tabs);
         for tab in &mut tabs {
@@ -386,7 +395,8 @@ impl Win {
 
     /// Follows the mouse with what it holds. A tab that is over the panes shows the ones it can go next to.
     fn drag_held(&mut self) {
-        let (from_top, scale) = (self.mouse().1, self.scale());
+        let scale = self.scale();
+        let over_tabs = ui::contains(ui::tab_bar(self.tabs_at, self.across(), scale), self.mouse());
         let (mouse, count) = (self.mouse, self.tabs.len());
         let Some(held) = &mut self.held else { return };
         held.moving |= (mouse.x - held.from.x).hypot(mouse.y - held.from.y) > 6.0 * scale as f64;
@@ -395,7 +405,7 @@ impl Win {
         }
         if let What::Tab(i) = held.what {
             let show = match held.before {
-                _ if from_top < ui::HEADER * scale || count < 2 => i,
+                _ if over_tabs || count < 2 => i,
                 before if before != i => before,
                 _ if i > 0 => i - 1,
                 _ => 1,
@@ -421,14 +431,20 @@ impl Win {
     fn goal(&self) -> Option<(Goal, Rect)> {
         let held = self.held.as_ref().filter(|h| h.moving)?;
         let (mouse, scale) = (self.mouse(), self.scale());
-        let bar = [0.0, 0.0, self.size.width as f32, (ui::HEADER * scale).round()];
+        let bar = ui::tab_bar(self.tabs_at, self.across(), scale);
+        let side = self.tabs_at == TabPlace::Left;
         if ui::contains(bar, mouse) {
             let tabs: Vec<Rect> = self.hits.iter().filter(|h| matches!(h.1, Action::Tab(_))).map(|h| h.0).collect();
-            let to = tabs.iter().filter(|r| r[0] + r[2] / 2.0 < mouse.0).count();
+            let before = |r: &&Rect| if side { r[1] + r[3] / 2.0 < mouse.1 } else { r[0] + r[2] / 2.0 < mouse.0 };
+            let to = tabs.iter().filter(before).count();
             if matches!(held.what, What::Tab(i) if to == i || to == i + 1) {
                 return None;
             }
             let [x, y, w, h] = *tabs.get(to).or(tabs.last())?;
+            if side {
+                let y = if to < tabs.len() { y - 3.0 * scale } else { y + h + scale };
+                return Some((Goal::Tab(to), [x, y.round(), w, (2.0 * scale).round()]));
+            }
             let x = if to < tabs.len() { x - 3.0 * scale } else { x + w + scale };
             return Some((Goal::Tab(to), [x.round(), y, (2.0 * scale).round(), h]));
         }
@@ -530,7 +546,7 @@ impl Win {
             let visible = tab.visible();
             tab.panes[visible].iter_mut().for_each(|p| p.alert = false);
         }
-        self.window.set_title(&self.tab().map_or("ffs".into(), Tab::label));
+        self.window.set_title(&self.tab().map_or("ffs".into(), |t| t.label(TabLabel::Both)));
         self.window.request_redraw();
     }
 
@@ -745,11 +761,18 @@ impl Win {
         }
         self.vertices = Some(vertices);
 
-        let animating = self.tab().is_some_and(|t| t.panes[t.visible()].iter().any(|p| p.fx.active()));
+        let (motion, speed) = (config.cursor.motion, config.animations.speed);
+        let moving = |p: &Pane| p.fx.active() || (config.animations.on() && p.moves.active(motion, speed));
+        let animating = self.tab().is_some_and(|t| t.panes[t.visible()].iter().any(moving));
         let animating = animating || (self.focused && self.panel.as_ref().is_some_and(|p| p.animating(config)));
         let pulsing = config.suggestions == Suggestions::Keycap
             && self.pane().and_then(|p| p.ghost.as_ref()).is_some_and(|g| g.1.elapsed() < PULSE);
-        let wait = if animating || pulsing { Some(FRAME) } else { recorder.map(|_| record::FRAME).or(self.settle) };
+        let wait = if animating || pulsing {
+            Some(FRAME)
+        } else {
+            let breathing = (config.cursor.blink != Blink::Hard && self.blinking(config)).then_some(BREATH);
+            recorder.map(|_| record::FRAME).or(breathing).or(self.settle)
+        };
         self.next_frame = wait.map(|wait| Instant::now() + wait);
 
         trace("frame");
@@ -774,8 +797,7 @@ impl Win {
         let (theme, colors) = (config.theme(), config.theme().ui());
         let size = (self.size.width as f32, self.size.height as f32);
         let scale = self.scale();
-        let cursor_on =
-            !self.blinking(config) || (self.typed.elapsed().as_millis() / BLINK.as_millis()).is_multiple_of(2);
+        let cursor_alpha = if self.blinking(config) { config.cursor.alpha(self.typed.elapsed()) } else { 1.0 };
         let in_use = self.focused && self.palette.is_none() && !self.panel.as_ref().is_some_and(|p| p.focused);
         let mut view = ui::View {
             scale,
@@ -785,13 +807,15 @@ impl Win {
             bars: self.tab().map_or(Vec::new(), |t| t.places(self.area()).bars),
             held: self.held.as_ref().filter(|h| h.moving).map(|held| {
                 let label = match held.what {
-                    What::Tab(i) => self.tabs.get(i).map(Tab::label),
-                    What::Pane(_) => self.tab().map(Tab::label),
+                    What::Tab(i) => self.tabs.get(i).map(|t| t.label(TabLabel::Both)),
+                    What::Pane(_) => self.tab().map(|t| t.label(TabLabel::Both)),
                 };
                 (label.unwrap_or_default(), self.goal().map(|g| g.1))
             }),
             link: self.link.as_ref().map(|l| l.target.to_string()),
             tabs: Vec::new(),
+            look: config.tabs,
+            title: self.tab().map_or(String::new(), |t| t.label(TabLabel::Both)),
             active: self.active,
             panes: Vec::new(),
             padding: self.padding(config),
@@ -811,9 +835,9 @@ impl Win {
         };
 
         let mut frame = Frame::new(gpu, fonts, self.cell, self.px, size);
-        frame.opacity = if recording.is_some() { 1.0 } else { config.opacity as f32 / 100.0 };
-        let (top, bottom) = ((ui::HEADER * scale).round(), (ui::STATUS * scale).round());
-        frame.picture([0.0, top, size.0, size.1 - top - bottom], 1.0 - config.wallpaper.transparency as f32 / 100.0);
+        frame.opacity = if recording.is_some() { 1.0 } else { config.see_through() };
+        let whole = config.wallpaper.fit == crate::wallpaper::Fit::Whole;
+        frame.picture(self.area(), 1.0 - config.wallpaper.transparency as f32 / 100.0, whole);
         let animate = config.animations.on();
         let (mut anchor, mut settle) = (None, None);
         let padding = self.padding(config);
@@ -825,8 +849,7 @@ impl Win {
                 let running = !active && tab.panes.iter().any(|p| p.session.blocks().running());
                 running.then_some(theme.accent)
             };
-            let icon = if tab.panes.is_empty() { ui::icon::WINDOW } else { ui::icon::OS };
-            view.tabs.push(ui::Tab { icon, label: tab.label(), dot });
+            view.tabs.push(ui::Tab { label: tab.label(config.tabs.label), dot });
             if !active {
                 continue;
             }
@@ -849,6 +872,14 @@ impl Win {
                 } else {
                     pane.fx.clear();
                 }
+                let cursor = term.grid().cursor.point;
+                if let Some(row) = pane.rows.iter().find(|r| r.line == cursor.line) {
+                    let x = (cursor.column.0 as i32 + row.shift) as f32 * self.cell.w;
+                    pane.cursor = (pane.at.0 + x, pane.at.1 + row.y);
+                }
+                let motion = if animate { config.cursor.motion } else { Motion::Jump };
+                pane.moves.go(pane.cursor, motion, config.animations.speed);
+                let moves = pane.moves.place(motion, config.animations.speed);
                 let drawing = draw::Pane {
                     term: &term,
                     blocks: &blocks,
@@ -858,7 +889,9 @@ impl Win {
                     boxes,
                     active: focused,
                     focused: focused && in_use,
-                    cursor_on,
+                    cursor_alpha,
+                    cursor: &config.cursor,
+                    moves: &moves,
                     preedit: if focused { &self.preedit } else { "" },
                     fx: &pane.fx,
                     scale,
@@ -902,7 +935,6 @@ impl Win {
                     draw::suggestion(&mut frame, &drawing, rest, typed.room, key, theme);
                 }
                 if boxes.is_some() {
-                    let empty = pane.typed.as_ref().is_some_and(|t| t.text.is_empty() && !t.suggested);
                     let hint = match blocks.current() {
                         // Most commands end at once, and a word that only flashes up is noise.
                         Some((_, since)) if since.elapsed() < SETTLE => {
@@ -914,17 +946,11 @@ impl Win {
                             draw::Hint::Running(format!("{name} is running and gets your keys"))
                         }
                         None if blocks.starting() => draw::Hint::Muted(format!("Starting {}...", pane.session.shell)),
-                        None if empty && self.preedit.is_empty() => draw::Hint::Muted("Type a command".into()),
                         None => draw::Hint::None,
                     };
                     draw::boxes(&mut frame, &drawing, &hint, theme, &colors);
                 }
                 if focused {
-                    let cursor = term.grid().cursor.point;
-                    if let Some(row) = pane.rows.iter().find(|r| r.line == cursor.line) {
-                        let x = (cursor.column.0 as i32 + row.shift) as f32 * self.cell.w;
-                        pane.cursor = (pane.at.0 + x, pane.at.1 + row.y);
-                    }
                     anchor = Some(pane.cursor);
                     if let Some(open) = &mut self.suggest {
                         match &pane.typed {
@@ -1039,7 +1065,7 @@ impl Win {
                 .filter(|(_, name, ..)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
                 .collect();
         }
-        let tabs: Vec<String> = self.tabs.iter().map(Tab::label).collect();
+        let tabs: Vec<String> = self.tabs.iter().map(|t| t.label(TabLabel::Both)).collect();
         command::search(&palette.query, if tabs.len() > 1 { &tabs } else { &[] }, &config.keys)
     }
 }
@@ -1141,7 +1167,7 @@ impl App {
             }
         };
         window.set_ime_allowed(true);
-        platform::blur_behind(&window, self.config.blur);
+        platform::blur_behind(&window, self.config.blurred());
         trace("window");
         let mut win = Win {
             surface: None,
@@ -1163,6 +1189,7 @@ impl App {
             link: None,
             dragging: None,
             held: None,
+            tabs_at: self.config.tabs.place,
             panel: None,
             mouse: PhysicalPosition::new(-1.0, -1.0),
             mouse_inside: false,
@@ -1240,6 +1267,7 @@ impl App {
                 grid,
                 boxed,
                 cursor: at,
+                moves: Moves::default(),
                 rows: Vec::new(),
                 alert: false,
                 messaged: None,
@@ -1549,13 +1577,13 @@ impl App {
         }
         self.update_tray();
         self.load_effects();
-        let picture = |c: &Config| (c.wallpaper.image.clone(), c.wallpaper.style, c.theme.clone());
+        let picture = |c: &Config| (c.wallpaper.image.clone(), c.wallpaper.style, c.wallpaper.blur, c.theme.clone());
         if picture(&old) != picture(&self.config) {
             self.load_wallpaper();
         }
         for win in self.windows.values_mut() {
-            if old.blur != self.config.blur {
-                platform::blur_behind(&win.window, self.config.blur);
+            if old.blurred() != self.config.blurred() {
+                platform::blur_behind(&win.window, self.config.blurred());
             }
             if old.animations != self.config.animations
                 && let Some(panel) = &mut win.panel
@@ -1798,13 +1826,6 @@ impl App {
                 }
                 win.window.request_redraw();
             }
-            Command::PreviousBlock | Command::NextBlock => {
-                if let Some(pane) = win.pane() {
-                    let mut term = pane.session.term.lock();
-                    pane.session.blocks().jump(&mut term, matches!(command, Command::NextBlock));
-                }
-                win.window.request_redraw();
-            }
             Command::CopyOutput | Command::Rerun | Command::Collapse => self.use_block(id, command),
         }
     }
@@ -2034,7 +2055,6 @@ impl App {
             _ => {
                 let ready = blocks.at_prompt();
                 let text = blocks.get(block).map(|b| b.command.clone()).unwrap_or_default();
-                blocks.selected = None;
                 drop((term, blocks));
                 // Never press Enter: the text may come from untrusted output.
                 match text.as_str() {
@@ -2172,7 +2192,11 @@ impl App {
                     self.set(setting.name, &value, true);
                 }
             }
-            Some(SettingRow::Theme(theme, _)) => self.set("theme", theme.name, true),
+            Some(SettingRow::Themes(tiles)) => {
+                let i = choice.unwrap_or(panel.column).min(tiles.len() - 1);
+                panel.column = i;
+                self.set("theme", tiles[i].0.name, true);
+            }
             Some(SettingRow::Font(name, _)) => self.set("font", name, true),
             Some(SettingRow::Shell(found, _)) => {
                 let text = settings::file_text().and_then(|text| settings::write_shell(&text, Some(&found.shell)));
@@ -2184,7 +2208,7 @@ impl App {
                 State::Looking | State::Installing(_) => {}
             },
             Some(&SettingRow::Key(command, ..)) => panel.capturing = Some(command),
-            Some(SettingRow::Note(_)) | None => {}
+            Some(SettingRow::Note(_) | SettingRow::Head(_) | SettingRow::Sample) | None => {}
         }
     }
 
@@ -2273,6 +2297,9 @@ impl App {
                 panel.select(*key == NamedKey::ArrowDown, &rows);
             }
             Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) => {
+                if panel.step(*key == NamedKey::ArrowRight, &rows) {
+                    return;
+                }
                 if let Some(SettingRow::Setting(setting, _)) = rows.get(selected)
                     && let Some(value) = setting.step(&self.config, *key == NamedKey::ArrowRight)
                 {
@@ -2370,7 +2397,6 @@ impl App {
         term.selection = None;
         term.scroll_display(Scroll::Bottom);
         drop(term);
-        pane.session.blocks().selected = None;
         pane.fx.press(pressed(&event.logical_key, mods), &self.config.animations);
         pane.session.write(bytes);
         win.key_at = Some(Instant::now());
@@ -2905,8 +2931,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::GpuLost => self.lose_gpu(event_loop),
             UserEvent::ConfigChanged => self.reload_config(),
             UserEvent::Wallpaper(wallpaper, picture)
-                if (&wallpaper.image, wallpaper.style)
-                    == (&self.config.wallpaper.image, self.config.wallpaper.style) =>
+                if (&wallpaper.image, wallpaper.style, wallpaper.blur)
+                    == (&self.config.wallpaper.image, self.config.wallpaper.style, self.config.wallpaper.blur) =>
             {
                 let picture = picture.inspect_err(|e| self.notice = Some(e.clone())).ok();
                 if let Some(gpu) = &mut self.gpu {

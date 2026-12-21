@@ -2,11 +2,13 @@
 
 mod agents;
 mod app;
+mod backdrop;
 mod blocks;
 mod boxdraw;
 mod command;
 mod complete;
 mod config;
+mod cursor;
 mod draw;
 mod font;
 mod fx;

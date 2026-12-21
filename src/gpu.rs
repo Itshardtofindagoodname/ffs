@@ -473,9 +473,17 @@ impl<'a> Frame<'a> {
         self.base.push(quad);
     }
 
-    pub fn picture(&mut self, rect: Rect, strength: f32) {
+    /// Fills the space, or fits into it so that all of the picture is seen.
+    pub fn picture(&mut self, rect: Rect, strength: f32, whole: bool) {
         let Some((_, (w, h))) = self.gpu.wallpaper else { return };
-        let scale = (rect[2] / w).max(rect[3] / h);
+        let (across, down) = (rect[2] / w, rect[3] / h);
+        let scale = if whole { across.min(down) } else { across.max(down) };
+        let rect = if whole {
+            let (w, h) = (w * scale, h * scale);
+            [rect[0] + (rect[2] - w) / 2.0, rect[1] + (rect[3] - h) / 2.0, w, h]
+        } else {
+            rect
+        };
         let (u, v) = (rect[2] / scale / w / 2.0, rect[3] / scale / h / 2.0);
         let mut quad = self.quad(rect, [0.5 - u, 0.5 - v, 0.5 + u, 0.5 + v], [0; 3], 2);
         quad.color[3] = (strength * 255.0).round() as u8;
@@ -515,6 +523,37 @@ impl<'a> Frame<'a> {
         quad.shape = [0.0, 0.0, 0.0, 2.0 * radius];
         quad.color[3] = (alpha * 2.0 * 255.0).clamp(0.0, 255.0) as u8;
         self.under.push(quad);
+    }
+
+    /// A filled rectangle below the text.
+    pub fn pad(&mut self, [x, y, w, h]: Rect, radius: f32, soft: f32, color: Rgb, alpha: f32) {
+        let mut quad = self.quad([x - soft, y - soft, w + 2.0 * soft, h + 2.0 * soft], [0.0; 4], color, 0);
+        quad.shape = [w, h, radius, soft];
+        quad.color[3] = (alpha.clamp(0.0, 1.0) * 255.0) as u8;
+        self.under.push(quad);
+    }
+
+    /// How much is below the text, for `raise`.
+    pub fn below(&self) -> usize {
+        self.under.len()
+    }
+
+    /// Moves what was drawn below the text since then to the top.
+    pub fn raise(&mut self, from: usize) {
+        self.over.extend(self.under.drain(from..));
+    }
+
+    /// A pane of glass, with light on its rim.
+    pub fn glass(&mut self, [x, y, w, h]: Rect, radius: f32, rim: f32, color: Rgb) {
+        let mut quad = self.quad([x - rim, y - rim, w + 2.0 * rim, h + 2.0 * rim], [0.0; 4], color, 6);
+        quad.shape = [w, h, radius, rim];
+        self.under.push(quad);
+    }
+
+    pub fn glass_above(&mut self, rect: Rect, radius: f32, rim: f32, color: Rgb) {
+        let from = self.below();
+        self.glass(rect, radius, rim, color);
+        self.raise(from);
     }
 
     /// The outline of a rounded rectangle, below the text.

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::Keys;
 use crate::complete::Suggestions;
+use crate::cursor::Cursor;
 use crate::fx::{self, Animations};
 use crate::packs;
 use crate::record::Recording;
@@ -16,6 +17,53 @@ use crate::wallpaper::Wallpaper;
 pub enum Input {
     Bottom,
     Inline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabPlace {
+    Top,
+    Bottom,
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabStyle {
+    Pill,
+    Line,
+    Block,
+    Plain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabLabel {
+    Shell,
+    Folder,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabWidth {
+    Fit,
+    Equal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tabs {
+    pub place: TabPlace,
+    pub style: TabStyle,
+    pub label: TabLabel,
+    pub width: TabWidth,
+}
+
+impl Default for Tabs {
+    fn default() -> Self {
+        Self { place: TabPlace::Top, style: TabStyle::Pill, label: TabLabel::Shell, width: TabWidth::Fit }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -34,6 +82,8 @@ pub struct Config {
     pub opacity: u8,
     pub blur: bool,
     pub suggestions: Suggestions,
+    pub cursor: Cursor,
+    pub tabs: Tabs,
     pub recording: Recording,
     pub animations: Animations,
     pub wallpaper: Wallpaper,
@@ -85,6 +135,8 @@ impl Default for Config {
             opacity: 100,
             blur: false,
             suggestions: Suggestions::Ghost,
+            cursor: Cursor::default(),
+            tabs: Tabs::default(),
             recording: Recording::default(),
             animations: Animations::default(),
             wallpaper: Wallpaper::default(),
@@ -141,6 +193,7 @@ impl Config {
             ("padding", config.padding, 0.0, 200.0),
             ("scrollback", config.scrollback as f32, 0.0, 1_000_000.0),
             ("opacity", config.opacity as f32, 10.0, 100.0),
+            ("wallpaper.blur", config.wallpaper.blur as f32, 0.0, 100.0),
             ("wallpaper.transparency", config.wallpaper.transparency as f32, 0.0, 100.0),
             ("animations.speed", config.animations.speed, 0.25, 4.0),
         ] {
@@ -168,6 +221,21 @@ impl Config {
         self.input == Input::Bottom && self.shell_integration
     }
 
+    /// Glass is see-through unless the user wants something else.
+    pub fn see_through(&self) -> f32 {
+        let opacity = match self.theme() {
+            theme if !theme.is_glass() || self.opacity < 100 => self.opacity,
+            // Dark text needs more light behind it.
+            theme if theme.is_light() => 82,
+            _ => 66,
+        };
+        opacity as f32 / 100.0
+    }
+
+    pub fn blurred(&self) -> bool {
+        self.blur || self.theme().is_glass()
+    }
+
     pub fn theme(&self) -> &'static Theme {
         // The pack may have been removed since.
         // The pack may have been removed since.
@@ -186,6 +254,15 @@ mod tests {
         assert_eq!((c.theme.as_str(), c.font.size, c.font.line_height), ("nord", 14.0, 1.7));
         assert_eq!(c.shell.unwrap(), Shell { program: "fish".into(), args: vec![] });
         Config::default().theme();
+    }
+
+    #[test]
+    fn glass_is_see_through_until_the_user_chooses() {
+        let see = |text: &str| Config::parse(text).unwrap().see_through();
+        assert_eq!((see("theme = \"glass\""), see("theme = \"glass\"\nopacity = 90"), see("")), (0.66, 0.9, 1.0));
+        let c = Config::parse("[tabs]\nplace = \"left\"\n[cursor]\nshape = \"bar\"\nblink = \"blink\"").unwrap();
+        assert_eq!((c.tabs.place, c.tabs.label), (TabPlace::Left, TabLabel::Shell));
+        assert!(Config::parse("theme = \"glass\"").unwrap().blurred() && !c.blurred());
     }
 
     #[test]

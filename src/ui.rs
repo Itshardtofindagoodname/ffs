@@ -1,4 +1,5 @@
 use crate::complete::{Item, Kind};
+use crate::config::{TabPlace, TabStyle, TabWidth, Tabs};
 use crate::font::UiFont::{Medium, SemiBold};
 use crate::gpu::{Frame, Rect};
 use crate::panes::Bar;
@@ -7,6 +8,9 @@ use crate::theme::{Rgb, Theme, Ui, mix};
 
 pub const HEADER: f32 = 49.0;
 pub const STATUS: f32 = 31.0;
+/// The height of tabs at the bottom, and the width of those at the side.
+const TAB_ROW: f32 = 40.0;
+const TAB_SIDE: f32 = 184.0;
 pub const PANE_HEAD: f32 = 39.0;
 /// The frames around the output and the input: where the first starts, the space inside and between them.
 pub const BOX_TOP: f32 = 30.0;
@@ -98,7 +102,6 @@ pub enum Find {
 }
 
 pub struct Tab {
-    pub icon: char,
     pub label: String,
     pub dot: Option<Rgb>,
 }
@@ -133,6 +136,9 @@ pub struct View {
     /// Address of the link under the mouse.
     pub link: Option<String>,
     pub tabs: Vec<Tab>,
+    pub look: Tabs,
+    /// Of the tab in use, for when the tabs are elsewhere.
+    pub title: String,
     pub active: usize,
     pub panes: Vec<PaneHead>,
     pub padding: f32,
@@ -166,10 +172,28 @@ pub fn draw_frame(frame: &mut Frame, view: &View, theme: &Theme, hits: &mut Vec<
         let [x, y, w, h] = bar.line;
         let grab = if bar.down { [x, y - near, w, h + 2.0 * near] } else { [x - near, y, w + 2.0 * near, h] };
         let hover = view.palette.is_none() && contains(grab, view.mouse);
-        frame.fill(bar.line, 0.0, if hover { theme.accent } else { ui.line });
+        let thick = (3.0 * view.scale).round();
+        // The handle in the middle says that it can be dragged.
+        let (long, wide) = ((36.0 * view.scale).round(), (5.0 * view.scale).round());
+        let (line, handle) = if bar.down {
+            ([x, y - 1.0, w, thick], [x + (w - long) / 2.0, y - 1.0 - (wide - thick) / 2.0, long, wide])
+        } else {
+            ([x - 1.0, y, thick, h], [x - 1.0 - (wide - thick) / 2.0, y + (h - long) / 2.0, wide, long])
+        };
+        let strong = |amount| if hover { theme.accent } else { mix(theme.bg, theme.fg, amount) };
+        frame.fill(line, 0.0, strong(0.3));
+        frame.fill(handle, wide / 2.0, strong(0.65));
         hits.push((grab, Action::Bar(i)));
     }
     title_bar(frame, view, theme, &ui, hits);
+    if view.look.place != TabPlace::Top {
+        let area = tab_bar(view.look.place, frame.size, view.scale);
+        let [x, y, w, h] = area;
+        frame.base(area, ui.bar);
+        let edge = if view.look.place == TabPlace::Left { [x + w - 1.0, y, 1.0, h] } else { [x, y, w, 1.0] };
+        frame.fill(edge, 0.0, ui.line);
+        tabs(frame, view, area, theme, &ui, hits);
+    }
     status_line(frame, view, theme, &ui, hits);
     if let Some((label, place)) = &view.held {
         draw_held(frame, view, label, *place, theme, &ui);
@@ -184,7 +208,7 @@ fn draw_held(frame: &mut Frame, view: &View, label: &str, place: Option<Rect>, t
     let u = |v: f32| (v * s).round();
     if let Some(place) = place {
         // Between tabs it is only a line.
-        frame.fade(place, 0.0, 0.0, theme.accent, if place[2] < u(8.0) { 255 } else { 90 });
+        frame.fade(place, 0.0, 0.0, theme.accent, if place[2] < u(8.0) || place[3] < u(8.0) { 255 } else { 90 });
     }
     let w = frame.label_width(label, Medium, 12.0 * s).min(u(200.0)) + u(20.0);
     let x = (view.mouse.0 + u(12.0)).min(frame.size.0 - w - u(4.0));
@@ -302,57 +326,133 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
     hits.push((rect, Action::Palette));
     let end = x;
 
-    let x = u(16.0);
+    if view.look.place == TabPlace::Top {
+        tabs(frame, view, [0.0, 0.0, end, height], theme, ui, hits);
+    } else {
+        frame.label(&view.title, (u(20.0), mid), Medium, 12.0 * s, ui.muted, end - u(40.0));
+    }
+}
 
-    let dots = |tab: &Tab| if tab.dot.is_some() { u(16.0) } else { 0.0 };
-    let fixed: f32 = view.tabs.iter().map(|t| u(63.0) + dots(t) + u(4.0)).sum::<f32>() + u(4.0);
-    let room = ((end - u(68.0) - x - fixed) / view.tabs.len().max(1) as f32).clamp(0.0, 200.0 * s);
-    let widths: Vec<f32> =
-        view.tabs.iter().map(|t| frame.label_width(&t.label, Medium, 12.0 * s).ceil().min(room)).collect();
-    let group = fixed + widths.iter().sum::<f32>();
-    frame.fill([x, mid - u(16.0), group, u(32.0)], 8.0 * s, ui.raised);
-    let mut at = x + u(4.0);
-    for (i, (tab, text_w)) in view.tabs.iter().zip(widths).enumerate() {
-        let rect = [at, mid - u(12.0), u(63.0) + text_w + dots(tab), u(24.0)];
+/// Where the tabs are.
+pub fn tab_bar(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
+    let [header, status, row, side] = [HEADER, STATUS, TAB_ROW, TAB_SIDE].map(|v| (v * s).round());
+    match place {
+        TabPlace::Top => [0.0, 0.0, w, header],
+        TabPlace::Bottom => [0.0, h - status - row, w, row],
+        TabPlace::Left => [0.0, header, side, h - header - status],
+    }
+}
+
+/// What is left for the panes.
+pub fn content(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
+    let [header, status, row, side] = [HEADER, STATUS, TAB_ROW, TAB_SIDE].map(|v| (v * s).round());
+    let left = if place == TabPlace::Left { side } else { 0.0 };
+    let below = if place == TabPlace::Bottom { status + row } else { status };
+    [left, header, w - left, (h - header - below).max(0.0)]
+}
+
+fn tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
+    let s = view.scale;
+    let u = |v: f32| (v * s).round();
+    let mouse = if view.palette.is_some() { (-1.0, -1.0) } else { view.mouse };
+    let (look, side) = (view.look, view.look.place == TabPlace::Left);
+    let count = view.tabs.len().max(1) as f32;
+    let extra = |tab: &Tab| u(42.0) + if tab.dot.is_some() { u(16.0) } else { 0.0 };
+
+    // Side by side they share the width, below each other they all get it.
+    let mut rects = Vec::new();
+    let mut at = if side { (area[0] + u(8.0), area[1] + u(10.0)) } else { (area[0] + u(16.0), 0.0) };
+    if side {
+        for _ in &view.tabs {
+            rects.push([at.0, at.1, area[2] - u(17.0), u(32.0)]);
+            at.1 += u(36.0);
+        }
+    } else {
+        let mid = area[1] + ((area[3] - 1.0) / 2.0).round();
+        let fixed: f32 = view.tabs.iter().map(|t| extra(t) + u(4.0)).sum::<f32>() + u(4.0);
+        let room = ((area[0] + area[2] - at.0 - u(68.0) - fixed) / count).clamp(0.0, 200.0 * s);
+        let text = |t: &Tab| frame.label_width(&t.label, Medium, 12.0 * s).ceil().min(room);
+        let mut widths: Vec<f32> = view.tabs.iter().map(text).collect();
+        if look.width == TabWidth::Equal {
+            widths.fill(room.min(u(120.0)));
+        }
+        let group = fixed + widths.iter().sum::<f32>();
+        if look.style == TabStyle::Pill {
+            frame.fill([at.0, mid - u(16.0), group, u(32.0)], 8.0 * s, ui.raised);
+        }
+        let mut x = at.0 + u(4.0);
+        for (tab, text_w) in view.tabs.iter().zip(widths) {
+            let w = text_w + extra(tab);
+            rects.push([x, mid - u(12.0), w, u(24.0)]);
+            x += w + u(4.0);
+        }
+        at = (at.0 + group + u(8.0), mid - u(16.0));
+    }
+
+    for (i, (tab, rect)) in view.tabs.iter().zip(rects).enumerate() {
+        let [x, y, w, h] = rect;
+        if y + h > area[1] + area[3] {
+            break;
+        }
+        let mid = y + h / 2.0;
         let (active, hover) = (i == view.active, contains(rect, mouse));
-        if active {
-            frame.fade([rect[0], rect[1] + 1.0, rect[2], rect[3]], 6.0 * s, 2.0 * s, [0, 0, 0], 28);
-            frame.fill(rect, 6.0 * s, theme.bg);
-        } else if hover {
+        match look.style {
+            TabStyle::Pill if active => {
+                let bg = if side { ui.pressed } else { theme.bg };
+                frame.fade([x, y + 1.0, w, h], 6.0 * s, 2.0 * s, [0, 0, 0], 28);
+                frame.fill(rect, 6.0 * s, bg);
+            }
+            TabStyle::Block => {
+                let edge = if active { theme.accent } else { ui.line };
+                frame.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 5.0 * s, edge);
+                frame.fill(rect, 4.0 * s, if active { theme.bg } else { ui.bar });
+            }
+            TabStyle::Line if active && side => {
+                frame.fill([area[0], y + u(4.0), u(3.0), h - u(8.0)], 1.5 * s, theme.accent)
+            }
+            TabStyle::Line if active => {
+                frame.fill([x + u(8.0), area[1] + area[3] - u(3.0), w - u(16.0), u(3.0)], 1.5 * s, theme.accent);
+            }
+            _ => {}
+        }
+        if hover && !active {
             frame.fill(rect, 6.0 * s, ui.hover);
         }
         let color = if active || hover { theme.fg } else { ui.muted };
-        frame.icon(tab.icon, at + u(12.0) + u(7.5), mid, 15.0 * s, if active { theme.accent } else { color });
-        frame.label(&tab.label, (at + u(35.0), mid), Medium, 12.0 * s, color, text_w + 1.0);
+        let font = if active { SemiBold } else { Medium };
+        let room = w - extra(tab);
+        let text_w = frame.label_width(&tab.label, font, 12.0 * s).min(room + u(2.0));
+        frame.label(&tab.label, (x + u(12.0), mid), font, 12.0 * s, color, room + u(2.0));
         if let Some(dot) = tab.dot {
-            frame.fill([at + u(43.0) + text_w, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, dot);
+            frame.fill([x + u(20.0) + text_w, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, dot);
         }
         hits.push((rect, Action::Tab(i)));
-        let close = [rect[0] + rect[2] - u(22.0), mid - u(9.0), u(18.0), u(18.0)];
+        let close = [x + w - u(22.0), mid - u(9.0), u(18.0), u(18.0)];
         let over = contains(close, mouse);
         if over {
             frame.fill(close, 5.0 * s, ui.danger_bg);
         }
-        frame.icon(icon::CLOSE, close[0] + u(9.0), mid, 13.0 * s, if over { ui.danger } else { ui.muted });
+        if active || hover {
+            frame.icon(icon::CLOSE, close[0] + u(9.0), mid, 13.0 * s, if over { ui.danger } else { ui.muted });
+        }
         hits.push((close, Action::CloseTab(i)));
-        at += rect[2] + u(4.0);
     }
 
-    let rect = [x + group + u(12.0), mid - u(16.0), u(32.0), u(32.0)];
-    let hover = contains(rect, mouse);
-    if hover {
-        frame.fill(rect, 8.0 * s, ui.hover);
+    // They stay in reach when there are too many tabs.
+    let y = at.1.min(area[1] + area[3] - u(34.0));
+    let mut x = at.0;
+    for (icon, w, px, action) in
+        [(icon::ADD, u(32.0), 18.0, Action::NewTab), (icon::DOWN, u(20.0), 16.0, Action::OtherShell)]
+    {
+        let rect = [x, y, w, u(32.0)];
+        let hover = contains(rect, mouse);
+        if hover {
+            frame.fill(rect, 8.0 * s, ui.hover);
+        }
+        frame.icon(icon, x + w / 2.0, y + u(16.0), px * s, if hover { theme.fg } else { ui.muted });
+        hits.push((rect, action));
+        x += w;
     }
-    frame.icon(icon::ADD, rect[0] + u(16.0), mid, 18.0 * s, if hover { theme.fg } else { ui.muted });
-    hits.push((rect, Action::NewTab));
-
-    let rect = [rect[0] + rect[2], mid - u(16.0), u(20.0), u(32.0)];
-    let hover = contains(rect, mouse);
-    if hover {
-        frame.fill(rect, 8.0 * s, ui.hover);
-    }
-    frame.icon(icon::DOWN, rect[0] + u(10.0), mid, 16.0 * s, if hover { theme.fg } else { ui.muted });
-    hits.push((rect, Action::OtherShell));
 }
 
 fn status_line(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
@@ -595,5 +695,21 @@ fn draw_palette(
         frame.label(keys, (right, mid), Medium, 12.0 * s, ui.muted, f32::MAX);
         hits.push((rect, Action::Entry(i)));
         top += u(41.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_and_panes_share_the_window_without_a_gap() {
+        for (place, tabs, panes) in [
+            (TabPlace::Top, [0.0, 0.0, 1000.0, 49.0], [0.0, 49.0, 1000.0, 520.0]),
+            (TabPlace::Bottom, [0.0, 529.0, 1000.0, 40.0], [0.0, 49.0, 1000.0, 480.0]),
+            (TabPlace::Left, [0.0, 49.0, 184.0, 520.0], [184.0, 49.0, 816.0, 520.0]),
+        ] {
+            assert_eq!((tab_bar(place, (1000.0, 600.0), 1.0), content(place, (1000.0, 600.0), 1.0)), (tabs, panes));
+        }
     }
 }

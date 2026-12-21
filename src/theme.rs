@@ -43,6 +43,20 @@ impl Theme {
         contrast(self.bg, [0; 3]) > contrast(self.bg, [255; 3])
     }
 
+    /// Shows what is behind the window, like frosted glass.
+    pub fn is_glass(&self) -> bool {
+        self.name.starts_with("glass")
+    }
+
+    pub fn is_colorful(&self) -> bool {
+        let (most, least) = (*self.bg.iter().max().unwrap_or(&0), *self.bg.iter().min().unwrap_or(&0));
+        if self.is_light() {
+            most - least > 24
+        } else {
+            most > 24 && least as f32 * 1.6 < most as f32 && self.name != "ffs"
+        }
+    }
+
     pub fn text_on(&self, bg: Rgb) -> Rgb {
         let usual = contrast(self.fg, bg);
         if usual < 4.5 && contrast(self.bg, bg) > usual { self.bg } else { self.fg }
@@ -92,6 +106,22 @@ pub static THEMES: &[Theme] = &[
         ansi: [[39, 56, 63], [252, 122, 115], [112, 221, 132], [241, 201, 97], [129, 170, 247], [227, 143, 219], [79, 230, 238], [186, 198, 203]] },
     Theme { name: "ffs-light", bg: [255, 255, 255], fg: [14, 34, 42], dim: [92, 115, 124], selection: [191, 235, 240], accent: [3, 110, 119],
         ansi: [[14, 34, 42], [197, 30, 33], [29, 118, 53], [138, 96, 4], [40, 92, 194], [158, 45, 152], [3, 110, 119], [92, 115, 124]] },
+    Theme { name: "glass", bg: [26, 29, 36], fg: [243, 249, 255], dim: [124, 128, 135], selection: [63, 78, 97], accent: [158, 203, 255],
+        ansi: [[65, 69, 75], [240, 124, 148], [130, 221, 156], [235, 207, 125], [140, 183, 255], [210, 161, 246], [110, 221, 233], [204, 209, 216]] },
+    Theme { name: "glass-ocean", bg: [11, 34, 51], fg: [236, 249, 255], dim: [112, 131, 143], selection: [35, 83, 108], accent: [95, 208, 255],
+        ansi: [[52, 73, 88], [232, 124, 148], [122, 222, 156], [227, 207, 125], [133, 183, 255], [202, 161, 246], [102, 221, 233], [196, 210, 218]] },
+    Theme { name: "glass-violet", bg: [33, 26, 58], fg: [248, 244, 255], dim: [130, 124, 147], selection: [78, 65, 113], accent: [195, 166, 255],
+        ansi: [[72, 65, 93], [244, 119, 148], [134, 217, 156], [239, 202, 125], [145, 178, 255], [214, 156, 246], [114, 216, 233], [209, 205, 220]] },
+    Theme { name: "glass-rose", bg: [48, 24, 38], fg: [255, 243, 247], dim: [141, 123, 132], selection: [106, 61, 80], accent: [255, 157, 187],
+        ansi: [[85, 63, 76], [251, 118, 139], [141, 216, 148], [246, 201, 117], [152, 177, 247], [222, 155, 238], [121, 215, 225], [218, 204, 209]] },
+    Theme { name: "glass-mint", bg: [15, 42, 36], fg: [239, 253, 248], dim: [116, 137, 131], selection: [46, 97, 81], accent: [125, 240, 196],
+        ansi: [[55, 80, 74], [236, 128, 141], [126, 226, 149], [231, 211, 118], [136, 187, 248], [206, 165, 239], [106, 225, 226], [199, 215, 210]] },
+    Theme { name: "glass-amber", bg: [43, 31, 16], fg: [255, 248, 237], dim: [138, 129, 115], selection: [102, 77, 41], accent: [255, 196, 107],
+        ansi: [[81, 70, 56], [251, 123, 130], [141, 221, 139], [246, 206, 107], [152, 182, 237], [222, 160, 228], [121, 220, 215], [217, 209, 197]] },
+    Theme { name: "glass-light", bg: [238, 242, 247], fg: [7, 22, 44], dim: [124, 133, 147], selection: [180, 202, 234], accent: [31, 98, 201],
+        ansi: [[7, 22, 44], [167, 36, 65], [26, 110, 75], [121, 90, 33], [31, 87, 183], [127, 53, 161], [11, 105, 127], [88, 99, 115]] },
+    Theme { name: "glass-pearl", bg: [246, 238, 242], fg: [37, 13, 24], dim: [143, 127, 134], selection: [224, 188, 204], accent: [168, 58, 107],
+        ansi: [[37, 13, 24], [183, 32, 53], [42, 106, 64], [137, 85, 22], [47, 82, 172], [143, 48, 150], [27, 100, 116], [110, 92, 100]] },
     Theme { name: "crimson", bg: [43, 10, 16], fg: [255, 237, 238], dim: [138, 112, 116], selection: [102, 37, 44], accent: [255, 107, 116],
         ansi: [[81, 51, 56], [251, 112, 131], [141, 210, 140], [246, 195, 108], [152, 171, 238], [222, 149, 230], [121, 209, 216], [217, 196, 198]] },
     Theme { name: "bloodmoon", bg: [25, 4, 6], fg: [255, 233, 232], dim: [128, 107, 108], selection: [89, 24, 21], accent: [255, 74, 61],
@@ -264,8 +294,8 @@ mod tests {
 
     #[test]
     fn colored_themes_are_readable() {
-        let first = THEMES.iter().position(|t| t.name == "crimson").unwrap();
-        for t in &THEMES[first..first + 28] {
+        let first = THEMES.iter().position(|t| t.name == "glass").unwrap();
+        for t in &THEMES[first..first + 36] {
             assert!(contrast(t.fg, t.bg) > 7.0 && contrast(t.fg, t.selection) > 4.5, "{}: text", t.name);
             assert!(contrast(t.accent, t.bg) > 4.5 && contrast(t.dim, t.bg) > 3.0, "{}: accent or dim", t.name);
             assert!(t.ansi[1..7].iter().all(|c| contrast(*c, t.bg) > 4.4), "{}: ansi", t.name);
@@ -278,7 +308,7 @@ mod tests {
 
     #[test]
     fn palette() {
-        assert_eq!(THEMES.len(), 80);
+        assert_eq!(THEMES.len(), 88);
         let t = Theme::find("dracula").unwrap();
         assert_eq!(t.indexed(1), [255, 85, 85]);
         assert_eq!(t.indexed(16), [0, 0, 0]);

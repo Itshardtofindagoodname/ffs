@@ -35,6 +35,23 @@ const TEXT: &[&str] = &[
     "Segoe UI",
 ];
 
+macro_rules! more {
+    ($($name:literal),*) => { [$(include_bytes!(concat!("../assets/fonts/more/", $name, ".ttf"))),*] };
+}
+
+/// Comes with ffs, next to Spline Sans Mono: regular, bold, italic, both.
+#[rustfmt::skip]
+static MORE: [(&str, [&[u8]; 4]); 8] = [
+    ("JetBrains Mono", more!("JetBrainsMono-Regular", "JetBrainsMono-Bold", "JetBrainsMono-Italic", "JetBrainsMono-BoldItalic")),
+    ("IBM Plex Mono", more!("IBMPlexMono-Regular", "IBMPlexMono-Bold", "IBMPlexMono-Italic", "IBMPlexMono-BoldItalic")),
+    ("Source Code Pro", more!("SourceCodePro-Regular", "SourceCodePro-Bold", "SourceCodePro-Italic", "SourceCodePro-BoldItalic")),
+    ("Fira Mono", more!("FiraMono-Regular", "FiraMono-Bold", "FiraMono-Regular", "FiraMono-Bold")),
+    ("DM Mono", more!("DMMono-Regular", "DMMono-Medium", "DMMono-Italic", "DMMono-MediumItalic")),
+    ("Space Mono", more!("SpaceMono-Regular", "SpaceMono-Bold", "SpaceMono-Italic", "SpaceMono-BoldItalic")),
+    ("Courier Prime", more!("CourierPrime-Regular", "CourierPrime-Bold", "CourierPrime-Italic", "CourierPrime-BoldItalic")),
+    ("VT323", more!("VT323-Regular", "VT323-Regular", "VT323-Regular", "VT323-Regular")),
+];
+
 #[derive(Clone)]
 struct Face {
     data: Arc<[u8]>,
@@ -65,9 +82,15 @@ pub struct Variant {
 
 pub const PLAIN: Variant = Variant { bold: false, italic: false };
 
+/// The fonts that come with ffs. The first one is the usual one.
+pub fn ours() -> impl Iterator<Item = &'static str> {
+    std::iter::once("default").chain(MORE.iter().map(|m| m.0))
+}
+
 pub fn families() -> Vec<String> {
     let names = SYSTEM.faces().filter(|f| f.monospaced).filter_map(|f| f.families.first().map(|f| f.0.clone()));
-    names.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    let names = names.collect::<std::collections::BTreeSet<_>>();
+    names.into_iter().filter(|name| !MORE.iter().any(|m| m.0 == name)).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,11 +107,14 @@ pub enum UiFont {
     Medium,
     SemiBold,
     Icons,
+    /// From `Fonts::sample`.
+    Sample(u16),
 }
 
 pub struct Fonts {
     faces: [Face; 4],
     ui: [Face; 3],
+    samples: Vec<(String, Option<Face>)>,
     symbols: Face,
     fallbacks: HashMap<char, Option<Face>>,
     scaler: ScaleContext,
@@ -117,6 +143,8 @@ impl Fonts {
         let mut notice = None;
         let faces = if family.is_empty() {
             bundled()
+        } else if let Some((_, faces)) = MORE.iter().find(|m| m.0 == family) {
+            faces.map(|data| Face::new(data, 0).expect("bundled font"))
         } else {
             match (installed(false, false), installed(true, false), installed(false, true), installed(true, true)) {
                 (Some(a), Some(b), Some(c), Some(d)) => [a, b, c, d],
@@ -136,6 +164,7 @@ impl Fonts {
         let fonts = Self {
             faces,
             ui,
+            samples: Vec::new(),
             symbols: Face::new(symbols, 0).expect("bundled font"),
             fallbacks: HashMap::new(),
             scaler: ScaleContext::new(),
@@ -158,14 +187,42 @@ impl Fonts {
         }
     }
 
+    /// To write the name of a font in that font.
+    pub fn sample(&mut self, family: &str) -> UiFont {
+        let i = self.samples.iter().position(|s| s.0 == family).unwrap_or_else(|| {
+            let face = match MORE.iter().find(|m| m.0 == family) {
+                Some((_, faces)) => Face::new(faces[0], 0),
+                None if family == "default" => {
+                    Face::new(include_bytes!("../assets/fonts/SplineSansMono-Regular.ttf"), 0)
+                }
+                None => SYSTEM
+                    .query(&Query { families: &[Family::Name(family)], ..Query::default() })
+                    .and_then(Face::installed),
+            };
+            self.samples.push((family.to_owned(), face));
+            self.samples.len() - 1
+        });
+        if self.samples[i].1.is_some() { UiFont::Sample(i as u16) } else { UiFont::Medium }
+    }
+
+    fn ui_face(&self, font: UiFont) -> &Face {
+        match font {
+            UiFont::Medium => &self.ui[0],
+            UiFont::SemiBold => &self.ui[1],
+            UiFont::Icons => &self.ui[2],
+            UiFont::Sample(i) => self.samples.get(i as usize).and_then(|s| s.1.as_ref()).unwrap_or(&self.ui[0]),
+        }
+    }
+
     pub fn ui_advance(&self, c: char, font: UiFont, px: f32) -> Option<f32> {
-        let font = self.ui[font as usize].font();
+        let font = self.ui_face(font).font();
         let glyph = font.charmap().map(c);
         (glyph != 0).then(|| font.glyph_metrics(&[]).scale(px).advance_width(glyph))
     }
 
     pub fn ui_raster(&mut self, c: char, font: UiFont, px: f32) -> Option<Image> {
-        let font = self.ui[font as usize].font();
+        let face = self.ui_face(font).clone();
+        let font = face.font();
         let glyph = font.charmap().map(c);
         let mut scaler = self.scaler.builder(font).size(px).build();
         Render::new(&[Source::Outline]).format(Format::Alpha).render(&mut scaler, glyph)
@@ -244,6 +301,11 @@ mod tests {
 
     #[test]
     fn unknown_family_falls_back() {
+        for name in ours().skip(1) {
+            let (mut fonts, notice) = Fonts::new(name);
+            assert!(notice.is_none() && matches!(fonts.sample(name), UiFont::Sample(_)), "{name}");
+            assert!(fonts.cell(16.0, 1.7).w >= 6.0, "{name}");
+        }
         assert!(Fonts::new("No Such Font 123").1.unwrap().contains("not installed"));
     }
 }

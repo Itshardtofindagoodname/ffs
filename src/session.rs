@@ -14,7 +14,7 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::UserEvent;
 use crate::blocks::Blocks;
-use crate::config::Config;
+use crate::config::{Config, TabLabel};
 use crate::font::Cell;
 use crate::marks::Mark;
 use crate::pty::{self, Msg};
@@ -228,17 +228,21 @@ impl Session {
     }
 
     pub fn label(&self) -> String {
+        self.name(TabLabel::Both)
+    }
+
+    pub fn name(&self, what: TabLabel) -> String {
         let titled = !self.title.is_empty() && self.title != self.shell;
         if titled && (self.folder.is_none() || self.blocks().running()) {
             return self.title.clone();
         }
-        let Some(folder) = &self.folder else { return self.shell.clone() };
+        let Some(folder) = self.folder.as_ref().filter(|_| what != TabLabel::Shell) else { return self.shell.clone() };
         let name = match folder.file_name() {
             _ if Some(folder) == dirs::home_dir().as_ref() => "~".into(),
             Some(name) => name.to_string_lossy(),
             None => folder.to_string_lossy(),
         };
-        format!("{name} · {}", self.shell)
+        if what == TabLabel::Folder { name.into_owned() } else { format!("{name} · {}", self.shell) }
     }
 
     pub fn place(&self) -> String {
@@ -291,7 +295,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn term_config(config: &Config) -> TermConfig {
-    TermConfig { scrolling_history: config.scrollback, ..Default::default() }
+    TermConfig {
+        scrolling_history: config.scrollback,
+        default_cursor_style: config.cursor.style(),
+        ..Default::default()
+    }
 }
 
 pub fn start_dir() -> PathBuf {

@@ -35,8 +35,6 @@ pub enum Command {
     CopyOutput,
     Rerun,
     Collapse,
-    PreviousBlock,
-    NextBlock,
     Zoom(f32),
     Scroll(Scroll),
 }
@@ -55,7 +53,7 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 25] = [
+const LISTED: [Listed; 23] = [
     listed(icon::ADD, "New tab", "new-tab", "T", Command::NewTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
     listed(icon::WINDOW, "New window", "new-window", "N", Command::NewWindow),
@@ -70,8 +68,6 @@ const LISTED: [Listed; 25] = [
     listed(icon::SETTINGS, "Settings", "settings", ",", Command::Settings),
     listed(icon::SEARCH, "Suggest commands and files", "suggest", "Space", Command::Suggest),
     listed(icon::WINDOW, "Start or stop recording", "record", "M", Command::Record),
-    listed(icon::UP, "Previous command", "previous-command", "Up", Command::PreviousBlock),
-    listed(icon::DOWN, "Next command", "next-command", "Down", Command::NextBlock),
     listed(icon::COPY, "Copy output of command", "copy-output", "O", Command::CopyOutput),
     listed(icon::REPLAY, "Type command again", "type-again", "R", Command::Rerun),
     listed(icon::COLLAPSE, "Hide or show output of command", "hide-output", "E", Command::Collapse),
@@ -101,8 +97,11 @@ pub fn ids() -> Vec<&'static str> {
     LISTED.iter().map(|l| l.id).collect()
 }
 
+/// Commands that are gone may still be in the settings of someone.
+const GONE: [&str; 2] = ["previous-command", "next-command"];
+
 pub fn exists(id: &str) -> bool {
-    LISTED.iter().any(|l| l.id == id)
+    GONE.contains(&id) || LISTED.iter().any(|l| l.id == id)
 }
 
 pub fn chord(i: usize, keys: &Keys) -> String {
@@ -232,10 +231,7 @@ mod tests {
         if !MAC {
             assert!(matches!(shortcut(&key("T"), ctrl_shift, &Keys::new()), Some(Command::NewTab)));
             assert!(matches!(shortcut(&key("c"), ctrl_shift, &Keys::new()), Some(Command::Copy)));
-            assert!(matches!(
-                shortcut(&Key::Named(NamedKey::ArrowUp), ctrl_shift, &Keys::new()),
-                Some(Command::PreviousBlock)
-            ));
+            assert!(shortcut(&Key::Named(NamedKey::ArrowUp), ctrl_shift, &Keys::new()).is_none());
             assert!(matches!(shortcut(&key("="), ModifiersState::CONTROL, &Keys::new()), Some(Command::Zoom(1.0))));
         }
         for c in ["c", "t", "w", "n", "r", "k", "d", "e", "o", "j", "s", "z", "f", "l", "p", "y"] {
