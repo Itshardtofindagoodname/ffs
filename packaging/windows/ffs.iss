@@ -50,7 +50,6 @@ Filename: "{app}\ffs.exe"; Description: "Open ffs"; Flags: nowait postinstall sk
 
 [UninstallRun]
 Filename: "{app}\ffs.exe"; Parameters: "default-terminal off"; RunOnceId: "default"; Flags: runhidden
-Filename: "{app}\ffs.exe"; Parameters: "quit"; RunOnceId: "quit"; Flags: runhidden
 
 [Code]
 procedure StopFfs;
@@ -92,6 +91,8 @@ var
   Path, Dir: String;
   At: Integer;
 begin
+  if Step = usUninstall then
+    StopFfs;
   if Step <> usPostUninstall then
     exit;
   Path := ';' + UserPath + ';';

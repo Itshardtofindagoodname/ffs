@@ -41,11 +41,16 @@ if (-not $old.HasExited) { throw 'the old ffs still runs' }
 $installed = (Get-ItemProperty $key).DisplayVersion
 if ($installed -ne $latest) { throw "installed $installed instead of $latest" }
 "updated itself to $latest"
+ffs quit
+Start-Sleep 3
 Start-Process "$folder\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
 Start-Sleep 3
 
 # This installer over the published ffs, which runs with a window and once like an AI agent starts it.
+if (Test-Path "$folder\ffs.exe") { throw 'ffs.exe is in the way of the next test' }
 & "$PSScriptRoot\..\install.ps1"
+$said = ffs --version
+if ($said -ne "ffs $latest") { throw "the published installer brought '$said'" }
 $old = Start-Process "$folder\ffs.exe" -PassThru
 $agent = Start-Process "$folder\ffs.exe" -ArgumentList 'mcp' -PassThru
 Start-Sleep 5
@@ -55,6 +60,8 @@ if (-not $old.HasExited) { throw 'the published ffs still runs' }
 $said = ffs --version
 if ($said -ne $ours) { throw "upgraded to '$said' instead of '$ours'" }
 "upgraded $latest to $said while it ran"
+[void](Start-Process "$folder\ffs.exe" -PassThru)
+Start-Sleep 5
 
 Start-Process "$folder\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
 Start-Sleep 3
