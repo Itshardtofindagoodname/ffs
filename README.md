@@ -1,3 +1,5 @@
+<div align="center">
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="public/ffs-light.svg">
   <img src="public/ffs.svg" width="96" height="96" alt="The ffs logo, a winking face">
@@ -5,13 +7,65 @@
 
 # ffs
 
-A fast, animated terminal, written in Rust.
+<sub>An animated terminal for every shell, full-screen programs and agentic environments.</sub>
 
-![A tour of ffs: history, search, files and websites next to the shell, panes and themes](website/demo.gif)
+[Download](https://github.com/Itshardtofindagoodname/ffs/releases/latest) ·
+[Install](#2-installation-and-build) ·
+[Keys](#4-commands-and-default-keys) ·
+[Features](#5-features-and-how-they-work) ·
+[Settings](#6-settings) ·
+[Comparison](#7-comparison-with-other-terminals)
 
-## Install
+</div>
 
-Run the command for your system. It downloads the latest release, checks it and installs it.
+![A tour of ffs in its light theme: a command typed with the glitch effect, a grey suggestion from the history, the dropdown of recent commands, two panes with a server log, a search in the output, and Claude Code in ffs opening a PDF report and a GitHub page right next to the conversation](website/demo.gif)
+
+<sub>Recorded on Windows 11 with ffs 1.4.1 in its default theme, `ffs-light`. The waits for Claude's answers play
+three times faster, everything else is in real time.</sub>
+
+## Contents
+
+1. [About](#1-about)
+2. [Installation and build](#2-installation-and-build)
+3. [What it installs](#3-what-it-installs)
+4. [Commands and default keys](#4-commands-and-default-keys)
+5. [Features, and how they work](#5-features-and-how-they-work)
+6. [Settings](#6-settings)
+7. [Comparison with other terminals](#7-comparison-with-other-terminals)
+
+## 1. About
+
+ffs is a terminal emulator for Windows, macOS and Linux, written in Rust and drawn on the GPU. The name stands for
+"for fun's sake": a terminal is where many of us spend the day, and it can be pleasant to look at without getting slower
+or getting in the way.
+
+What it does differently:
+
+- **Text that moves, but is never late.** Letters glitch, blur or spring in as you type, dissolve as you delete them,
+  scramble when Tab completes them. The text itself is on screen at once, the effect only changes how it is drawn. It
+  works in every shell and inside vim, htop and the like.
+- **Agents can show you things.** `ffs agents on` tells Claude Code, Codex and Gemini CLI that this terminal can show
+  files and web pages. Ask "open the report" and the PDF opens next to the conversation, not in another window.
+- **Commands are blocks.** Every command has its run time and exit code, can be folded, copied or typed again. You type
+  in a box at the bottom, with suggestions from what you ran before.
+- **Previews next to the shell.** Ctrl+click a file or a web address in the output and it opens beside the shell:
+  Markdown, source code, pictures, PDFs, web pages, folders.
+- **It records itself.** Ctrl+Shift+M makes a GIF or MP4 straight from the GPU, without a screen recorder, other
+  windows or notifications.
+- **It starts fast.** On the computer it was built on, a cold start shows a window in about 270 ms and a new window
+  from the background in about 60 ms. See [the comparison](#7-comparison-with-other-terminals).
+
+Why you might like it: you want a terminal that feels alive without plugins or a JavaScript runtime, you work with AI
+agents and want their documents and pages where the conversation is, or you record terminals for docs and talks.
+Why you might not: ffs has no ligatures, no inline image protocols (sixel, kitty, iTerm2) and no multiplexer of its
+own, and on Linux web pages open in your browser. It was developed on Windows; on macOS and Linux the automated tests
+pass and the window opens in CI, but it has seen less use there.
+
+## 2. Installation and build
+
+### Install
+
+Each command downloads the latest release, checks it against the `SHA256SUMS` of the release and installs it.
 
 **Windows**, in PowerShell:
 
@@ -31,80 +85,254 @@ curl -fsSL https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/ins
 curl -fsSL https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.sh | sh
 ```
 
-With apt this installs the `.deb` and asks for your password. Elsewhere it puts `ffs` in `~/.local/bin` and
-adds it to your apps, with its icon.
+With apt this installs the `.deb` and asks for your password. Elsewhere it puts `ffs` in `~/.local/bin` and adds it to
+your apps, with its icon.
 
 You can also download the files yourself from the
-[latest release](https://github.com/Itshardtofindagoodname/ffs/releases/latest). They are not signed yet, so a browser
-download gets a warning. On Windows choose "More info", then "Run anyway". On macOS, allow ffs under System Settings,
-Privacy & Security.
+[latest release](https://github.com/Itshardtofindagoodname/ffs/releases/latest):
 
-When a newer version is out, ffs says so at the bottom of the window. Click that, or run `ffs update`: on Windows it
+| file | for |
+|---|---|
+| `ffs-<version>-windows-x64-setup.exe` | Windows 10 and 11, installs for you alone, without admin rights |
+| `ffs-<version>-windows-x64.zip` | Windows, nothing installed: `ffs.exe`, `ffs.com`, license and readme |
+| `ffs-<version>-macos.dmg` | macOS, one app for Apple silicon and Intel |
+| `ffs-<version>-linux-x86_64.deb` | Debian, Ubuntu and others with apt |
+| `ffs-<version>-linux-x86_64.AppImage` | any Linux, run it as it is |
+| `ffs-<version>-linux-x86_64.tar.gz` | any Linux: the program, its `.desktop` file and icon |
+| `SHA256SUMS` | the checksums of all of the above |
+
+They are not signed yet, so a browser download gets a warning. On Windows choose "More info", then "Run anyway". On
+macOS, allow ffs under System Settings, Privacy & Security.
+
+### Updates
+
+When a newer version is out, ffs says so at the bottom of the window. Click that, or run `ffs update`. On Windows it
 downloads and checks the new version, closes all ffs windows and opens the new one. On macOS and Linux it opens the
-download page. Once a day ffs asks GitHub which version is the newest, `ffs updates off` stops that.
+download page. Once a day ffs asks GitHub which version is the newest; `ffs updates off` stops that.
 
-Developed on Windows. On Linux and macOS only the automated tests have run so far.
-
-## Build
+### Build from source
 
 ```
 cargo build --release
 ```
 
-Windows needs the MSVC toolchain with the C++ Build Tools. Build from PowerShell, Git Bash has its own `link`.
+You need a stable Rust that knows edition 2024 (1.85 or newer). On Windows you also need the MSVC toolchain with the
+C++ Build Tools; build from PowerShell, because Git Bash has its own `link`. The build makes two programs:
 
-## Use
+| program | what it is |
+|---|---|
+| `ffs` | the terminal, and every `ffs <command>` |
+| `ffs-cli` | Windows only, shipped as `ffs.com`. Shells prefer it over `ffs.exe` and wait for it, so the answer of `ffs theme` comes before the next prompt |
+
+Tests and checks, the same as in CI:
+
+```
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+test/smoke.sh target/release/ffs     # opens a real window, waits for a prompt, changes a setting, quits
+```
+
+The packages come from `packaging/windows/ffs.iss` (Inno Setup), `packaging/macos/package.sh` and
+`packaging/linux/package.sh`. A tag `v*` builds and tests all of them on GitHub Actions and makes a draft release.
+
+`FFS_TRACE=1` prints timings, `FFS_INSTANCE=name` runs a second ffs next to yours, `FFS_CONFIG=path` uses another
+settings file.
+
+## 3. What it installs
+
+Nothing runs at login, and nothing is installed for other users.
+
+**Windows** (setup.exe)
+
+| what | where |
+|---|---|
+| `ffs.exe`, `ffs.com`, `ffs.png` | `%LOCALAPPDATA%\Programs\ffs` |
+| a Start menu entry | your Start menu |
+| that folder on your `PATH` | your user environment, so new terminals know `ffs` |
+| "Open in ffs" on folders, the background of folders and drives | your file associations, `HKCU\Software\Classes`. On Windows 11 under "Show more options" |
+| the name and icon of its notifications | `HKCU\Software\Classes\AppUserModelId` |
+
+The uninstaller in Settings, Apps closes ffs, turns `ffs default-terminal` off and removes all of the above.
+
+**macOS**: `ffs.app` in `/Applications`, or in `~/Applications` if that is not writable. One binary for both kinds of
+Mac, signed ad hoc.
+
+**Linux**: the `.deb` installs `/usr/bin/ffs`, its `.desktop` file, its icon, the `xterm-ffs` terminfo entry and this
+readme, and depends on libxkbcommon, libxcursor, libxi and Vulkan or OpenGL. The install script without apt puts
+`ffs` in `~/.local/bin`, the `.desktop` file in `~/.local/share/applications` and the icon in
+`~/.local/share/icons`.
+
+**What ffs writes while it runs**
+
+| file or folder | in | what |
+|---|---|---|
+| `ffs.toml` | `%APPDATA%\ffs`, `~/.config/ffs`, `~/Library/Application Support/ffs` | your settings, only once you change one |
+| `fonts/`, `packs/` | next to `ffs.toml` | fonts you added, packs you installed |
+| `history.txt` | `%LOCALAPPDATA%\ffs`, `~/.local/share/ffs`, `~/Library/Application Support/ffs` | the commands you ran, for suggestions |
+| `shell/` | the same folder | the scripts that mark prompts and commands, see [Command blocks](#command-blocks) |
+| `web/` | the same folder | the cache and cookies of web previews, Windows only |
+
+Recordings go to your videos folder. Your own shell profile is never changed: ffs starts the shell with its script,
+and the script loads your profile.
+
+## 4. Commands and default keys
+
+### Commands
+
+These work in any shell, also while ffs is closed, and open windows follow at once.
 
 | command | |
 |---|---|
 | `ffs` | open a window |
 | `ffs <folder>` | open a window in that folder |
-| `ffs quit` | close everything |
-| `ffs settings` | list all settings |
-| `ffs theme nord` | change a setting, open windows follow |
-| `ffs theme` | show the choices |
-| `ffs font ~/Downloads/Hack.ttf` | add a font file and use it |
-| `ffs show <file or address>` | look at it next to the shell, `--tab` for a tab, `--close` |
-| `ffs agents on` | tell AI agents about that |
-| `ffs default-terminal on` | open programs and scripts in ffs (Windows 11) |
+| `ffs quit` | close everything, also the part in the background |
+| `ffs show <file or address>` | look at it next to the shell. `--tab` for a tab of its own, `--close` to close it |
+| `ffs agents on`, `ffs agents off` | tell Claude Code, Codex and Gemini CLI about `ffs show`, or take it back |
+| `ffs mcp` | the MCP server that agents start, see [AI agents](#ai-agents) |
+| `ffs settings` | list all settings with their values |
+| `ffs <setting> <value>` | change one, for example `ffs theme ffs-dark`, `ffs typing particles`, `ffs opacity 85` |
+| `ffs <setting>` | show the choices, for example `ffs theme` |
+| `ffs font "Fira Code" 14`, `ffs font ~/Downloads/Hack.ttf` | choose a font, or add a font file and use it |
+| `ffs wallpaper desktop ascii 60` | a picture behind the text, how to show it, how much shows through |
 | `ffs shell`, `ffs shell git-bash` | list the shells, choose the one for new tabs |
-| `ffs update` | install the newest ffs |
-| `ffs why-slow` | find slow lines in your shell profile |
-| `ffs add <url or zip>` | install a pack |
+| `ffs default-terminal on` | open console programs and scripts in ffs, Windows 11 |
+| `ffs add <url or zip>` | install a pack of themes and effects |
 | `ffs packs`, `ffs remove <pack>` | list and remove packs |
+| `ffs update` | install the newest ffs |
+| `ffs why-slow` | find the slow lines in your shell profile |
 
-| keys (Cmd instead of Ctrl+Shift on macOS) | |
+### Keys
+
+On macOS, Cmd takes the place of Ctrl+Shift.
+
+| keys | |
 |---|---|
-| Ctrl+Shift+K | command palette |
+| Ctrl+Shift+K | command palette, with every command below |
 | Ctrl+, | settings |
-| Ctrl+Space | suggest commands and files |
+| Ctrl+Space | the dropdown of recent commands and files |
+| Right or End | take the grey suggestion |
 | Ctrl+Shift+M | start or stop recording |
 | Ctrl+Shift+T, Ctrl+Shift+N | new tab, new window |
 | Ctrl+Shift+Y, or the arrow next to + | new tab with another shell |
 | Ctrl+Tab, Ctrl+Shift+Tab | next tab, previous tab |
-| Ctrl+Shift+W | close |
+| Ctrl+Shift+W | close the pane, preview or tab |
+| Ctrl+Shift+D, Ctrl+Shift+S | split to the right, split down |
+| Ctrl+Shift+J, Ctrl+Shift+Z | next pane, show only this pane (and all again) |
 | Ctrl+Shift+F | search the output |
 | Ctrl+Shift+L | list the links and files on the screen |
 | Ctrl+Shift+P | move the preview to a tab, or back |
-| Ctrl+Shift+D, Ctrl+Shift+S | split to the right, down |
-| Ctrl+Shift+J, Ctrl+Shift+Z | next pane, show only this pane |
+| Ctrl+Shift+O | copy the output of the command |
+| Ctrl+Shift+E | fold the output of the command |
+| Ctrl+Shift+R | type the command again |
 | Ctrl+Shift+C, Ctrl+Shift+V | copy, paste |
 | Ctrl+V, right click | paste, on Windows. With text selected, a right click copies it |
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | text size |
 | Shift+PageUp, Shift+PageDown | scroll |
+| Ctrl+click, Ctrl+Shift+click | open a link or file next to the shell, or outside of ffs |
 
-Shift selects text in programs that use the mouse.
+Shift selects text in programs that use the mouse. Any of these can be changed under `[keys]` in `ffs.toml`, by the
+names of the command palette: `new-tab = "Ctrl+Alt+T"`, `record = "F9"`.
 
-ffs stays in the background after the last window closes, so the next one opens at once.
-`background = false` turns that off.
+## 5. Features, and how they work
 
-It also keeps one shell started for the next tab or window. `prewarm = false` turns that off.
+### Animations
 
-### Links and previews
+![Commands typed into ffs with a grey suggestion from the history](docs/images/ghost.png)
+
+Every key you type, delete, complete or bring back from the history can have an effect, and there are 23 to choose
+from: glitch, blink, particles, blur, spring, tracking, dissolve, erase, accelerate, scramble, typeout, snap, wipe,
+fade, drop, rise, slide, zoom, wave, bounce, neon, matrix, or none. `ffs typing` lists the ones for typing, and the
+same goes for `backspace`, `completion` and `history`.
+
+```toml
+[animations]
+enabled = true          # follows the system setting by default
+speed = 1.0             # 0.25 to 4
+typing = "glitch"
+backspace = "dissolve"
+completion = "scramble"
+history = "wipe"
+submit = true           # fade the command on Enter
+reveal = true           # fade in output
+power = true            # sparks and cursor trail
+```
+
+**How it works.** ffs runs the terminal emulation of [alacritty_terminal](https://crates.io/crates/alacritty_terminal)
+and draws everything itself with [wgpu](https://wgpu.rs): DirectX 12 on Windows, Metal on macOS, Vulkan or OpenGL on
+Linux. Glyphs are rasterized once with [swash](https://crates.io/crates/swash) into an atlas on the GPU. Each frame,
+every letter is one quad, and the shader gets its place, its color, a random seed and its progress from 0 (just
+typed) to 1 (settled). An effect is a function of those, so a letter can be blurred, shifted, cut into slices or
+turned into dust without the grid ever being wrong: what is in the cell is the real text, only its drawing changes.
+That is why effects work in vim too, and why copying and searching always see the plain text. ffs draws a frame only
+when something changed or moves. Animations follow the system setting for reduced motion unless you turn them on.
+
+### Command blocks
+
+![Two commands in ffs, each with its run time](docs/images/blocks.png)
+
+Every command shows its run time and its exit code, and has a bar next to it.
+
+| keys | |
+|---|---|
+| Ctrl+Shift+O | copy its output |
+| Ctrl+Shift+E, or click the bar next to it | fold its output |
+| Ctrl+Shift+R | type it again |
+
+When ffs is in the background, it notifies you when a command that ran for 10 seconds ends, and when a program asks
+for attention.
+
+**How it works.** ffs starts PowerShell, bash 4.4 or newer, zsh and fish with a small script of its own, which loads
+your profile and then marks where each prompt, command and output starts. The marks travel inside the terminal output
+as hyperlinks that only ffs reads, so they survive scrolling, resizing and full-screen programs. This works with
+oh-my-posh, starship and the like.
+
+The shell, folder and branch are at the top, commands and their output in the middle, and you type in the box at the
+bottom. Full-screen programs like vim get the whole pane. This layout hides your shell's own prompt too.
+`ffs input inline` brings it back, and you type after it as usual. Command Prompt, Nushell, WSL and shells not listed
+above always work that way, without blocks.
+
+### Suggestions and the dropdown of recent commands
+
+![The dropdown of recent commands: git commands from the history of this folder](docs/images/dropdown.png)
+
+While you type, ffs completes the command in grey from what you ran before; Right or End takes it. Ctrl+Space opens a
+dropdown of recent commands that contain what you typed, and of files once you type a path. Up and Down choose,
+Enter puts it in the box, Esc closes it. Commands that start with what you typed come first, then those that contain
+it, and those you ran in this folder come before those from elsewhere.
+
+**How it works.** The history is `history.txt` in the data folder, with the folder of each command, plus the
+histories of PowerShell, bash, zsh and fish, which ffs reads but never writes. Commands that start with a space or
+contain words like `password`, `token` or `secret` are not kept. bash hides the leading space from ffs. ffs stays
+out of the way when the shell suggests commands on its own.
+
+### AI agents
+
+![Claude Code in ffs has opened report.pdf next to the conversation](docs/images/agent-pdf.png)
+
+![Claude Code in ffs has opened a GitHub page next to the conversation](docs/images/agent-web.png)
+
+`ffs agents on` adds ffs to Claude Code, Codex and Gemini CLI. From their next start they know that this terminal can
+show files and web pages, so "open the report", "show me the page you just made" or "open localhost:3000" opens it
+right next to the conversation. The preview follows changes of the file, so a page an agent is writing updates as it
+writes. `ffs agents off` takes it back.
+
+For any other agent, add the MCP server `ffs mcp`, or write into its instructions: *Run `ffs show <file or address>`
+to show the user a document, a picture or a web page.*
+
+**How it works.** `ffs agents on` runs each agent's own `mcp add` command to register `ffs mcp` for your user.
+`ffs mcp` speaks the Model Context Protocol on stdin and stdout and offers two tools, `show_preview` and
+`close_preview`. Each shell ffs starts gets the variable `FFS_SESSION`, the agent passes it on to the server it
+starts, and the server hands the request to the running ffs, which opens the preview next to exactly that pane. The
+agent only learns that the user sees the file, never its content. Outside ffs the server offers no tools, so the agent
+is not told about something it cannot use.
+
+### Previews of files and web pages
 
 Ctrl+click (Cmd+click on macOS) a web address or a file name in the output, and it opens next to the shell. Names like
-`src/app.rs:120` go to that line. Ctrl+Shift+click opens it outside of ffs: in the browser, or the program for that kind
-of document.
+`src/app.rs:120` go to that line. Ctrl+Shift+click opens it outside of ffs: in the browser, or the program for that
+kind of document. `ffs show notes.md` and `ffs show http://localhost:3000` do the same from any shell or script, and
+Ctrl+Shift+L lists everything on the screen that can be opened.
 
 | what | how |
 |---|---|
@@ -112,36 +340,22 @@ of document.
 | PNG, JPEG, GIF, WebP, BMP, ICO | Ctrl+wheel zooms |
 | PDF, HTML, SVG, audio, video, web pages | in a web view, on Windows and macOS. Linux opens them in your own programs |
 
-A preview follows changes of its file. Drag the line next to it to change its width. Its buttons go back, reload, open
-the page outside, move it to a tab of its own and close it. Pages cannot use the camera, the microphone or your
-location, cannot download files and cannot start programs. Pictures from the web are not loaded in Markdown files.
+A preview follows changes of its file. Drag the line next to it to change its width. Its buttons go back, reload,
+open the page outside, move it to a tab of its own and close it. On Windows, web pages and the PDF viewer follow the
+theme of ffs, light or dark.
 
-`ffs show notes.md` and `ffs show http://localhost:3000` do the same from any shell or script.
+**How it works.** Markdown, text and folders are laid out by ffs itself in the terminal's font. Web pages use the
+system's web view: WebView2 on Windows, WKWebView on macOS. Pages cannot use the camera, the microphone or your
+location, cannot download files and cannot start programs. Pictures from the web are not loaded in Markdown files, so
+a document cannot tell anyone that you read it.
 
-### AI agents
+### Panes and tabs
 
-`ffs agents on` adds ffs to Claude Code, Codex and Gemini CLI. From their next start they know that this terminal can
-show files and web pages, so "open the report" opens it right next to the conversation. `ffs agents off` takes it back.
+![Two panes side by side, a server log on the right](docs/images/panes.png)
 
-For any other agent, add the MCP server `ffs mcp`, or write into its instructions: *Run `ffs show <file or address>` to
-show the user a document, a picture or a web page.*
-
-### Search
-
-Ctrl+Shift+F searches everything that can be scrolled back to. Enter goes to older matches, Shift+Enter to newer ones.
-
-| keys | |
-|---|---|
-| Alt+C | match upper and lower case |
-| Alt+R | regular expression |
-| Ctrl+Enter | copy every line with a match |
-
-### Panes
-
-Split as often as you like, and drag the lines between the panes to resize them. Ctrl+Shift+Z shows only the pane in use
-and brings the others back. The X at the top of a pane closes only that one.
-
-Drag things where you want them. A mark shows where they will go, and Esc cancels.
+Split as often as you like, and drag the lines between the panes to resize them. Ctrl+Shift+Z shows only the pane in
+use and brings the others back. The X at the top of a pane closes only that one. Drag things where you want them; a
+mark shows where they will go, and Esc cancels.
 
 | drag | to | |
 |---|---|---|
@@ -154,74 +368,23 @@ Drag things where you want them. A mark shows where they will go, and Esc cancel
 A tab brings all its panes with it and they stay a group. So put B below A, then drag C to the right edge: A and B
 share the left side, C has the right one.
 
-### Shells
+### Search
 
-The Shell page of the settings lists what is installed: PowerShell, Windows PowerShell, Command Prompt, Git Bash,
-Nushell and your WSL systems on Windows, and the shells of `/etc/shells` elsewhere. New tabs start the marked one. The
-arrow next to + opens one tab with another, and a split starts the same shell as the pane it came from. Azure Cloud Shell
-is in that list too, it opens as a web page.
+![A search for "iss" in the output of a server, three matches](docs/images/search.png)
 
-Command Prompt, Nushell and WSL have no input box and no command blocks. Add more to the list in `ffs.toml`:
-
-```toml
-[[shells]]
-name = "My server"
-program = "ssh"
-args = ["me@example.com"]
-```
-
-### TERM on Linux
-
-On Linux `TERM` is `xterm-ffs`, and ffs brings the description that programs need for it. Other computers do not have
-that. If a program says `unknown terminal type` after `ssh`, copy it there once:
-
-```sh
-infocmp -x xterm-ffs | ssh me@example.com -- tic -x -
-```
-
-or connect with `TERM=xterm-256color ssh me@example.com`. The same goes for `sudo`, unless ffs came from the `.deb`.
-
-### Default terminal
-
-On Windows 11, `ffs default-terminal on` opens console programs and scripts in ffs, for example a `.bat` file you
-double-click. It uses the console host of Windows Terminal, which has to stay installed. The settings of Windows do not
-list ffs, and changing the terminal there turns it off again, as does `ffs default-terminal off`.
-
-The installer also adds "Open in ffs" to the menu of folders. On Windows 11 it is under "Show more options".
-
-### Layout
-
-The shell, folder and branch are at the top, commands and their output in the middle, and you type in the box at the
-bottom. Full-screen programs like vim get the whole pane. This layout hides your shell's
-own prompt, oh-my-posh and the like too. `ffs input inline` brings it back, and you type after it as usual. Shells that
-are not listed below always work that way.
-
-### Command blocks
-
-Every command shows its run time and exit code. Needs PowerShell, bash 4.4, zsh or fish, and works with oh-my-posh,
-starship and the like.
+Ctrl+Shift+F searches everything that can be scrolled back to. Enter goes to older matches, Shift+Enter to newer ones.
 
 | keys | |
 |---|---|
-| Ctrl+Shift+O | copy its output |
-| Ctrl+Shift+E, or click the bar next to it | fold its output |
-| Ctrl+Shift+R | type it again |
-
-When ffs is in the background, it notifies you when a command that ran for 10 seconds ends, and when a program asks
-for attention.
-
-### Suggestions
-
-ffs completes commands you ran before in grey; Right or End accepts. It stays out of the way when the shell does this
-itself. Ctrl+Space opens a list of commands and files.
-
-Commands are kept in `history.txt` in the data folder. Those that start with a space or contain words like `password` or
-`token` are not. bash hides the leading space from ffs.
+| Alt+C | match upper and lower case |
+| Alt+R | regular expression |
+| Ctrl+Enter | copy every line with a match |
 
 ### Recording
 
 ffs records itself, no screen recorder needed. Every frame comes straight from the GPU with all effects, and other
-windows, notifications and the desktop are never in the picture. Web pages in a preview are not either.
+windows, notifications and the desktop are never in the picture. Web pages in a preview are not either, because the
+system draws those. The demo at the top shows web pages, so it was filmed from the screen instead.
 
 1. Give the window the size the video should have. A recording ends when the size changes.
 2. Press Ctrl+Shift+M, or choose "Start or stop recording" in the command palette. A red sign at the bottom shows the
@@ -235,81 +398,57 @@ windows, notifications and the desktop are never in the picture. Web pages in a 
 | `folder = "~/clips"` under `[recording]` in `ffs.toml` | save somewhere else |
 | `record = "F9"` under `[keys]` in `ffs.toml` | another shortcut |
 
-For a good recording, use larger text (`ffs size 18`) and a window of about 1000 by 600 pixels. See-through windows are
-solid while they are recorded.
+For a good recording, use larger text (`ffs size 18`) and a window of about 1000 by 600 pixels. See-through windows
+are solid while they are recorded.
 
-### Animations
+**How it works.** After each frame is drawn, ffs copies it from the GPU into memory on another thread, so drawing
+never waits. A GIF frame keeps only the part of the screen that changed, and the time until the next change becomes its
+delay, so a pause costs nothing. GIFs are encoded by ffs itself; MP4 frames go to ffmpeg through a pipe.
 
-Text is always on screen at once, effects only change how it is drawn. They work in every shell and in full-screen
-programs like vim.
+### Starts fast, stays out of the way
 
-```toml
-[animations]
-enabled = true          # follows the system setting by default
-speed = 1.0             # 0.25 to 4
-typing = "glitch"       # `ffs typing` lists them all, the same goes for the next three
-backspace = "dissolve"
-completion = "scramble"
-history = "wipe"
-submit = true           # fade the command on Enter
-reveal = true           # fade in output
-power = true            # sparks and cursor trail
-```
+ffs stays in the background after the last window closes, so the next one opens at once; `background = false` turns
+that off. It also keeps one shell started for the next tab or window; `prewarm = false` turns that off. Only the first
+GPU is asked for its abilities at startup, which saves about half a second on laptops with two. `ffs why-slow` measures
+how much of your shell's start is its profile, for PowerShell, bash, zsh and fish, and points at the slow lines where it
+can, because a slow prompt is usually the profile and not the terminal.
 
-### Cursor
+### Shells
 
-```toml
-cursor_blink = true
-
-[cursor]
-shape = "block"         # rounded, bar, underline, outline
-motion = "glide"        # jump, spring, stretch
-blink = "blink"         # fade, pulse
-glow = false
-```
-
-Programs like vim can still ask for another shape.
-
-### Tabs
+The Shell page of the settings lists what is installed: PowerShell, Windows PowerShell, Command Prompt, Git Bash,
+Nushell and your WSL systems on Windows, and the shells of `/etc/shells` elsewhere. New tabs start the marked one. The
+arrow next to + opens one tab with another, and a split starts the same shell as the pane it came from. Azure Cloud
+Shell is in that list too, it opens as a web page. Add your own to the list in `ffs.toml`:
 
 ```toml
-[tabs]
-place = "top"           # bottom, left
-style = "pill"          # line, block, plain
-label = "shell"         # folder, both
-width = "fit"           # equal
+[[shells]]
+name = "My server"
+program = "ssh"
+args = ["me@example.com"]
 ```
 
-### Fonts
+### Default terminal on Windows
 
-The Text page of the settings lists the fonts of ffs and the monospace fonts on your computer. "Add font files..."
-takes `.ttf`, `.otf` and `.ttc` files, for example from your downloads. Choose all styles of a font at once to get its
-bold and italic too. ffs copies them into the `fonts` folder next to `ffs.toml`, delete them there to remove them.
+On Windows 11, `ffs default-terminal on` opens console programs and scripts in ffs, for example a `.bat` file you
+double-click. It uses the console host of Windows Terminal, which has to stay installed: Windows asks that console host
+for a window, and it hands the program to ffs. The settings of Windows do not list ffs, and changing the terminal
+there turns it off again, as does `ffs default-terminal off`.
 
-### Glass
+### TERM on Linux
 
-The themes that start with `glass` show what is behind the window, frosted, with light on the edges of the panes. They
-look best over a colorful desktop, or with a background of their own: `ffs theme glass-ocean`, `ffs wallpaper aurora`.
-Lower `opacity` to see more. The blur needs Windows 11 or macOS, on Linux it depends on the desktop.
+On Linux `TERM` is `xterm-ffs`, and ffs brings the description that programs need for it. Other computers do not have
+that. If a program says `unknown terminal type` after `ssh`, copy it there once:
 
-### Background and opacity
-
-```toml
-opacity = 85            # 10 to 100
-blur = true
-
-[wallpaper]
-image = "~/Pictures/hills.jpg"   # or "desktop" (Windows), or painted by ffs in the colors of the theme:
-                                 # aurora, gradient, haze, waves, stars, grid, dots, rain
-style = "image"                  # or "ascii", "ascii-theme"
-transparency = 70
-fit = "fill"                     # or "whole"
-blur = 0                         # to 100
+```sh
+infocmp -x xterm-ffs | ssh me@example.com -- tic -x -
 ```
 
-## Packs
+or connect with `TERM=xterm-256color ssh me@example.com`. The same goes for `sudo`, unless ffs came from the `.deb`.
 
-A pack is a zip with themes and effects. Install it with `ffs add` or drop it on the settings panel.
+### Packs
+
+A pack is a zip with themes and effects. Install it with `ffs add` or drop it on the settings panel. Packs hold colors
+and shaders, never scripts.
 
 ```
 pack.toml            name = "ember"; optional: about, author
@@ -317,7 +456,7 @@ themes/ember.toml    bg, fg, dim, selection, accent = "#1a1210"; ansi = eight co
 effects/burn.wgsl    used with `ffs typing burn`
 ```
 
-An effect is one WGSL function, without loops or bindings:
+An effect is one WGSL function, without loops or bindings, and it gets the same inputs as the effects of ffs:
 
 ```wgsl
 fn effect(l: Letter) -> vec4<f32> {
@@ -335,48 +474,170 @@ fn effect(l: Letter) -> vec4<f32> {
 | `glyph(l, p)` | coverage of the glyph at `p` |
 | `noise(p)` | random, 0 to 1 |
 
-## Settings
+## 6. Settings
 
-Ctrl+, opens the panel. The same settings work from any shell: `ffs typing blur`, `ffs opacity 85`,
-`ffs font "Fira Code" 14`, `ffs wallpaper desktop ascii 60`.
+![The settings panel, with the two themes of ffs first](docs/images/settings.png)
 
-`ffs.toml` is in `%APPDATA%\ffs` on Windows, `~/.config/ffs` on Linux and `~/Library/Application Support/ffs` on macOS.
-Changes apply when you save it. The defaults:
+Ctrl+, opens the panel. The same settings work from any shell, `ffs settings` lists them, and `ffs.toml` holds them:
+`%APPDATA%\ffs` on Windows, `~/.config/ffs` on Linux and `~/Library/Application Support/ffs` on macOS. Changes apply
+when you save the file, and your comments in it stay when ffs changes a setting.
+
+### Themes
+
+ffs comes with 88 themes. The default is `ffs-light`, off-white with layered panels; `ffs-dark` is the same in carbon.
+Until 1.4 the dark one was called `ffs`, and that name still works. The rest are in every color, and the ones that
+start with `glass` show what is behind the window, frosted, with light on the edges of the panes. They look best over
+a colorful desktop, or with a background of their own: `ffs theme glass-ocean`, `ffs wallpaper aurora`. The blur
+needs Windows 11 or macOS, on Linux it depends on the desktop.
+
+### All settings and their defaults
 
 ```toml
 theme = "ffs-light"      # or "ffs-dark", "crimson", "espresso", "mint", "glass" and 82 more
 input = "bottom"         # or "inline"
 scrollback = 10000
 padding = 24
-background = true
-prewarm = true
+opacity = 100            # 10 to 100
+blur = false
+background = true        # stay in the background for a fast next window
+prewarm = true           # keep a shell ready for the next tab
 notifications = true
 updates = true
 shell_integration = true
-suggestions = "ghost"   # keycap, off
+suggestions = "ghost"    # keycap, off
+cursor_blink = true
 
 [font]
-family = ""             # any installed monospace font, or one of ffs: JetBrains Mono, IBM Plex Mono,
-                        # Source Code Pro, Fira Mono, DM Mono, Space Mono, Courier Prime, VT323
+family = ""              # any installed monospace font, or one of ffs: JetBrains Mono, IBM Plex Mono,
+                         # Source Code Pro, Fira Mono, DM Mono, Space Mono, Courier Prime, VT323
 size = 13
 line_height = 1.7
 
+[cursor]
+shape = "block"          # rounded, bar, underline, outline
+motion = "glide"         # jump, spring, stretch
+blink = "blink"          # fade, pulse
+glow = false
+
+[tabs]
+place = "top"            # bottom, left
+style = "pill"           # line, block, plain
+label = "shell"          # folder, both
+width = "fit"            # equal
+
+[animations]
+enabled = true           # follows the system setting by default
+speed = 1.0
+typing = "glitch"
+backspace = "dissolve"
+completion = "scramble"
+history = "wipe"
+submit = true
+reveal = true
+power = true
+
+[wallpaper]
+image = ""               # a picture, "desktop" (Windows), or painted by ffs in the colors of the theme:
+                         # aurora, gradient, haze, waves, stars, grid, dots, rain
+style = "image"          # or "ascii", "ascii-theme"
+transparency = 70
+fit = "fill"             # or "whole"
+blur = 0                 # to 100
+
 [recording]
-format = "gif"          # mp4
+format = "gif"           # mp4
 folder = ""
 
 [keys]
-new-tab = "Ctrl+Alt+T"
+new-tab = "Ctrl+Alt+T"   # any command of the palette, by its name
 
-[shell]                 # default: PowerShell, or your login shell
+[shell]                  # default: PowerShell, or your login shell
 program = "C:/Program Files/Git/bin/bash.exe"
 args = ["-l", "-i"]
 ```
 
-## Development
+Programs like vim can still ask for another cursor shape.
 
-`FFS_TRACE=1` prints timings, `FFS_INSTANCE=name` runs a second ffs next to yours, `FFS_CONFIG=path` uses another
-settings file.
+### Fonts
+
+The Text page of the settings lists the fonts of ffs and the monospace fonts on your computer. "Add font files..."
+takes `.ttf`, `.otf` and `.ttc` files, for example from your downloads. Choose all styles of a font at once to get
+its bold and italic too. ffs copies them into the `fonts` folder next to `ffs.toml`; delete them there to remove them.
+
+## 7. Comparison with other terminals
+
+### Speed
+
+Measured on one Windows 11 laptop (1920×1080) on 22 December 2026, with the release builds each project publishes.
+Each terminal starts `cmd.exe`, which writes a file and stays open. Every number is the median of 7 runs.
+
+| terminal | start | window | shell | memory |
+|---|---|---:|---:|---:|
+| ffs 1.4.1 | cold | 268 ms | **142 ms** | 141 MB |
+| ffs 1.4.1 | from the background | **62 ms** | **122 ms** | |
+| Windows Terminal 1.25 | already running | 210 ms | 254 ms | |
+| WezTerm 20240203 | cold | 401 ms | 330 ms | **39 MB** |
+| Alacritty 0.17.0 | cold | **191 ms** | 283 ms | 40 MB |
+
+ffs has the shell running first in every case, because it starts the shell while the window is still being made, and
+a new window from the background is the fastest of all. Alacritty shows its empty window sooner on a cold start.
+ffs uses the most memory: about 140 MB, against about 40 MB for WezTerm and Alacritty.
+
+- **Window** is the time from starting the program until its window is on screen.
+- **Shell** is the time until the shell in it has run its first command.
+- **Memory** is the private memory of the terminal and everything it started, 3 seconds after it opened.
+- Windows Terminal was already running on that laptop, so it opened a new window in its running process. That is its
+  fast path, comparable to ffs in the background, and its memory is shared with the windows that were open, so it is
+  not listed.
+- Not measured: the time from a key to the screen. That needs a camera or a light sensor on the screen to measure
+  well, and the numbers above say nothing about it.
+
+kitty, Ghostty and iTerm2 do not run on Windows and Warp was not measured, so they are compared on features only.
+
+### Features
+
+What each terminal does without add-ons, from its own documentation in December 2026. "Add-on" names a well-known
+plugin or tool that brings it close.
+
+| | ffs | Windows Terminal | WezTerm | Alacritty | kitty | Ghostty | Warp | iTerm2 |
+|---|---|---|---|---|---|---|---|---|
+| Windows / macOS / Linux | ✓ ✓ ✓ | ✓ – – | ✓ ✓ ✓ | ✓ ✓ ✓ | – ✓ ✓ | – ✓ ✓ | ✓ ✓ ✓ | – ✓ – |
+| Drawn on the GPU | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Tabs and splits | ✓ | ✓ | ✓ | – (tmux) | ✓ | ✓ | ✓ | ✓ |
+| Effects on each typed, deleted or completed letter | ✓ 23, and your own in WGSL | – | – | – | – | – | – | – |
+| Effects on the whole screen | glass, backgrounds | pixel shaders, retro | – | – | – | GLSL shaders | – | – |
+| Command blocks with time and exit code | ✓ | marks | – | – | prompt jumps | prompt jumps | ✓ | marks |
+| Suggestions from the history | ✓ grey and dropdown | dropdown, after setup | – | – | – | – | ✓ | command history |
+| Files, PDFs and web pages next to the shell | ✓ | – | – | – | – | – | Markdown and code | – |
+| AI agents can open things in it | ✓ MCP, any agent | – | – | – | – | – | its own agent | its own AI chat |
+| Records itself to GIF or MP4 | ✓ | – | – | – | – | – | – | – |
+| Pictures from programs (sixel, kitty, iTerm2) | – | sixel | ✓ | – | ✓ | ✓ | ✓ | ✓ |
+| Ligatures | – | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
+| Multiplexer, remote sessions | – | – | ✓ | – | – | – | – | tmux -CC |
+| Settings | panel, TOML, `ffs <setting>` | panel, JSON | Lua | TOML | conf file | conf file | panel | panel |
+| License | GPL-3.0 | MIT | MIT | Apache-2.0 | GPL-3.0 | MIT | proprietary | GPL-2.0 |
+
+With add-ons the picture changes in places:
+
+- **Typing effects**: Hyper, an Electron terminal, gets sparks while typing from the
+  [hyperpower](https://github.com/vercel/hyperpower) plugin and its forks. kitty has a cursor trail. Neither changes
+  the letters themselves.
+- **Suggestions**: zsh-autosuggestions and fish give grey suggestions in any terminal, and fzf gives a searchable
+  history. ffs does it for PowerShell and bash too, without setup, and knows the folder each command ran in.
+- **Recording**: [asciinema](https://asciinema.org), [VHS](https://github.com/charmbracelet/vhs) and screen
+  recorders work with any terminal. asciinema records text rather than video, and VHS scripts a terminal of its own.
+  Neither records the effects of your own terminal.
+- **Previews**: in other terminals an agent opens files in your browser or editor, in another window.
+- **Ghostty on Windows**: community forks exist, the official builds are for macOS and Linux.
+
+Sources: [Windows Terminal shell integration and suggestions](https://learn.microsoft.com/en-us/windows/terminal/tutorials/shell-integration),
+[Windows Terminal appearance settings](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance),
+[WezTerm](https://wezterm.org/changelog.html), [kitty](https://sw.kovidgoyal.net/kitty/overview/),
+[kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/),
+[Ghostty](https://ghostty.org/docs/features), [Warp](https://docs.warp.dev/changelog/2025/),
+[Warp Markdown viewer](https://docs.warp.dev/terminal/more-features/markdown-viewer),
+[iTerm2 AI chat](https://iterm2.com/documentation-ai-chat.html), [iTerm2 images](https://iterm2.com/images.html).
+Corrections are welcome as issues.
 
 ## License
 
