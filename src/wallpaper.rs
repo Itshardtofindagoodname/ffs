@@ -48,6 +48,7 @@ pub fn load(wallpaper: &Wallpaper, theme: &Theme) -> Result<RgbaImage, String> {
     })
 }
 
+#[cfg(any(windows, target_os = "macos"))]
 pub fn logo(px: u32) -> RgbaImage {
     let picture = image::load_from_memory(include_bytes!("../public/ffs-256.png")).expect("our own picture");
     picture.resize_exact(px, px, FilterType::Lanczos3).into_rgba8()
