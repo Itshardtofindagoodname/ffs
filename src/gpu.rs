@@ -41,7 +41,6 @@ struct Glyph {
 enum GlyphKey {
     Text { c: char, variant: Variant, px: u32, cell: (u32, u32), span: u32 },
     Ui { c: char, font: UiFont, px: u32 },
-    Logo(u32),
 }
 
 pub struct Gpu {
@@ -309,16 +308,6 @@ impl Gpu {
         self.store(key, image)
     }
 
-    fn logo(&mut self, px: u32) -> Option<Glyph> {
-        if let Some(glyph) = self.glyphs.get(&GlyphKey::Logo(px)) {
-            return *glyph;
-        }
-        let data = crate::wallpaper::logo(px).into_raw();
-        let mut image = Image { content: Content::Color, data, ..Image::default() };
-        (image.placement.width, image.placement.height) = (px, px);
-        self.store(GlyphKey::Logo(px), Some(image))
-    }
-
     fn store(&mut self, key: GlyphKey, image: Option<Image>) -> Option<Glyph> {
         let glyph = image.filter(|i| i.placement.width > 0 && i.placement.height > 0).and_then(|image| {
             let (w, h) = (image.placement.width, image.placement.height);
@@ -500,13 +489,6 @@ impl<'a> Frame<'a> {
         quad.shape[2] = level.max(0.0);
         self.pictures.push(picture.clone());
         self.over.push(quad);
-    }
-
-    pub fn logo(&mut self, x: f32, y: f32, px: f32) {
-        if let Some(g) = self.gpu.logo(px as u32) {
-            let quad = self.quad([x, y, g.w, g.h], g.uv, [0; 3], g.kind);
-            self.over.push(quad);
-        }
     }
 
     pub fn background(&mut self, rect: Rect, color: Rgb) {

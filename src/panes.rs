@@ -1,4 +1,5 @@
 use crate::gpu::Rect;
+use crate::ui::contains;
 
 /// How the panes of a tab share its space. They go by the id of their session.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,14 +27,60 @@ pub fn cut([x, y, w, h]: Rect, down: bool, part: f32) -> (Rect, Rect, Bar) {
     (a, b, Bar { down, area: [x, y, w, h], line })
 }
 
+/// Where something that is dropped goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    /// Without a pane it goes next to all of them.
+    pub at: Option<u64>,
+    pub down: bool,
+    /// To the left or above.
+    pub first: bool,
+    pub area: Rect,
+}
+
+/// Next to the pane under the mouse, on the side the mouse is nearest to. Closer than `edge` to the border of
+/// `all`, next to everything in it.
+pub fn spot(panes: &[(u64, Rect)], all: Rect, mouse: (f32, f32), moved: Option<u64>, edge: f32) -> Option<Spot> {
+    if !contains(all, mouse) || panes.iter().all(|p| Some(p.0) == moved) && moved.is_some() {
+        return None;
+    }
+    let nearest = |[x, y, w, h]: Rect| {
+        let sides = [mouse.0 - x, x + w - mouse.0, mouse.1 - y, y + h - mouse.1];
+        let part = [sides[0] / w, sides[1] / w, sides[2] / h, sides[3] / h];
+        let side = (0..4).min_by(|&a, &b| part[a].total_cmp(&part[b])).unwrap_or(0);
+        (side, sides.into_iter().fold(f32::MAX, f32::min))
+    };
+    let (at, area) = match panes.iter().find(|p| contains(p.1, mouse)) {
+        Some(&(id, area)) if nearest(all).1 >= edge => (Some(id).filter(|id| Some(*id) != moved), area),
+        _ => (None, all),
+    };
+    if at.is_none() && area != all {
+        return None;
+    }
+    let side = nearest(area).0;
+    let (down, first) = (side > 1, side % 2 == 0);
+    let halves = cut(area, down, 0.5);
+    Some(Spot { at, down, first, area: if first { halves.0 } else { halves.1 } })
+}
+
 impl Tree {
-    pub fn split(&mut self, at: u64, new: u64, down: bool) {
+    /// Puts other panes next to one of these, or next to all of them.
+    pub fn join(self, new: Tree, at: Option<u64>, down: bool, first: bool) -> Tree {
         match self {
-            Tree::Pane(id) if *id == at => {
-                *self = Tree::Cut { down, part: 0.5, sides: Box::new([Tree::Pane(at), Tree::Pane(new)]) };
+            Tree::Cut { down: d, part, sides } if at.is_some() => {
+                let [a, b] = *sides;
+                let (a, b) =
+                    if a.has(at) { (a.join(new, at, down, first), b) } else { (a, b.join(new, at, down, first)) };
+                Tree::Cut { down: d, part, sides: Box::new([a, b]) }
             }
-            Tree::Pane(_) => {}
-            Tree::Cut { sides, .. } => sides.iter_mut().for_each(|side| side.split(at, new, down)),
+            old => Tree::Cut { down, part: 0.5, sides: Box::new(if first { [new, old] } else { [old, new] }) },
+        }
+    }
+
+    fn has(&self, pane: Option<u64>) -> bool {
+        match self {
+            Tree::Pane(id) => Some(*id) == pane,
+            Tree::Cut { sides, .. } => sides.iter().any(|side| side.has(pane)),
         }
     }
 
@@ -86,10 +133,9 @@ mod tests {
 
     #[test]
     fn panes_split_close_and_resize() {
-        let mut tree = Tree::Pane(1);
-        tree.split(1, 2, false);
-        tree.split(2, 3, true);
-        tree.split(1, 4, true);
+        let tree = Tree::Pane(1).join(Tree::Pane(2), Some(1), false, false);
+        let tree = tree.join(Tree::Pane(3), Some(2), true, false);
+        let mut tree = tree.join(Tree::Pane(4), Some(1), true, false);
         let (panes, bars) = places(&tree);
         let want = [
             (1, [0.0, 0.0, 50.0, 40.0]),
@@ -107,5 +153,37 @@ mod tests {
         let tree = tree.without(2).unwrap().without(1).unwrap();
         assert_eq!(places(&tree).0, [(4, [0.0, 0.0, 50.0, 80.0]), (3, [50.0, 0.0, 50.0, 80.0])]);
         assert_eq!(tree.without(4).unwrap().without(3), None);
+    }
+
+    #[test]
+    fn groups_go_next_to_a_pane_or_next_to_everything() {
+        let all = [0.0, 0.0, 100.0, 80.0];
+        let group = Tree::Pane(1).join(Tree::Pane(2), None, true, false);
+        let (panes, _) = places(&group);
+        // Near the left border: next to the whole group, whatever pane is there.
+        let left = spot(&panes, all, (3.0, 20.0), None, 5.0).unwrap();
+        assert_eq!((left.at, left.down, left.first, left.area), (None, false, true, [0.0, 0.0, 50.0, 80.0]));
+        let tree = group.clone().join(Tree::Pane(3), left.at, left.down, left.first);
+        let want = [(3, [0.0, 0.0, 50.0, 80.0]), (1, [50.0, 0.0, 50.0, 40.0]), (2, [50.0, 40.0, 50.0, 40.0])];
+        assert_eq!(places(&tree).0, want);
+
+        // Inside a pane: next to that one only. A group stays a group.
+        let right = spot(&panes, all, (90.0, 60.0), None, 5.0).unwrap();
+        assert_eq!((right.at, right.down, right.first, right.area), (Some(2), false, false, [50.0, 40.0, 50.0, 40.0]));
+        let pair = Tree::Pane(3).join(Tree::Pane(4), None, true, false);
+        let tree = group.join(pair, right.at, right.down, right.first);
+        let want = [
+            (1, [0.0, 0.0, 100.0, 40.0]),
+            (2, [0.0, 40.0, 50.0, 40.0]),
+            (3, [50.0, 40.0, 50.0, 20.0]),
+            (4, [50.0, 60.0, 50.0, 20.0]),
+        ];
+        assert_eq!(places(&tree).0, want);
+
+        // Not next to itself, and not outside.
+        assert_eq!(spot(&panes, all, (50.0, 60.0), Some(2), 5.0), None);
+        assert_eq!(spot(&panes[..1], all, (3.0, 20.0), Some(1), 5.0), None);
+        assert_eq!(spot(&panes, all, (50.0, 90.0), None, 5.0), None);
+        assert_eq!(spot(&[], all, (90.0, 40.0), None, 5.0).unwrap().at, None);
     }
 }

@@ -26,7 +26,7 @@ use crate::fx::{Effects, Pressed};
 use crate::gpu::{Frame, Gpu, Layers, Rect};
 use crate::history::History;
 use crate::links::{self, Link, Target};
-use crate::panes::{self, Bar, Tree};
+use crate::panes::{self, Bar, Spot, Tree};
 use crate::preview::{self, Preview};
 use crate::record::{self, Recorder};
 use crate::resident::Request;
@@ -83,8 +83,32 @@ struct Tab {
     reading: bool,
 }
 
+/// A tab or a pane that the mouse drags.
+struct Held {
+    what: What,
+    from: PhysicalPosition<f64>,
+    /// The tab that was shown before.
+    before: usize,
+    /// It left the place where it was clicked.
+    moving: bool,
+}
+
+#[derive(Clone, Copy)]
+enum What {
+    Tab(usize),
+    Pane(u64),
+}
+
+enum Goal {
+    /// In front of this tab.
+    Tab(usize),
+    Side(Spot),
+}
+
 #[derive(Default)]
 struct Places {
+    /// What the panes share.
+    shells: Rect,
     panes: Vec<(usize, Rect)>,
     preview: Option<Rect>,
     /// The one next to the preview comes last.
@@ -146,6 +170,7 @@ struct Win {
     link: Option<Link>,
     /// The bar between panes that is being moved.
     dragging: Option<usize>,
+    held: Option<Held>,
     panel: Option<Panel>,
     mouse: PhysicalPosition<f64>,
     mouse_inside: bool,
@@ -177,7 +202,7 @@ impl Tab {
     }
 
     fn places(&self, area: Rect) -> Places {
-        let mut places = Places::default();
+        let mut places = Places { shells: area, ..Places::default() };
         let (mut rest, mut last) = (area, None);
         if self.preview.is_some() {
             if self.panes.is_empty() {
@@ -187,6 +212,7 @@ impl Tab {
             let (left, right, bar) = panes::cut(area, false, self.part);
             (rest, places.preview, last) = (left, Some(right), Some(bar));
         }
+        places.shells = rest;
         if self.zoomed {
             places.panes.push((self.focus, rest));
         } else if let Some(tree) = &self.tree {
@@ -197,6 +223,15 @@ impl Tab {
         }
         places.bars.extend(last);
         places
+    }
+
+    fn take_pane(&mut self, id: u64) -> Option<Pane> {
+        let j = self.panes.iter().position(|p| p.session.id == id)?;
+        let pane = self.panes.remove(j);
+        self.tree = self.tree.take().and_then(|tree| tree.without(id));
+        self.focus = if j < self.focus { self.focus - 1 } else { self.focus.min(self.panes.len().saturating_sub(1)) };
+        self.zoomed = false;
+        Some(pane)
     }
 
     fn label(&self) -> String {
@@ -300,7 +335,7 @@ impl Win {
     /// Web pages are windows of their own: they are put in their place here, and hidden when something covers them.
     fn fit_previews(&mut self) {
         let (area, scale) = (self.area(), self.scale());
-        let covered = self.palette.is_some() || self.panel.is_some() || self.dragging.is_some();
+        let covered = self.palette.is_some() || self.panel.is_some() || self.dragging.is_some() || self.moving();
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let place = tab.places(area).preview;
             let Some(preview) = &mut tab.preview else { continue };
@@ -333,9 +368,148 @@ impl Win {
 
     /// Ends what belongs to the pane that was in use.
     fn leave(&mut self) {
-        (self.suggest, self.search, self.link) = (None, None, None);
+        (self.suggest, self.search, self.link, self.held) = (None, None, None, None);
         self.preedit.clear();
         self.seen();
+    }
+
+    fn moving(&self) -> bool {
+        self.held.as_ref().is_some_and(|h| h.moving)
+    }
+
+    /// Follows the mouse with what it holds. A tab that is over the panes shows the ones it can go next to.
+    fn drag_held(&mut self) {
+        let (from_top, scale) = (self.mouse().1, self.scale());
+        let (mouse, count) = (self.mouse, self.tabs.len());
+        let Some(held) = &mut self.held else { return };
+        held.moving |= (mouse.x - held.from.x).hypot(mouse.y - held.from.y) > 6.0 * scale as f64;
+        if !held.moving {
+            return;
+        }
+        if let What::Tab(i) = held.what {
+            let show = match held.before {
+                _ if from_top < ui::HEADER * scale || count < 2 => i,
+                before if before != i => before,
+                _ if i > 0 => i - 1,
+                _ => 1,
+            };
+            if show != self.active {
+                let held = self.held.take();
+                self.select_tab(show);
+                self.held = held;
+            }
+        }
+        self.window.request_redraw();
+    }
+
+    /// Lets go without moving anything.
+    fn let_go(&mut self) {
+        match self.held.take() {
+            Some(Held { what: What::Tab(i), .. }) if i != self.active => self.select_tab(i),
+            _ => self.window.request_redraw(),
+        }
+    }
+
+    /// Where the thing that is dragged would go, and what to mark there.
+    fn goal(&self) -> Option<(Goal, Rect)> {
+        let held = self.held.as_ref().filter(|h| h.moving)?;
+        let (mouse, scale) = (self.mouse(), self.scale());
+        let bar = [0.0, 0.0, self.size.width as f32, (ui::HEADER * scale).round()];
+        if ui::contains(bar, mouse) {
+            let tabs: Vec<Rect> = self.hits.iter().filter(|h| matches!(h.1, Action::Tab(_))).map(|h| h.0).collect();
+            let to = tabs.iter().filter(|r| r[0] + r[2] / 2.0 < mouse.0).count();
+            if matches!(held.what, What::Tab(i) if to == i || to == i + 1) {
+                return None;
+            }
+            let [x, y, w, h] = *tabs.get(to).or(tabs.last())?;
+            let x = if to < tabs.len() { x - 3.0 * scale } else { x + w + scale };
+            return Some((Goal::Tab(to), [x.round(), y, (2.0 * scale).round(), h]));
+        }
+        let tab = self.tab()?;
+        let places = tab.places(self.area());
+        let moved = match held.what {
+            What::Tab(i) if i == self.active => return None,
+            What::Tab(i) if self.tabs.get(i)?.panes.is_empty() => {
+                let area = panes::cut(places.shells, false, 0.5).1;
+                let free = tab.preview.is_none() && ui::contains(places.shells, mouse);
+                return free.then_some((Goal::Side(Spot { at: None, down: false, first: false, area }), area));
+            }
+            What::Tab(_) => None,
+            What::Pane(id) => Some(id),
+        };
+        let panes: Vec<_> = places.panes.iter().map(|&(i, area)| (tab.panes[i].session.id, area)).collect();
+        let spot = panes::spot(&panes, places.shells, mouse, moved, 28.0 * scale)?;
+        Some((Goal::Side(spot), spot.area))
+    }
+
+    /// Whether every pane keeps a usable size.
+    fn fits(&self, config: &Config, tree: &Tree, area: Rect) -> bool {
+        let mut panes = Vec::new();
+        tree.place(area, &mut panes, &mut Vec::new());
+        panes.iter().all(|p| roomy(self.place(config, p.1, config.boxed()).1))
+    }
+
+    /// Returns false if there is no room.
+    fn drop_held(&mut self, config: &Config, fonts: &Fonts) -> bool {
+        let (Some((goal, _)), Some(held)) = (self.goal(), &self.held) else {
+            self.let_go();
+            return true;
+        };
+        let (what, here) = (held.what, self.active);
+        match (what, goal) {
+            (What::Tab(i), Goal::Tab(to)) => {
+                let tab = self.tabs.remove(i);
+                let to = if to > i { to - 1 } else { to };
+                self.tabs.insert(to, tab);
+                self.select_tab(to);
+            }
+            (What::Pane(id), Goal::Tab(to)) => {
+                let Some(pane) = self.tabs[here].take_pane(id) else { return true };
+                self.tabs.insert(to, Tab::new(Some(pane), None));
+                self.select_tab(to);
+            }
+            (What::Pane(id), Goal::Side(spot)) => {
+                let tree = self.tabs[here].tree.clone().and_then(|tree| tree.without(id));
+                let Some(tree) = tree.map(|t| t.join(Tree::Pane(id), spot.at, spot.down, spot.first)) else {
+                    return true;
+                };
+                if !self.fits(config, &tree, self.tabs[here].places(self.area()).shells) {
+                    self.let_go();
+                    return false;
+                }
+                (self.tabs[here].tree, self.tabs[here].zoomed) = (Some(tree), false);
+                self.leave();
+            }
+            (What::Tab(i), Goal::Side(spot)) => {
+                let tree = match (self.tabs[here].tree.clone(), self.tabs[i].tree.clone()) {
+                    (Some(old), Some(new)) => Some(old.join(new, spot.at, spot.down, spot.first)),
+                    (old, new) => old.or(new),
+                };
+                let whole = self.tabs[here].places(self.area()).shells;
+                if tree.as_ref().is_some_and(|tree| !self.fits(config, tree, whole)) {
+                    self.let_go();
+                    return false;
+                }
+                let Tab { panes, focus, preview, part, .. } = self.tabs.remove(i);
+                self.active = if i < here { here - 1 } else { here };
+                let tab = &mut self.tabs[self.active];
+                if !panes.is_empty() {
+                    tab.focus = tab.panes.len() + focus;
+                }
+                tab.panes.extend(panes);
+                (tab.tree, tab.zoomed, tab.reading) = (tree, false, false);
+                if tab.preview.is_none() {
+                    (tab.preview, tab.part) = (preview, part);
+                } else if preview.is_some() {
+                    // There is only room for one, the other stays in its tab.
+                    self.tabs.insert(i, Tab::new(None, preview));
+                    self.active = here;
+                }
+                self.leave();
+            }
+        }
+        self.layout(config, fonts);
+        true
     }
 
     fn read(&mut self) -> Option<&mut Preview> {
@@ -411,9 +585,11 @@ impl Win {
         let action = self.action();
         let bars = self.tab().map_or(Vec::new(), |t| t.places(self.area()).bars);
         let icon = match (self.edge(), action) {
+            _ if self.moving() => CursorIcon::Grabbing,
             (Some(edge), _) => edge.into(),
             (_, Some(Action::Pane(_))) if self.link.is_some() && link_key(self.mods) => CursorIcon::Pointer,
             (_, Some(Action::Pane(_))) => CursorIcon::Text,
+            (_, Some(Action::PaneHead(_))) => CursorIcon::Grab,
             (_, Some(Action::Bar(i))) if bars.get(i).is_some_and(|b| b.down) => CursorIcon::RowResize,
             (_, Some(Action::Bar(_))) => CursorIcon::ColResize,
             (
@@ -596,10 +772,17 @@ impl Win {
         let in_use = self.focused && self.palette.is_none() && !self.panel.as_ref().is_some_and(|p| p.focused);
         let mut view = ui::View {
             scale,
-            mouse: if self.mouse_inside { self.mouse() } else { (-1.0, -1.0) },
+            mouse: if self.mouse_inside || self.moving() { self.mouse() } else { (-1.0, -1.0) },
             maximized: self.window.is_maximized(),
             split: self.tab().is_some_and(|t| t.panes.len() > 1),
             bars: self.tab().map_or(Vec::new(), |t| t.places(self.area()).bars),
+            held: self.held.as_ref().filter(|h| h.moving).map(|held| {
+                let label = match held.what {
+                    What::Tab(i) => self.tabs.get(i).map(Tab::label),
+                    What::Pane(_) => self.tab().map(Tab::label),
+                };
+                (label.unwrap_or_default(), self.goal().map(|g| g.1))
+            }),
             link: self.link.as_ref().map(|l| l.target.to_string()),
             tabs: Vec::new(),
             active: self.active,
@@ -958,6 +1141,7 @@ impl App {
             search: None,
             link: None,
             dragging: None,
+            held: None,
             panel: None,
             mouse: PhysicalPosition::new(-1.0, -1.0),
             mouse_inside: false,
@@ -1115,16 +1299,15 @@ impl App {
         let Some(pane) = win.pane() else { return };
         let (at, area) = (pane.session.id, panes::cut(pane.area, down, 0.5).1);
         let grid = win.place(&self.config, area, self.config.boxed()).1;
-        if grid.cols < 16 || grid.lines < 4 {
-            return self.say("There is no room for another pane.");
+        if !roomy(grid) {
+            return self.say(NO_ROOM);
         }
         let dir = self.folder(id);
         let Some(pane) = self.start_session(id, &dir, area, platform::current_env()) else { return };
         let Some(win) = self.windows.get_mut(&id) else { return };
         let Some(tab) = win.tabs.get_mut(win.active) else { return };
-        if let Some(tree) = &mut tab.tree {
-            tree.split(at, pane.session.id, down);
-        }
+        let new = Tree::Pane(pane.session.id);
+        tab.tree = tab.tree.take().map(|tree| tree.join(new, Some(at), down, false));
         tab.zoomed = false;
         tab.panes.push(pane);
         let last = tab.panes.len() - 1;
@@ -1135,10 +1318,8 @@ impl App {
     fn close_pane(&mut self, event_loop: &ActiveEventLoop, id: WindowId, i: usize, j: usize) {
         let Some(win) = self.windows.get_mut(&id) else { return };
         let Some(tab) = win.tabs.get_mut(i).filter(|t| j < t.panes.len()) else { return };
-        let gone = tab.panes.remove(j).session.id;
-        tab.tree = tab.tree.take().and_then(|tree| tree.without(gone));
-        tab.focus = if j < tab.focus { tab.focus - 1 } else { tab.focus.min(tab.panes.len().saturating_sub(1)) };
-        tab.zoomed = false;
+        let gone = tab.panes[j].session.id;
+        drop(tab.take_pane(gone));
         if tab.panes.is_empty() {
             return self.remove_tab(event_loop, id, i);
         }
@@ -1798,7 +1979,25 @@ impl App {
     fn click(&mut self, event_loop: &ActiveEventLoop, id: WindowId, action: Action, twice: bool) {
         let Some(win) = self.windows.get_mut(&id) else { return };
         match action {
-            Action::Tab(i) => win.select_tab(i),
+            Action::Tab(i) => {
+                let before = win.active;
+                win.select_tab(i);
+                win.held = Some(Held { what: What::Tab(i), from: win.mouse, before, moving: false });
+            }
+            Action::PaneHead(j) => {
+                if let Some(panel) = &mut win.panel {
+                    (panel.focused, panel.capturing) = (false, None);
+                }
+                win.select_pane(j);
+                let Some(tab) = win.tab() else { return };
+                let alone = tab.panes.len() == 1 && tab.preview.is_none();
+                let what = if alone { What::Tab(win.active) } else { What::Pane(tab.panes[tab.focus].session.id) };
+                win.held = Some(Held { what, from: win.mouse, before: win.active, moving: false });
+            }
+            Action::ClosePane(j) => {
+                let i = win.active;
+                self.close_pane(event_loop, id, i, j);
+            }
             Action::CloseTab(i) => self.close_tab(event_loop, id, i),
             Action::NewTab => self.run(event_loop, id, Command::NewTab),
             Action::Palette => self.run(event_loop, id, Command::Palette),
@@ -2013,6 +2212,9 @@ impl App {
         let Some(win) = self.windows.get_mut(&id) else { return };
         let mods = win.mods;
         win.typed = Instant::now();
+        if win.moving() && event.logical_key == Key::Named(NamedKey::Escape) {
+            return win.let_go();
+        }
         let shortcut = command::shortcut(&event.logical_key, mods, &self.config.keys);
         if win.palette.is_some() && !matches!(shortcut, Some(Command::Palette)) {
             return self.palette_key(event_loop, id, &event);
@@ -2074,6 +2276,12 @@ impl App {
         }
         if !pressed && button == MouseButton::Left && win.dragging.take().is_some() {
             return win.window.request_redraw();
+        }
+        if !pressed && button == MouseButton::Left && win.held.is_some() {
+            if !win.drop_held(&self.config, &self.fonts) {
+                self.say(NO_ROOM);
+            }
+            return;
         }
         let mut clicks = 1;
         if pressed && button == MouseButton::Left {
@@ -2166,6 +2374,10 @@ impl App {
         if let Some(i) = win.dragging {
             return self.drag_bar(id, i);
         }
+        if win.held.is_some() {
+            win.drag_held();
+            return win.update_icon();
+        }
         let cell = win.mouse_cell();
         if win.selecting {
             let Some((point, side)) = win.mouse_point() else { return };
@@ -2247,7 +2459,7 @@ impl App {
         win.link = None;
         let (mods, cell) = (win.mods, win.mouse_cell());
         let under = match win.action() {
-            Some(Action::Pane(i) | Action::Block(i, _)) => win.tab().and_then(|t| t.panes.get(i)),
+            Some(Action::Pane(i) | Action::PaneHead(i) | Action::Block(i, _)) => win.tab().and_then(|t| t.panes.get(i)),
             _ => None,
         };
         let (Some((column, line, _)), Some(pane)) = (cell, under.or(win.pane())) else { return };
@@ -2403,6 +2615,12 @@ impl App {
         }
         win.window.request_redraw();
     }
+}
+
+const NO_ROOM: &str = "There is no room for another pane.";
+
+fn roomy(grid: GridSize) -> bool {
+    grid.cols >= 16 && grid.lines >= 4
 }
 
 /// Held to open a link.
@@ -2622,6 +2840,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(focused) => {
                 win.focused = focused;
+                if !focused && win.held.is_some() {
+                    win.let_go();
+                }
                 win.typed = Instant::now();
                 if let Some(pane) = win.pane_mut()
                     && pane.session.term.lock().mode().contains(TermMode::FOCUS_IN_OUT)

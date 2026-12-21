@@ -54,6 +54,9 @@ pub enum Action {
     CloseWindow,
     MoveWindow,
     Pane(usize),
+    /// Its top line, to drag it.
+    PaneHead(usize),
+    ClosePane(usize),
     Block(usize, u32),
     Entry(usize),
     Suggestion(usize),
@@ -123,6 +126,8 @@ pub struct View {
     pub maximized: bool,
     pub split: bool,
     pub bars: Vec<Bar>,
+    /// What the mouse drags, and where it would go.
+    pub held: Option<(String, Option<Rect>)>,
     /// Address of the link under the mouse.
     pub link: Option<String>,
     pub tabs: Vec<Tab>,
@@ -144,7 +149,7 @@ pub fn draw(frame: &mut Frame, view: &View, theme: &Theme) -> Vec<(Rect, Action)
     let mut hits = Vec::new();
     for pane in &view.panes {
         hits.push((pane.area, Action::Pane(pane.index)));
-        pane_head(frame, view, pane, theme, &ui);
+        pane_head(frame, view, pane, theme, &ui, &mut hits);
     }
     hits
 }
@@ -162,12 +167,30 @@ pub fn draw_frame(frame: &mut Frame, view: &View, theme: &Theme, hits: &mut Vec<
     }
     title_bar(frame, view, theme, &ui, hits);
     status_line(frame, view, theme, &ui, hits);
+    if let Some((label, place)) = &view.held {
+        draw_held(frame, view, label, *place, theme, &ui);
+    }
     if let Some(palette) = &view.palette {
         draw_palette(frame, view, palette, theme, &ui, hits);
     }
 }
 
-fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui: &Ui) {
+fn draw_held(frame: &mut Frame, view: &View, label: &str, place: Option<Rect>, theme: &Theme, ui: &Ui) {
+    let s = view.scale;
+    let u = |v: f32| (v * s).round();
+    if let Some(place) = place {
+        // Between tabs it is only a line.
+        frame.fade(place, 0.0, 0.0, theme.accent, if place[2] < u(8.0) { 255 } else { 90 });
+    }
+    let w = frame.label_width(label, Medium, 12.0 * s).min(u(200.0)) + u(20.0);
+    let x = (view.mouse.0 + u(12.0)).min(frame.size.0 - w - u(4.0));
+    let y = (view.mouse.1 + u(12.0)).min(frame.size.1 - u(30.0));
+    frame.fill([x - 1.0, y - 1.0, w + 2.0, u(26.0) + 2.0], 7.0 * s, ui.line);
+    frame.fill([x, y, w, u(26.0)], 6.0 * s, theme.bg);
+    frame.label(label, (x + u(10.0), y + u(13.0)), Medium, 12.0 * s, theme.fg, w - u(19.0));
+}
+
+fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
     let s = view.scale;
     let u = |v: f32| (v * s).round();
     let (left, right) = (pane.area[0] + view.padding, pane.area[0] + pane.area[2] - view.padding);
@@ -179,7 +202,20 @@ fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui:
     };
     frame.fill([left, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, dot);
 
+    let [x, y, w, _] = pane.area;
+    hits.push(([x, y, w, view.padding + u(24.0)], Action::PaneHead(pane.index)));
     let mut end = right;
+    if view.split {
+        end -= u(20.0);
+        let close = [end, mid - u(10.0), u(20.0), u(20.0)];
+        let over = view.palette.is_none() && contains(close, view.mouse);
+        if over {
+            frame.fill(close, 5.0 * s, ui.danger_bg);
+        }
+        frame.icon(icon::CLOSE, end + u(10.0), mid, 14.0 * s, if over { ui.danger } else { ui.muted });
+        hits.push((close, Action::ClosePane(pane.index)));
+        end -= u(8.0);
+    }
     if let Some(branch) = &pane.branch {
         let w = frame.label_width(branch, Medium, 12.0 * s).min(160.0 * s);
         end -= w + u(16.0);
@@ -262,9 +298,7 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
     hits.push((rect, Action::Palette));
     let end = x;
 
-    let mut x = u(16.0);
-    frame.logo(x, mid - u(12.0), u(24.0));
-    x = frame.label("ffs", (x + u(32.0), mid), SemiBold, 15.0 * s, theme.fg, f32::MAX) + u(20.0);
+    let x = u(16.0);
 
     let dots = |tab: &Tab| if tab.dot.is_some() { u(16.0) } else { 0.0 };
     let fixed: f32 = view.tabs.iter().map(|t| u(63.0) + dots(t) + u(4.0)).sum::<f32>() + u(4.0);

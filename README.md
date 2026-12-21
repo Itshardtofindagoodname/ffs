@@ -109,7 +109,20 @@ Ctrl+Shift+F searches everything that can be scrolled back to. Enter goes to old
 ### Panes
 
 Split as often as you like, and drag the lines between the panes to resize them. Ctrl+Shift+Z shows only the pane in use
-and brings the others back.
+and brings the others back. The X at the top of a pane closes only that one.
+
+Drag things where you want them. A mark shows where they will go, and Esc cancels.
+
+| drag | to | |
+|---|---|---|
+| a tab | a side of a pane | puts it next to that pane, to the left, right, above or below |
+| a tab | the edge of the window | puts it next to all the panes together |
+| the top line of a pane | a side of another pane, or the edge | moves the pane |
+| the top line of a pane | the tabs | gives it a tab of its own |
+| a tab | between other tabs | changes the order |
+
+A tab brings all its panes with it and they stay a group. So put B below A, then drag C to the right edge: A and B
+share the left side, C has the right one.
 
 ### Default terminal
 
