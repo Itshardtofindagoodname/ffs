@@ -1,0 +1,59 @@
+#!/bin/sh
+# Installs the latest ffs on macOS or Linux, or updates it:
+#   curl -fsSL https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.sh | sh
+set -eu
+
+fail() { echo "$1" >&2; exit 1; }
+
+# In a function, so a download of this script that stops halfway runs nothing.
+main() {
+    release=https://github.com/Itshardtofindagoodname/ffs/releases/latest/download
+    case "$(uname -s)" in
+        Darwin) file='-macos\.dmg' ;;
+        Linux)
+            # The .deb brings the libraries ffs needs.
+            if command -v apt-get > /dev/null; then kind=deb; else kind='tar\.gz'; fi
+            file="-linux-$(uname -m)\.$kind" ;;
+        *) fail 'This script is for macOS and Linux. On Windows use install.ps1.' ;;
+    esac
+
+    folder=$(mktemp -d)
+    trap 'hdiutil detach -quiet "$folder/image" 2> /dev/null || true; rm -rf "$folder"' EXIT
+    trap 'exit 1' INT TERM
+    curl -fsSL -o "$folder/SHA256SUMS" "$release/SHA256SUMS"
+    line=$(grep -- "$file\$" "$folder/SHA256SUMS") || fail "The latest release has no download for $(uname -s) $(uname -m)."
+    sum=${line%% *} name=${line##* }
+    echo "Downloading $name"
+    curl -fL --progress-bar -o "$folder/$name" "$release/$name"
+    if command -v sha256sum > /dev/null; then got=$(sha256sum "$folder/$name"); else got=$(shasum -a 256 "$folder/$name"); fi
+    [ "${got%% *}" = "$sum" ] || fail 'The download is damaged, nothing was installed.'
+
+    case $name in
+        *.dmg)
+            apps=/Applications
+            [ -w "$apps" ] || { apps=$HOME/Applications; mkdir -p "$apps"; }
+            hdiutil attach -quiet -nobrowse -readonly -mountpoint "$folder/image" "$folder/$name"
+            # Copied in full before the old one goes.
+            rm -rf "$apps/.ffs-new.app"
+            cp -R "$folder/image/ffs.app" "$apps/.ffs-new.app"
+            rm -rf "$apps/ffs.app"
+            mv "$apps/.ffs-new.app" "$apps/ffs.app"
+            echo "ffs is in $apps." ;;
+        *.deb)
+            sudo=
+            [ "$(id -u)" = 0 ] || sudo=sudo
+            $sudo apt-get install -y "$folder/$name"
+            echo 'ffs is installed. Open it from your apps, or run ffs.' ;;
+        *)
+            bin=$HOME/.local/bin
+            mkdir -p "$bin"
+            tar -xzf "$folder/$name" -C "$folder"
+            # mv, because a running ffs cannot be written over.
+            cp "$folder/ffs" "$bin/.ffs-new"
+            mv -f "$bin/.ffs-new" "$bin/ffs"
+            echo "ffs is in $bin."
+            case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to your PATH to run it as ffs." ;; esac ;;
+    esac
+}
+
+main

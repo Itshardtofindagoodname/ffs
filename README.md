@@ -2,21 +2,36 @@
 
 A fast, animated terminal, written in Rust.
 
-![Typing and running commands in ffs](website/demo.gif)
+![A tour of ffs: history, search, files and websites next to the shell, panes and themes](website/demo.gif)
 
 ## Install
 
-On Windows, run this in PowerShell. It downloads the latest installer, checks it and runs it.
+Run the command for your system. It downloads the latest release, checks it and installs it.
+
+**Windows**, in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.ps1 | iex
 ```
 
-For macOS get the `.dmg`, for Linux the `.deb`, `.AppImage` or `.tar.gz` from the
-[latest release](https://github.com/Itshardtofindagoodname/ffs/releases/latest). The installer for Windows is there too.
+**macOS**, in Terminal:
 
-The files are not signed yet. Windows shows "Windows protected your PC" for an installer you downloaded with a browser:
-choose "More info", then "Run anyway". On macOS, allow ffs under System Settings, Privacy & Security.
+```sh
+curl -fsSL https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.sh | sh
+```
+
+**Linux** (x86_64), in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.sh | sh
+```
+
+With apt this installs the `.deb` and asks for your password. Elsewhere it puts `ffs` in `~/.local/bin`.
+
+You can also download the files yourself from the
+[latest release](https://github.com/Itshardtofindagoodname/ffs/releases/latest). They are not signed yet, so a browser
+download gets a warning. On Windows choose "More info", then "Run anyway". On macOS, allow ffs under System Settings,
+Privacy & Security.
 
 When a newer version is out, ffs says so at the bottom of the window. Click that, or run `ffs update`: on Windows it
 downloads and checks the new version, closes all ffs windows and opens the new one. On macOS and Linux it opens the
@@ -188,7 +203,7 @@ Commands are kept in `history.txt` in the data folder. Those that start with a s
 ### Recording
 
 ffs records itself, no screen recorder needed. Every frame comes straight from the GPU with all effects, and other
-windows, notifications and the desktop are never in the picture.
+windows, notifications and the desktop are never in the picture. Web pages in a preview are not either.
 
 1. Give the window the size the video should have. A recording ends when the size changes.
 2. Press Ctrl+Shift+M, or choose "Start or stop recording" in the command palette. A red sign at the bottom shows the
