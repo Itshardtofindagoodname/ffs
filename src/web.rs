@@ -65,8 +65,13 @@ mod view {
                 #[cfg(windows)]
                 let builder = {
                     use wry::WebViewBuilderExtWindows;
+                    // Pages and the PDF viewer follow the theme, not the system.
+                    // shortcut: read once per page, a page open while the theme changes keeps the old one until reloaded.
+                    let light = Config::load().is_ok_and(|c| c.theme().is_light());
                     // wry also turns off SmartScreen unless told otherwise.
-                    builder.with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
+                    builder
+                        .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
+                        .with_theme(if light { wry::Theme::Light } else { wry::Theme::Dark })
                 };
                 builder.build_as_child(window)
             });

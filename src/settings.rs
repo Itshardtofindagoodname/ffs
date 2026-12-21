@@ -413,10 +413,12 @@ impl Panel {
                         .map(|line| Row::Themes(line.iter().map(|t| (*t, std::ptr::eq(*t, config.theme()))).collect()));
                     section(title, tiles.collect()).collect::<Vec<_>>()
                 };
-                let mut rows = group("Glass", &|t| t.is_glass());
+                let ours = |t: &Theme| matches!(t.name, "ffs-light" | "ffs-dark");
+                let mut rows = group("ffs", &ours);
+                rows.extend(group("Glass", &|t| t.is_glass()));
                 rows.extend(group("Colors", &|t| !t.is_glass() && t.is_colorful() && !t.is_light()));
-                rows.extend(group("Dark", &|t| !t.is_glass() && !t.is_colorful() && !t.is_light()));
-                rows.extend(group("Light", &|t| !t.is_glass() && t.is_light()));
+                rows.extend(group("Dark", &|t| !t.is_glass() && !t.is_colorful() && !t.is_light() && !ours(t)));
+                rows.extend(group("Light", &|t| !t.is_glass() && t.is_light() && !ours(t)));
                 rows
             }
             1 => {
@@ -947,9 +949,12 @@ fn mark_chosen(frame: &mut Frame, on: bool, (to, mid): (f32, f32), theme: &Theme
     }
 }
 
-/// `ascii-theme` becomes `Ascii theme`.
+/// `ascii-theme` becomes `Ascii theme`. Our name stays small.
 fn pretty(name: &str) -> String {
     let name = name.replace('-', " ");
+    if name.starts_with("ffs ") {
+        return name;
+    }
     let mut letters = name.chars();
     letters.next().map_or(String::new(), |first| first.to_uppercase().collect::<String>() + letters.as_str())
 }
