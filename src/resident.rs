@@ -15,6 +15,7 @@ pub enum Request {
     },
     /// Close the preview next to this shell.
     Hide(u64),
+    Update(String),
     Quit,
 }
 
@@ -27,6 +28,7 @@ impl Request {
                 format!("show {session} {place} {}\n", Some(target).filter(|t| !t.contains('\n'))?)
             }
             Request::Hide(session) => format!("hide {session}\n"),
+            Request::Update(version) => format!("update {version}\n"),
             Request::Quit => "quit\n".into(),
         })
     }
@@ -41,6 +43,7 @@ impl Request {
                 Some(Request::Show { session, tab: place == "tab", target: target.into() })
             }
             Some(("hide", session)) => Some(Request::Hide(session.parse().ok()?)),
+            Some(("update", version)) => Some(Request::Update(version.into())),
             _ => (line == "quit").then_some(Request::Quit),
         }
     }
@@ -106,6 +109,7 @@ mod tests {
             Request::Open("C:/my projects/ünï".into()),
             Request::Show { session: 7, tab: true, target: "C:/my notes/a b.md:12".into() },
             Request::Hide(3),
+            Request::Update("1.2.3".into()),
             Request::Quit,
         ] {
             assert_eq!(Request::parse(&r.to_line().unwrap()), Some(r));

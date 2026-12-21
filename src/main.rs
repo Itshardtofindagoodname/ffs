@@ -32,6 +32,7 @@ mod shell;
 mod theme;
 mod tray;
 mod ui;
+mod update;
 mod wallpaper;
 mod warm;
 mod web;
@@ -54,6 +55,10 @@ pub enum UserEvent {
     Wallpaper(wallpaper::Wallpaper, Result<image::RgbaImage, String>),
     Recorded(Result<PathBuf, String>),
     Picture(PathBuf),
+    LookForUpdate,
+    /// What was found, and whether the user asked.
+    Update(Result<Option<String>, String>, bool),
+    UpdateFailed(String),
     Request(resident::Request),
     Preview(u64, links::Target, Result<Box<preview::Loaded>, String>),
     PreviewChanged(u64),
@@ -96,6 +101,10 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs packs                  the packs you have
   ffs remove <pack>
 
+  ffs shell                  the shells you have
+  ffs shell git-bash         start this one in new tabs
+
+  ffs update                 install the newest ffs
   ffs why-slow               what makes your shell start slowly
 
   ffs --version
@@ -144,6 +153,7 @@ fn main() -> ExitCode {
         ["-Embedding"] => return open(None, None),
         ["--help" | "-h"] => return say(HELP, true),
         ["--version" | "-V"] => return say(concat!("ffs ", env!("CARGO_PKG_VERSION")), true),
+        ["update"] => return say_result(update()),
         ["why-slow"] => return say_result(why::report()),
         ["add", from] => return say_result(packs::add(from)),
         ["remove", name] => return say_result(packs::remove(name)),
@@ -159,6 +169,21 @@ fn main() -> ExitCode {
         _ => return say(HELP, false),
     };
     open(Some(dir), None)
+}
+
+fn update() -> Result<String, String> {
+    let Some(version) = update::look()? else {
+        return Ok(format!("ffs {} is the newest one.", update::current()));
+    };
+    if !update::can_install() {
+        update::open_page();
+        return Ok(format!("ffs {version} is out. Its download page is open in your browser."));
+    }
+    // The one that runs can show what goes wrong.
+    if !resident::send(&resident::Request::Update(version.clone())) {
+        update::install()?;
+    }
+    Ok(format!("Downloading ffs {version}. All ffs windows will close, then the new ffs opens."))
 }
 
 /// Asks the ffs that runs already, or starts with a window in this folder.

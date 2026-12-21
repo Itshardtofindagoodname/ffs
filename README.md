@@ -6,7 +6,7 @@ A fast, animated terminal, written in Rust.
 
 ## Install
 
-On Windows, run this in PowerShell. It downloads the latest installer, checks it and runs it. The same line updates ffs.
+On Windows, run this in PowerShell. It downloads the latest installer, checks it and runs it.
 
 ```powershell
 irm https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.ps1 | iex
@@ -17,6 +17,10 @@ For macOS get the `.dmg`, for Linux the `.deb`, `.AppImage` or `.tar.gz` from th
 
 The files are not signed yet. Windows shows "Windows protected your PC" for an installer you downloaded with a browser:
 choose "More info", then "Run anyway". On macOS, allow ffs under System Settings, Privacy & Security.
+
+When a newer version is out, ffs says so at the bottom of the window. Click that, or run `ffs update`: on Windows it
+downloads and checks the new version, closes all ffs windows and opens the new one. On macOS and Linux it opens the
+download page. Once a day ffs asks GitHub which version is the newest, `ffs updates off` stops that.
 
 Developed on Windows. On Linux and macOS only the automated tests have run so far.
 
@@ -41,6 +45,8 @@ Windows needs the MSVC toolchain with the C++ Build Tools. Build from PowerShell
 | `ffs show <file or address>` | look at it next to the shell, `--tab` for a tab, `--close` |
 | `ffs agents on` | tell AI agents about that |
 | `ffs default-terminal on` | open programs and scripts in ffs (Windows 11) |
+| `ffs shell`, `ffs shell git-bash` | list the shells, choose the one for new tabs |
+| `ffs update` | install the newest ffs |
 | `ffs why-slow` | find slow lines in your shell profile |
 | `ffs add <url or zip>` | install a pack |
 | `ffs packs`, `ffs remove <pack>` | list and remove packs |
@@ -52,6 +58,7 @@ Windows needs the MSVC toolchain with the C++ Build Tools. Build from PowerShell
 | Ctrl+Space | suggest commands and files |
 | Ctrl+Shift+M | start or stop recording |
 | Ctrl+Shift+T, Ctrl+Shift+N | new tab, new window |
+| Ctrl+Shift+Y, or the arrow next to + | new tab with another shell |
 | Ctrl+Tab, Ctrl+Shift+Tab | next tab, previous tab |
 | Ctrl+Shift+W | close |
 | Ctrl+Shift+F | search the output |
@@ -60,6 +67,7 @@ Windows needs the MSVC toolchain with the C++ Build Tools. Build from PowerShell
 | Ctrl+Shift+D, Ctrl+Shift+S | split to the right, down |
 | Ctrl+Shift+J, Ctrl+Shift+Z | next pane, show only this pane |
 | Ctrl+Shift+C, Ctrl+Shift+V | copy, paste |
+| Ctrl+V, right click | paste, on Windows. With text selected, a right click copies it |
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | text size |
 | Shift+PageUp, Shift+PageDown | scroll |
 
@@ -123,6 +131,22 @@ Drag things where you want them. A mark shows where they will go, and Esc cancel
 
 A tab brings all its panes with it and they stay a group. So put B below A, then drag C to the right edge: A and B
 share the left side, C has the right one.
+
+### Shells
+
+The Shell page of the settings lists what is installed: PowerShell, Windows PowerShell, Command Prompt, Git Bash,
+Nushell and your WSL systems on Windows, and the shells of `/etc/shells` elsewhere. New tabs start the marked one. The
+arrow next to + opens one tab with another, and a split starts the same shell as the pane it came from. Azure Cloud Shell
+is in that list too, it opens as a web page.
+
+Command Prompt, Nushell and WSL have no input box and no command blocks. Add more to the list in `ffs.toml`:
+
+```toml
+[[shells]]
+name = "My server"
+program = "ssh"
+args = ["me@example.com"]
+```
 
 ### Default terminal
 
@@ -249,13 +273,14 @@ Ctrl+, opens the panel. The same settings work from any shell: `ffs typing blur`
 Changes apply when you save it. The defaults:
 
 ```toml
-theme = "ffs"            # or "ffs-light" and 50 more
+theme = "ffs"            # or "ffs-light", "crimson", "espresso", "mint" and 75 more
 input = "bottom"         # or "inline"
 scrollback = 10000
 padding = 24
 background = true
 prewarm = true
 notifications = true
+updates = true
 shell_integration = true
 suggestions = "ghost"   # keycap, off
 

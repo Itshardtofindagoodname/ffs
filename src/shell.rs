@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::config::Config;
+use crate::config::{Config, Shell};
 
 const SCRIPTS: [(&str, &str); 4] = [
     ("ffs.ps1", include_str!("../assets/shell/ffs.ps1")),
@@ -87,6 +87,100 @@ impl Launch {
     }
 }
 
+/// A shell to choose from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    /// For `ffs shell`.
+    pub id: String,
+    pub name: String,
+    pub shell: Shell,
+}
+
+impl Found {
+    fn new(name: &str, program: &str, args: &[&str]) -> Self {
+        let id = name.to_lowercase();
+        let id: Vec<_> = id.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+        let args = args.iter().map(|a| a.to_string()).collect();
+        Self { id: id.join("-"), name: name.into(), shell: Shell { program: program.into(), args } }
+    }
+
+    /// Whether new tabs start it.
+    pub fn is_default(&self, config: &Config) -> bool {
+        match &config.shell {
+            Some(shell) => *shell == self.shell,
+            None => default_shell() == (self.shell.program.clone(), self.shell.args.clone()),
+        }
+    }
+}
+
+/// The ones from the settings, then what is installed.
+pub fn all(config: &Config) -> Vec<Found> {
+    static INSTALLED: std::sync::LazyLock<Vec<Found>> = std::sync::LazyLock::new(installed);
+    let own = config.shells.iter().map(|s| Found {
+        shell: Shell { program: s.program.clone(), args: s.args.clone() },
+        ..Found::new(&s.name, "", &[])
+    });
+    own.chain(INSTALLED.iter().cloned()).collect()
+}
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    // Store apps are links that cannot be followed.
+    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|file| file.symlink_metadata().is_ok())
+}
+
+#[cfg(windows)]
+fn installed() -> Vec<Found> {
+    let mut found = Vec::new();
+    if on_path("pwsh.exe").is_some() {
+        found.push(Found::new("PowerShell", "pwsh", &["-NoLogo"]));
+    }
+    found.push(Found::new("Windows PowerShell", "powershell", &["-NoLogo"]));
+    found.push(Found::new("Command Prompt", "cmd", &[]));
+    let folder = |name: &str, git: &str| std::env::var_os(name).map(|dir| PathBuf::from(dir).join(git));
+    let git = on_path("git.exe").and_then(|git| Some(git.parent()?.parent()?.to_owned()));
+    let git = [git, folder("ProgramFiles", "Git"), folder("LOCALAPPDATA", "Programs/Git")];
+    if let Some(bash) = git.into_iter().flatten().map(|git| git.join("bin").join("bash.exe")).find(|b| b.is_file()) {
+        found.push(Found::new("Git Bash", &bash.to_string_lossy().replace('\\', "/"), &["-l", "-i"]));
+    }
+    if on_path("nu.exe").is_some() {
+        found.push(Found::new("Nushell", "nu", &[]));
+    }
+    let mut query = std::process::Command::new("reg");
+    query.args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss", "/s", "/v", "DistributionName"]);
+    crate::platform::no_window(&mut query);
+    if let Ok(answer) = query.stdin(std::process::Stdio::null()).output() {
+        let answer = String::from_utf8_lossy(&answer.stdout).into_owned();
+        found.extend(distributions(&answer).map(|name| Found::new(&format!("WSL {name}"), "wsl", &["-d", name])));
+    }
+    found
+}
+
+/// The Linux systems in what `reg query` prints. Those of Docker have no shell for people.
+#[cfg(windows)]
+fn distributions(answer: &str) -> impl Iterator<Item = &str> {
+    let names = answer.lines().filter_map(|line| Some(line.split_once("REG_SZ")?.1.trim()));
+    names.filter(|name| !name.is_empty() && !name.starts_with("docker-desktop"))
+}
+
+#[cfg(not(windows))]
+fn installed() -> Vec<Found> {
+    let (usual, args) = default_shell();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+    let listed = listed.lines().map(str::trim).filter(|l| l.starts_with('/')).map(PathBuf::from);
+    let more = ["bash", "zsh", "fish", "nu", "elvish", "xonsh", "pwsh"].into_iter().filter_map(on_path);
+    let mut found: Vec<Found> = Vec::new();
+    for file in std::iter::once(PathBuf::from(usual)).chain(listed).chain(more) {
+        let Some(name) = file.file_name().and_then(|n| n.to_str()) else { continue };
+        // The same shell is often in /bin and in /usr/bin.
+        if file.is_file() && !found.iter().any(|f| f.name == name) {
+            found.push(Found::new(name, &file.to_string_lossy(), &args));
+        }
+    }
+    found
+}
+
 fn write_scripts() -> io::Result<PathBuf> {
     let dir = dirs::data_local_dir().ok_or_else(|| io::Error::other("no data folder"))?.join("ffs").join("shell");
     for (name, text) in SCRIPTS {
@@ -150,6 +244,27 @@ mod tests {
         assert_eq!(bash.env["FFS_LOGIN"], "1");
         assert_eq!(launch("bash", &["-c", "ls"]).args, ["-c", "ls"]);
         assert_eq!(launch("cmd.exe", &["/k"]).args, ["/k"]);
+    }
+
+    #[test]
+    fn there_are_shells_to_choose_from() {
+        let mut config = Config::default();
+        let ssh =
+            crate::config::Named { name: "My Server".into(), program: "ssh".into(), args: vec!["me@host".into()] };
+        config.shells.push(ssh);
+        let all = all(&config);
+        assert_eq!((all[0].id.as_str(), all[0].shell.args.len()), ("my-server", 1));
+        assert_eq!(all.iter().filter(|f| f.is_default(&config)).count(), 1, "{all:?}");
+        config.shell = Some(all[0].shell.clone());
+        assert!(all[0].is_default(&config) && !all[1].is_default(&config));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn linux_on_windows() {
+        let answer = "\r\nHKEY_CURRENT_USER\\Lxss\\{1}\r\n    DistributionName    REG_SZ    Ubuntu-24.04\r\n\r\n\
+            HKEY_CURRENT_USER\\Lxss\\{2}\r\n    DistributionName    REG_SZ    docker-desktop\r\n\r\nEnd of search\r\n";
+        assert_eq!(distributions(answer).collect::<Vec<_>>(), ["Ubuntu-24.04"]);
     }
 
     #[test]

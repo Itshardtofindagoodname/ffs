@@ -20,7 +20,7 @@ use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, Wind
 use crate::blocks::Row;
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
-use crate::config::Config;
+use crate::config::{Config, Shell};
 use crate::font::{Cell, Fonts};
 use crate::fx::{Effects, Pressed};
 use crate::gpu::{Frame, Gpu, Layers, Rect};
@@ -34,9 +34,12 @@ use crate::search::Search;
 use crate::session::{GridSize, Session, ShellEvent};
 use crate::settings::{self, Kind, Panel, Row as SettingRow};
 use crate::ui::{self, Action, Find, Show};
+use crate::update::{self, State};
 use crate::warm::{self, Spare};
-use crate::{UserEvent, blocks, draw, keys, packs, platform, trace, tray};
+use crate::{UserEvent, blocks, draw, keys, packs, platform, shell, trace, tray};
 
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const AZURE: &str = "https://shell.azure.com";
 const LONG: Duration = Duration::from_secs(10);
 const FRAME: Duration = Duration::from_millis(8);
 const BLINK: Duration = Duration::from_millis(500);
@@ -117,6 +120,8 @@ struct Places {
 
 struct Pane {
     session: Session,
+    /// Not the usual one.
+    shell: Option<Shell>,
     area: Rect,
     at: (f32, f32),
     grid: GridSize,
@@ -139,6 +144,8 @@ struct Palette {
     selected: usize,
     /// Lists these instead of commands.
     links: Option<Vec<Target>>,
+    /// Lists the shells.
+    shells: bool,
 }
 
 struct Suggest {
@@ -790,15 +797,15 @@ impl Win {
             padding: self.padding(config),
             palette_keys: command::chord_of("palette", &config.keys),
             status: Default::default(),
+            update: match update::state() {
+                State::Out(version) if config.updates => Some(version),
+                _ => None,
+            },
             palette: self.palette.as_ref().map(|p| ui::Palette {
-                hint: if p.links.is_some() { "Which one?" } else { "Type a command..." },
+                hint: if p.links.is_some() || p.shells { "Which one?" } else { "Type a command..." },
                 query: p.query.clone(),
                 selected: p.selected,
-                entries: self
-                    .entries(p, &config.keys)
-                    .into_iter()
-                    .map(|(icon, name, keys, _)| (icon, name, keys))
-                    .collect(),
+                entries: self.entries(p, config).into_iter().map(|(icon, name, keys, _)| (icon, name, keys)).collect(),
             }),
             notice: notice.map(|(text, bad)| (text.to_owned(), bad)),
         };
@@ -1000,7 +1007,21 @@ impl Win {
         frame.finish()
     }
 
-    fn entries(&self, palette: &Palette, keys: &command::Keys) -> Vec<(char, String, String, Command)> {
+    fn entries(&self, palette: &Palette, config: &Config) -> Vec<(char, String, String, Command)> {
+        if palette.shells {
+            let query = palette.query.to_lowercase();
+            let all = shell::all(config);
+            let names = all.iter().map(|f| (ui::icon::OS, f.name.clone(), f.is_default(config)));
+            return names
+                .chain([(ui::icon::WINDOW, "Azure Cloud Shell".to_owned(), false)])
+                .enumerate()
+                .map(|(i, (icon, name, usual))| {
+                    let note = if usual { "default" } else { "" };
+                    (icon, name, note.to_owned(), Command::NewTabWith(i))
+                })
+                .filter(|(_, name, ..)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
+                .collect();
+        }
         if let Some(links) = &palette.links {
             let query = palette.query.to_lowercase();
             let folder = self.pane().and_then(|p| p.session.folder.as_deref());
@@ -1019,7 +1040,7 @@ impl Win {
                 .collect();
         }
         let tabs: Vec<String> = self.tabs.iter().map(Tab::label).collect();
-        command::search(&palette.query, if tabs.len() > 1 { &tabs } else { &[] }, keys)
+        command::search(&palette.query, if tabs.len() > 1 { &tabs } else { &[] }, &config.keys)
     }
 }
 
@@ -1086,7 +1107,7 @@ impl App {
 
     fn open_window(&mut self, event_loop: &ActiveEventLoop, dir: &Path, env: HashMap<String, String>) {
         if let Some(id) = self.new_window(event_loop) {
-            self.open_tab(id, dir, env);
+            self.open_tab(id, dir, env, None);
             trace("shell started");
             self.present(id);
         }
@@ -1184,17 +1205,28 @@ impl App {
         }
     }
 
-    fn start_session(&mut self, id: WindowId, dir: &Path, area: Rect, env: HashMap<String, String>) -> Option<Pane> {
+    fn start_session(
+        &mut self,
+        id: WindowId,
+        dir: &Path,
+        area: Rect,
+        env: HashMap<String, String>,
+        shell: Option<Shell>,
+    ) -> Option<Pane> {
         let win = self.windows.get(&id)?;
         let (cell, (_, grid)) = (win.cell, win.place(&self.config, area, self.config.boxed()));
-        let session = match self.take_spare(dir, &env, grid, cell) {
+        let spare = if shell.is_none() { self.take_spare(dir, &env, grid, cell) } else { None };
+        let session = match spare {
             Some(session) => Ok(session),
             None => {
                 self.next_session += 1;
-                Session::start(self.next_session, &self.config, dir, grid, cell, env, self.proxy.clone())
+                let other = shell.clone().map(|shell| Config { shell: Some(shell), ..self.config.clone() });
+                let config = other.as_ref().unwrap_or(&self.config);
+                Session::start(self.next_session, config, dir, grid, cell, env, self.proxy.clone())
             }
         };
-        self.new_pane(id, area, self.config.boxed(), session)
+        let pane = self.new_pane(id, area, self.config.boxed(), session)?;
+        Some(Pane { shell, ..pane })
     }
 
     fn new_pane(&mut self, id: WindowId, area: Rect, boxed: bool, session: Result<Session, String>) -> Option<Pane> {
@@ -1202,6 +1234,7 @@ impl App {
         match session {
             Ok(session) => Some(Pane {
                 session,
+                shell: None,
                 area,
                 at,
                 grid,
@@ -1280,9 +1313,9 @@ impl App {
         });
     }
 
-    fn open_tab(&mut self, id: WindowId, dir: &Path, env: HashMap<String, String>) {
+    fn open_tab(&mut self, id: WindowId, dir: &Path, env: HashMap<String, String>, shell: Option<Shell>) {
         let Some(area) = self.windows.get(&id).map(Win::area) else { return };
-        if let Some(pane) = self.start_session(id, dir, area, env) {
+        if let Some(pane) = self.start_session(id, dir, area, env, shell) {
             self.add_tab(id, Tab::new(Some(pane), None));
         }
     }
@@ -1297,13 +1330,13 @@ impl App {
     fn split(&mut self, id: WindowId, down: bool) {
         let Some(win) = self.windows.get(&id) else { return };
         let Some(pane) = win.pane() else { return };
-        let (at, area) = (pane.session.id, panes::cut(pane.area, down, 0.5).1);
+        let (at, area, shell) = (pane.session.id, panes::cut(pane.area, down, 0.5).1, pane.shell.clone());
         let grid = win.place(&self.config, area, self.config.boxed()).1;
         if !roomy(grid) {
             return self.say(NO_ROOM);
         }
         let dir = self.folder(id);
-        let Some(pane) = self.start_session(id, &dir, area, platform::current_env()) else { return };
+        let Some(pane) = self.start_session(id, &dir, area, platform::current_env(), shell) else { return };
         let Some(win) = self.windows.get_mut(&id) else { return };
         let Some(tab) = win.tabs.get_mut(win.active) else { return };
         let new = Tree::Pane(pane.session.id);
@@ -1442,6 +1475,7 @@ impl App {
                     self.close_preview(event_loop, id, i);
                 }
             }
+            Request::Update(version) => self.install_update(version),
             Request::Quit => {
                 (self.spare, self.tray) = (None, None);
                 self.stop_recording();
@@ -1510,7 +1544,8 @@ impl App {
         let old = std::mem::replace(&mut self.config, config);
         let shell = |c: &Config| (c.shell.clone(), c.shell_integration, c.prewarm, c.scrollback);
         if shell(&old) != shell(&self.config) {
-            self.spare = None;
+            // Also one that is still starting.
+            (self.spare, self.warming) = (None, None);
         }
         self.update_tray();
         self.load_effects();
@@ -1622,7 +1657,21 @@ impl App {
         let Some(win) = self.windows.get_mut(&id) else { return };
         match command {
             Command::NewWindow => self.open_window(event_loop, &folder, platform::current_env()),
-            Command::NewTab => self.open_tab(id, &folder, platform::current_env()),
+            Command::NewTab => self.open_tab(id, &folder, platform::current_env(), None),
+            Command::OtherShell => {
+                win.palette = Some(Palette { shells: true, ..Palette::default() });
+                win.window.request_redraw();
+            }
+            Command::NewTabWith(i) => match shell::all(&self.config).into_iter().nth(i) {
+                Some(found) => {
+                    let shell = (!found.is_default(&self.config)).then_some(found.shell);
+                    self.open_tab(id, &folder, platform::current_env(), shell);
+                }
+                None => {
+                    let i = win.active;
+                    self.look_at(id, i, Target::Web(AZURE.into()), true);
+                }
+            },
             Command::Close if win.read().is_some() => {
                 let i = win.active;
                 self.close_preview(event_loop, id, i);
@@ -1703,7 +1752,28 @@ impl App {
                 }
             }
             Command::Paste => {
-                let Some(text) = self.clipboard().and_then(|c| c.get_text().ok()) else { return };
+                let key = win.mods == ModifiersState::CONTROL && win.search.is_none();
+                let powershell = win.search.is_none()
+                    && win.pane().is_some_and(|p| {
+                        cfg!(windows)
+                            && matches!(p.session.shell.as_str(), "pwsh" | "powershell")
+                            && p.session.blocks().at_prompt()
+                    });
+                let text = self.clipboard().and_then(|c| c.get_text().ok());
+                // PowerShell would run every line, but takes them all at once with its own key. Programs like Claude
+                // Code look for a picture with it.
+                let theirs = match &text {
+                    Some(text) => powershell && (key || text.trim_end().contains('\n')),
+                    None => key,
+                };
+                if theirs {
+                    if let Some(pane) = self.windows.get(&id).and_then(Win::pane) {
+                        pane.session.term.lock().scroll_display(Scroll::Bottom);
+                        pane.session.write(vec![0x16]);
+                    }
+                    return;
+                }
+                let Some(text) = text else { return };
                 match self.windows.get_mut(&id).and_then(|w| w.search.as_mut()) {
                     Some(search) => {
                         search.query.extend(text.chars().filter(|c| !c.is_control()));
@@ -2000,6 +2070,13 @@ impl App {
             }
             Action::CloseTab(i) => self.close_tab(event_loop, id, i),
             Action::NewTab => self.run(event_loop, id, Command::NewTab),
+            Action::OtherShell => self.run(event_loop, id, Command::OtherShell),
+            Action::Update => {
+                let mut panel = Panel::new();
+                panel.show(settings::GENERAL);
+                win.panel = Some(panel);
+                win.window.request_redraw();
+            }
             Action::Palette => self.run(event_loop, id, Command::Palette),
             Action::Split => self.run(event_loop, id, Command::Split),
             Action::Minimize => win.window.set_minimized(true),
@@ -2097,8 +2174,52 @@ impl App {
             }
             Some(SettingRow::Theme(theme, _)) => self.set("theme", theme.name, true),
             Some(SettingRow::Font(name, _)) => self.set("font", name, true),
+            Some(SettingRow::Shell(found, _)) => {
+                let text = settings::file_text().and_then(|text| settings::write_shell(&text, Some(&found.shell)));
+                self.change(text, true);
+            }
+            Some(SettingRow::Update(..)) => match update::state() {
+                State::Out(version) => self.install_update(version),
+                State::Newest | State::Unknown => self.look_for_update(true),
+                State::Looking | State::Installing(_) => {}
+            },
             Some(&SettingRow::Key(command, ..)) => panel.capturing = Some(command),
             Some(SettingRow::Note(_)) | None => {}
+        }
+    }
+
+    fn look_for_update(&self, asked: bool) {
+        if matches!(update::state(), State::Looking | State::Installing(_)) {
+            return;
+        }
+        if asked {
+            update::set(State::Looking);
+            self.redraw_all();
+        }
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || drop(proxy.send_event(UserEvent::Update(update::look(), asked))));
+    }
+
+    fn install_update(&mut self, version: String) {
+        if matches!(update::state(), State::Installing(_)) {
+            return;
+        }
+        if !update::can_install() {
+            return update::open_page();
+        }
+        match update::install() {
+            Ok(installer) => {
+                self.say(&format!("Downloading ffs {version}. All windows will close, then the new ffs opens."));
+                update::set(State::Installing(version));
+                let proxy = self.proxy.clone();
+                // It ends this ffs, unless something goes wrong.
+                std::thread::spawn(move || {
+                    let done = installer.wait_with_output();
+                    let why = done.map(|d| String::from_utf8_lossy(&d.stderr).trim().replace(['\r', '\n'], " "));
+                    let _ = proxy.send_event(UserEvent::UpdateFailed(why.unwrap_or_else(|e| e.to_string())));
+                });
+            }
+            Err(e) => self.complain(&e),
         }
     }
 
@@ -2168,7 +2289,7 @@ impl App {
         let Some(palette) = win.palette.take() else { return };
         win.window.request_redraw();
         let tab = win.active;
-        match win.entries(&palette, &self.config.keys).get(i) {
+        match win.entries(&palette, &self.config).get(i) {
             Some(&(.., Command::Link(n))) => {
                 if let Some(target) = palette.links.and_then(|mut links| links.drain(..).nth(n)) {
                     self.look_at(id, tab, target, false);
@@ -2181,7 +2302,7 @@ impl App {
 
     fn palette_key(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: &KeyEvent) {
         let Some(win) = self.windows.get_mut(&id) else { return };
-        let Some(count) = win.palette.as_ref().map(|p| win.entries(p, &self.config.keys).len().max(1)) else {
+        let Some(count) = win.palette.as_ref().map(|p| win.entries(p, &self.config).len().max(1)) else {
             return;
         };
         let typed = win.mods.is_empty() || win.mods == ModifiersState::SHIFT;
@@ -2341,6 +2462,17 @@ impl App {
             return;
         }
         if button != MouseButton::Left {
+            // As in other terminals on Windows.
+            if cfg!(windows) && pressed && button == MouseButton::Right {
+                let text = term.selection_to_string().filter(|t| !t.is_empty());
+                term.selection = None;
+                drop(term);
+                win.window.request_redraw();
+                match text {
+                    Some(text) => self.copy(text),
+                    None => self.run(event_loop, id, Command::Paste),
+                }
+            }
             return;
         }
         if pressed {
@@ -2701,6 +2833,14 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         self.start_gpu(event_loop);
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            // Not while the first window opens.
+            std::thread::sleep(Duration::from_secs(5));
+            while proxy.send_event(UserEvent::LookForUpdate).is_ok() {
+                std::thread::sleep(DAY);
+            }
+        });
         if let Some(dir) = self.first_dir.take() {
             self.open_window(event_loop, &dir, HashMap::new());
         }
@@ -2747,8 +2887,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_tray();
             }
             UserEvent::Spare(spare) => {
-                let early = self.warming.take().map_or(Vec::new(), |w| w.1);
+                let Some((expected, early)) = self.warming.take() else { return };
                 match spare {
+                    Ok(spare) if spare.session.id != expected => self.warming = Some((expected, early)),
                     Ok(spare) => {
                         let id = spare.session.id;
                         self.spare = Some(spare);
@@ -2777,6 +2918,29 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Recorded(Ok(path)) => self.say(&format!("Saved {}", path.display())),
             UserEvent::Recorded(Err(e)) => self.complain(&e),
             UserEvent::Picture(path) => self.set("wallpaper", &path.to_string_lossy(), true),
+            UserEvent::LookForUpdate if self.config.updates => self.look_for_update(false),
+            UserEvent::LookForUpdate => {}
+            // Found while the one before is being installed.
+            UserEvent::Update(..) if matches!(update::state(), State::Installing(_)) => {}
+            UserEvent::Update(found, asked) => {
+                match found {
+                    Ok(Some(version)) => update::set(State::Out(version)),
+                    Ok(None) => update::set(State::Newest),
+                    Err(e) if asked => {
+                        update::set(State::Unknown);
+                        self.complain(&e);
+                    }
+                    // Without a connection there is nothing to tell.
+                    Err(e) => eprintln!("ffs: {e}"),
+                }
+                self.redraw_all();
+            }
+            UserEvent::UpdateFailed(why) => {
+                if let State::Installing(version) = update::state() {
+                    update::set(State::Out(version));
+                }
+                self.complain(&format!("The update did not work. {why}"));
+            }
             UserEvent::Request(request) => self.request(event_loop, request),
             UserEvent::Preview(id, target, loaded) => {
                 if let Some((preview, window)) = self.find_preview(id).filter(|(p, _)| p.target == target) {

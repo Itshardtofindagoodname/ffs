@@ -20,6 +20,25 @@ if ($menu -ne "`"$folder\ffs.exe`" `"%V\.`"") { throw "the menu entry runs $menu
 bash test/smoke.sh "$folder/ffs.exe"
 if ($LASTEXITCODE) { throw 'the window test failed' }
 
+# The published ffs replaces this one while it runs, and opens again.
+$latest = (Invoke-WebRequest https://github.com/Itshardtofindagoodname/ffs/releases/latest -UseBasicParsing).BaseResponse.RequestMessage.RequestUri.Segments[-1].TrimStart('v')
+$old = Start-Process "$folder\ffs.exe" -PassThru
+Start-Sleep 5
+$env:FFS_VERSION = '0.0.1'
+$said = ffs update
+$env:FFS_VERSION = $null
+if ($LASTEXITCODE -or $said -notlike "*$latest*") { throw "ffs update said: $said" }
+$new = $null
+for ($i = 0; $i -lt 90 -and -not $new; $i++) {
+    Start-Sleep 1
+    $new = Get-Process ffs -ErrorAction Ignore | Where-Object { $_.Id -ne $old.Id -and $_.MainWindowHandle -ne 0 }
+}
+if (-not $new) { throw 'the new ffs did not open' }
+if (-not $old.HasExited) { throw 'the old ffs still runs' }
+$said = ffs --version
+if ($said -ne "ffs $latest") { throw "updated to '$said' instead of $latest" }
+"updated itself to $latest"
+
 Start-Process "$folder\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
 Start-Sleep 3
 if (Test-Path "$folder\ffs.exe") { throw 'ffs.exe is still there' }

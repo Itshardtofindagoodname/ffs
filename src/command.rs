@@ -8,6 +8,10 @@ use crate::ui::icon;
 #[derive(Debug, Clone, Copy)]
 pub enum Command {
     NewTab,
+    /// Lists the shells.
+    OtherShell,
+    /// One of them.
+    NewTabWith(usize),
     NewWindow,
     Close,
     NextTab,
@@ -51,8 +55,9 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 24] = [
+const LISTED: [Listed; 25] = [
     listed(icon::ADD, "New tab", "new-tab", "T", Command::NewTab),
+    listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
     listed(icon::WINDOW, "New window", "new-window", "N", Command::NewWindow),
     listed(icon::SPLIT, "Split pane to the right", "split", "D", Command::Split),
     listed(icon::SPLIT, "Split pane down", "split-down", "S", Command::SplitDown),
@@ -208,6 +213,10 @@ pub fn shortcut(key: &Key, mods: ModifiersState, keys: &Keys) -> Option<Command>
         Key::Named(NamedKey::Home) if ctrl && shift => Command::Scroll(Scroll::Top),
         Key::Named(NamedKey::End) if ctrl && shift => Command::Scroll(Scroll::Bottom),
         Key::Named(NamedKey::Insert) if shift => Command::Paste,
+        // As in other terminals on Windows. Elsewhere programs expect this key.
+        Key::Character(c) if cfg!(windows) && mods == ModifiersState::CONTROL && c.eq_ignore_ascii_case("v") => {
+            Command::Paste
+        }
         _ => return None,
     })
 }
@@ -229,10 +238,12 @@ mod tests {
             ));
             assert!(matches!(shortcut(&key("="), ModifiersState::CONTROL, &Keys::new()), Some(Command::Zoom(1.0))));
         }
-        for c in ["c", "t", "w", "v", "n", "r", "k", "d", "e", "o", "j", "s", "z", "f", "l", "p"] {
+        for c in ["c", "t", "w", "n", "r", "k", "d", "e", "o", "j", "s", "z", "f", "l", "p", "y"] {
             assert!(shortcut(&key(c), ModifiersState::CONTROL, &Keys::new()).is_none(), "Ctrl+{c}");
             assert!(shortcut(&key(c), ModifiersState::empty(), &Keys::new()).is_none(), "{c}");
         }
+        let paste = shortcut(&key("v"), ModifiersState::CONTROL, &Keys::new());
+        assert_eq!(matches!(paste, Some(Command::Paste)), cfg!(windows));
         assert!(shortcut(&Key::Named(NamedKey::ArrowUp), ModifiersState::empty(), &Keys::new()).is_none());
         assert!(shortcut(&Key::Named(NamedKey::Tab), ModifiersState::SHIFT, &Keys::new()).is_none());
     }

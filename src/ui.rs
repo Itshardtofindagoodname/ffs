@@ -47,6 +47,8 @@ pub enum Action {
     Tab(usize),
     CloseTab(usize),
     NewTab,
+    OtherShell,
+    Update,
     Palette,
     Split,
     Minimize,
@@ -136,6 +138,8 @@ pub struct View {
     pub padding: f32,
     pub palette_keys: String,
     pub status: (String, String),
+    /// A newer version.
+    pub update: Option<String>,
     pub palette: Option<Palette>,
     pub notice: Option<(String, bool)>,
 }
@@ -302,7 +306,7 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
 
     let dots = |tab: &Tab| if tab.dot.is_some() { u(16.0) } else { 0.0 };
     let fixed: f32 = view.tabs.iter().map(|t| u(63.0) + dots(t) + u(4.0)).sum::<f32>() + u(4.0);
-    let room = ((end - u(48.0) - x - fixed) / view.tabs.len().max(1) as f32).clamp(0.0, 200.0 * s);
+    let room = ((end - u(68.0) - x - fixed) / view.tabs.len().max(1) as f32).clamp(0.0, 200.0 * s);
     let widths: Vec<f32> =
         view.tabs.iter().map(|t| frame.label_width(&t.label, Medium, 12.0 * s).ceil().min(room)).collect();
     let group = fixed + widths.iter().sum::<f32>();
@@ -341,6 +345,14 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
     }
     frame.icon(icon::ADD, rect[0] + u(16.0), mid, 18.0 * s, if hover { theme.fg } else { ui.muted });
     hits.push((rect, Action::NewTab));
+
+    let rect = [rect[0] + rect[2], mid - u(16.0), u(20.0), u(32.0)];
+    let hover = contains(rect, mouse);
+    if hover {
+        frame.fill(rect, 8.0 * s, ui.hover);
+    }
+    frame.icon(icon::DOWN, rect[0] + u(10.0), mid, 16.0 * s, if hover { theme.fg } else { ui.muted });
+    hits.push((rect, Action::OtherShell));
 }
 
 fn status_line(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
@@ -368,7 +380,7 @@ fn status_line(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mu
         return;
     }
     let end = frame.label(&view.status.0, (u(24.0), mid), Medium, 12.0 * s, theme.fg, w / 2.0);
-    frame.label("UTF-8", (end + u(16.0), mid), Medium, 12.0 * s, ui.muted, f32::MAX);
+    let end = frame.label("UTF-8", (end + u(16.0), mid), Medium, 12.0 * s, ui.muted, f32::MAX);
     let gear = [w - u(24.0) - u(20.0), mid - u(11.0), u(22.0), u(22.0)];
     let hover = view.palette.is_none() && contains(gear, view.mouse);
     if hover {
@@ -379,6 +391,16 @@ fn status_line(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mu
     let text_w = frame.label_width(&view.status.1, Medium, 12.0 * s);
     if w > 480.0 * s {
         frame.label(&view.status.1, (gear[0] - u(10.0) - text_w, mid), Medium, 12.0 * s, ui.muted, f32::MAX);
+    }
+    if let Some(version) = &view.update {
+        let long = format!("Hey! Just a heads-up: ffs {version} is out, you might like it");
+        let room = gear[0] - u(10.0) - text_w - end - u(60.0);
+        let fits = frame.label_width(&long, Medium, 12.0 * s) <= room;
+        let text = if fits { long } else { format!("ffs {version} is out") };
+        let area = [end + u(16.0), mid - u(10.0), frame.label_width(&text, Medium, 12.0 * s) + u(20.0), u(20.0)];
+        frame.fill(area, 10.0 * s, theme.accent);
+        frame.label(&text, (area[0] + u(10.0), mid), Medium, 12.0 * s, ui.on_accent, f32::MAX);
+        hits.push((area, Action::Update));
     }
 }
 

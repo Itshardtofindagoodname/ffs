@@ -35,6 +35,9 @@ function global:prompt {
     "$text$([char]27)]133;B$([char]7)"
 }
 
+# ffs pastes several lines with this key, so that they do not run one by one.
+if (-not (Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Ctrl+v')) { Set-PSReadLineKeyHandler -Chord Ctrl+v -Function Paste }
+
 # PowerShell does not wait for GUI programs unless their output is piped.
 if ($env:FFS_EXE) {
     function global:ffs { & $env:FFS_EXE @args 2>&1 | Out-Host }

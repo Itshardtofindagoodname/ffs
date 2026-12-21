@@ -46,13 +46,15 @@
   <p>After <code>ffs agents on</code>, Claude Code, Codex and Gemini CLI can show you a document, a picture or a page on localhost next to the conversation.</p>
   <h3>Panes that go where you drag them</h3>
   <p>Drop a tab on the side of a pane, or on the edge of the window to put it next to all of them. Groups stay together, side by side and stacked as you like. Drag a pane up to the tabs and it is a tab again.</p>
+  <h3>Your shells</h3>
+  <p>PowerShell, Command Prompt, Git Bash, WSL, bash, zsh, fish: choose the one for new tabs in the settings, or open a single tab with another.</p>
   <h3>Search</h3>
   <p><kbd>Ctrl+Shift+F</kbd> finds text in all the output there is, with regular expressions if you like, and copies every line that matches.</p>
   <h3>Suggestions</h3>
   <p>Commands you ran before appear as you type, those of the current folder first. <kbd>Ctrl+Space</kbd> lists commands and files.</p>
 
   <h2 id="install">Install</h2>
-  <p>On Windows, run this in PowerShell. The same line updates ffs.</p>
+  <p>On Windows, run this in PowerShell. When a new version is out, ffs tells you, and <code>ffs update</code> installs it.</p>
 <pre><code>irm https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.ps1 | iex</code></pre>
   <p>Or get the file for your system from the <a href="https://github.com/Itshardtofindagoodname/ffs/releases/latest">latest release</a>.</p>
   <table>
@@ -93,7 +95,7 @@ ffs size 18                  larger text reads better in a video</code></pre>
 
   <h2 id="settings">Settings</h2>
   <p>Use the panel, the command line or <code>ffs.toml</code>. Open windows follow at once.</p>
-<pre><code>ffs theme dracula            52 themes, ffs-light is the bright one
+<pre><code>ffs theme dracula            80 themes in every color, light and dark
 ffs default-terminal on      programs and scripts open in ffs, on Windows 11
 ffs typing particles         glitch, blink, blur, spring, tracking
 ffs backspace dissolve

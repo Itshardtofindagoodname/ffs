@@ -3,14 +3,16 @@ use std::path::Path;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 use crate::command::{self, Keys};
-use crate::config::Config;
+use crate::config::{Config, Shell};
 use crate::font::PLAIN;
 use crate::font::UiFont::{Medium, SemiBold};
 use crate::fx::{self, Effects, Style};
 use crate::gpu::{Frame, Rect};
 use crate::packs;
+use crate::shell::{self, Found};
 use crate::theme::{THEMES, Theme};
 use crate::ui::{Action, contains, icon};
+use crate::update::{self, State};
 
 pub enum Kind {
     Switch,
@@ -35,7 +37,7 @@ const fn setting(name: &'static str, path: &'static [&'static str], label: &'sta
 
 use Kind::*;
 
-static SETTINGS: [Setting; 27] = [
+static SETTINGS: [Setting; 28] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("opacity", &["opacity"], "Opacity", Number(10.0, 100.0, 5.0, "%")),
@@ -63,6 +65,7 @@ static SETTINGS: [Setting; 27] = [
     setting("background", &["background"], "Keep running for a fast next start", Switch),
     setting("prewarm", &["prewarm"], "Keep a shell ready for the next tab", Switch),
     setting("notifications", &["notifications"], "Notifications", Switch),
+    setting("updates", &["updates"], "Look for new versions", Switch),
 ];
 
 fn themes() -> impl Iterator<Item = &'static Theme> {
@@ -176,6 +179,33 @@ pub fn write_key(text: &str, id: &str, chord: &str) -> Result<String, String> {
     edit(text, &["keys", id], chord.into())
 }
 
+/// Makes new tabs start this shell, or the usual one of the system.
+pub fn write_shell(text: &str, shell: Option<&Shell>) -> Result<String, String> {
+    if let Some(shell) = shell {
+        let text = edit(text, &["shell", "program"], shell.program.as_str().into())?;
+        return edit(&text, &["shell", "args"], Value::from_iter(shell.args.iter().map(String::as_str)));
+    }
+    let mut doc: DocumentMut = text.parse().map_err(|e| format!("ffs.toml: {e}"))?;
+    doc.remove("shell");
+    Ok(doc.to_string())
+}
+
+fn shell_command(values: &[&str]) -> Result<String, String> {
+    let config = Config::load()?;
+    let all = shell::all(&config);
+    let Some(&id) = values.first() else {
+        let line = |f: &Found| format!("{} {:<20} {}", if f.is_default(&config) { "*" } else { " " }, f.id, f.name);
+        return Ok(all.iter().map(line).collect::<Vec<_>>().join("\n") + "\n\nchoose one: ffs shell <name>, or default");
+    };
+    let chosen = all.iter().find(|f| f.id == id);
+    if chosen.is_none() && id != "default" {
+        let ids: Vec<_> = all.iter().map(|f| f.id.as_str()).collect();
+        return Err(format!("There is no shell named {id}. Choose one of: {}, default", ids.join(", ")));
+    }
+    save(&write_shell(&file_text()?, chosen.map(|f| &f.shell))?)?;
+    Ok(format!("New tabs start {}.", chosen.map_or("the usual shell", |f| f.name.as_str())))
+}
+
 pub fn file_text() -> Result<String, String> {
     let path = Config::path().ok_or("There is no folder for settings.")?;
     match std::fs::read_to_string(path) {
@@ -207,6 +237,9 @@ pub fn command_line(args: &[&str]) -> Option<Result<String, String>> {
             let lines = SETTINGS.iter().map(|s| format!("  {:<16} {}", s.name, s.read(&config)));
             lines.collect::<Vec<_>>().join("\n")
         }));
+    }
+    if first == "shell" {
+        return Some(shell_command(values));
     }
     let setting = find(first)?;
     packs::load();
@@ -252,7 +285,8 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
     Ok(done)
 }
 
-const PAGES: [&str; 6] = ["Look", "Text", "Wallpaper", "Motion", "General", "Keys"];
+const PAGES: [&str; 7] = ["Look", "Text", "Wallpaper", "Motion", "Shell", "General", "Keys"];
+pub const GENERAL: usize = 5;
 const WIDTH: f32 = 400.0;
 
 pub enum Row {
@@ -260,6 +294,9 @@ pub enum Row {
     Theme(&'static Theme, bool),
     Font(String, bool),
     Key(usize, String, bool),
+    Shell(Found, bool),
+    /// What is known about a new version, and what the button says.
+    Update(String, &'static str),
     Note(&'static str),
 }
 
@@ -338,10 +375,28 @@ impl Panel {
                 "power",
             ]),
             4 => {
-                let mut rows =
-                    named(&["background", "prewarm", "notifications", "suggestions", "recording", "scrollback"]);
+                let shells = shell::all(config).into_iter().map(|found| {
+                    let on = found.is_default(config);
+                    Row::Shell(found, on)
+                });
+                let mut rows: Vec<Row> = shells.collect();
+                rows.push(Row::Note("New tabs and windows start the marked one."));
+                rows.push(Row::Note("For one tab with another shell, use the arrow next to +."));
+                rows.push(Row::Note("Add your own under [[shells]] in ffs.toml, see the README."));
+                rows
+            }
+            GENERAL => {
+                let mut rows = vec![update_row()];
+                rows.extend(named(&[
+                    "updates",
+                    "background",
+                    "prewarm",
+                    "notifications",
+                    "suggestions",
+                    "recording",
+                    "scrollback",
+                ]));
                 rows.push(Row::Note("Drop a pack (.zip) here to add its themes and effects."));
-                rows.push(Row::Note("The shell to start is set in ffs.toml, see the README."));
                 rows
             }
             _ => {
@@ -439,7 +494,8 @@ impl Panel {
                 Row::Setting(Setting { kind: Switch, .. }, _) => u(40.0),
                 Row::Setting(Setting { kind: Number(..), .. }, _) => u(56.0),
                 Row::Setting(..) => u(34.0) + lines + u(10.0),
-                Row::Theme(..) | Row::Font(..) | Row::Key(..) => u(34.0),
+                Row::Theme(..) | Row::Font(..) | Row::Key(..) | Row::Shell(..) => u(34.0),
+                Row::Update(..) => u(44.0),
                 Row::Note(_) => u(40.0),
             };
             if y + h > bottom - u(8.0) {
@@ -447,7 +503,8 @@ impl Panel {
             }
             self.visible += 1;
             let rect = [x + u(10.0), y, w - u(20.0), h];
-            let row_hover = contains(rect, mouse) && matches!(row, Row::Theme(..) | Row::Font(..) | Row::Key(..));
+            let row_hover =
+                contains(rect, mouse) && matches!(row, Row::Theme(..) | Row::Font(..) | Row::Key(..) | Row::Shell(..));
             if row_hover {
                 frame.fill([rect[0], y + 1.0, rect[2], h - 2.0], 8.0 * s, ui.bar);
             }
@@ -514,6 +571,27 @@ impl Panel {
                     let name = if name == "default" { "Spline Sans Mono (comes with ffs)" } else { name };
                     self.choice(frame, name, left, right, mid, *on, theme, s);
                     hits.push((rect, Action::Row(i, 0)));
+                }
+                Row::Shell(found, on) => {
+                    self.choice(frame, &found.name, left, right, mid, *on, theme, s);
+                    hits.push((rect, Action::Row(i, 0)));
+                }
+                Row::Update(text, button) => {
+                    let mut end = right;
+                    if !button.is_empty() {
+                        let w = frame.label_width(button, Medium, 12.0 * s).ceil() + u(24.0);
+                        end -= w;
+                        let area = [end, mid - u(14.0), w, u(28.0)];
+                        let (bg, fg) = match () {
+                            _ if matches!(update::state(), State::Out(_)) => (theme.accent, ui.on_accent),
+                            _ if contains(area, mouse) => (ui.hover, theme.fg),
+                            _ => (ui.raised, theme.fg),
+                        };
+                        frame.fill(area, 8.0 * s, bg);
+                        frame.label(button, (end + u(12.0), mid), Medium, 12.0 * s, fg, f32::MAX);
+                        hits.push((area, Action::Row(i, 0)));
+                    }
+                    frame.label(text, (left, mid), Medium, 13.0 * s, theme.fg, end - left - u(8.0));
                 }
                 Row::Key(command, chord, waiting) => {
                     let text = if *waiting { "Press keys..." } else { chord.as_str() };
@@ -607,6 +685,18 @@ impl Panel {
     }
 }
 
+fn update_row() -> Row {
+    let install = if update::can_install() { "Update and restart" } else { "Download" };
+    let (text, button) = match update::state() {
+        State::Out(version) => (format!("ffs {version} is out"), install),
+        State::Installing(version) => (format!("Downloading ffs {version}..."), ""),
+        State::Looking => ("Looking for a new version...".into(), ""),
+        State::Newest => (format!("ffs {} is the newest one", update::current()), "Look again"),
+        State::Unknown => (format!("This is ffs {}", update::current()), "Look for updates"),
+    };
+    Row::Update(text, button)
+}
+
 const DEMO: [&str; 4] = ["hello world", "delete this", "Documents", "git status"];
 
 fn chips(frame: &Frame, row: &Row, width: f32, s: f32) -> Vec<(String, Rect, bool)> {
@@ -695,6 +785,17 @@ mod tests {
                 assert_eq!(setting.read(&Config::parse(&text).unwrap()), next, "{}", setting.name);
             }
         }
+    }
+
+    #[test]
+    fn a_shell_can_be_chosen_and_taken_back() {
+        let bash = Shell { program: "C:/Git/bin/bash.exe".into(), args: vec!["-l".into(), "-i".into()] };
+        let cmd = Shell { program: "cmd".into(), args: vec![] };
+        let text = write_shell("theme = \"nord\"\n", Some(&bash)).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().shell, Some(bash));
+        let text = write_shell(&text, Some(&cmd)).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().shell, Some(cmd));
+        assert_eq!(Config::parse(&write_shell(&text, None).unwrap()).unwrap().shell, None);
     }
 
     #[test]

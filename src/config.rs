@@ -28,6 +28,7 @@ pub struct Config {
     pub background: bool,
     pub prewarm: bool,
     pub notifications: bool,
+    pub updates: bool,
     pub shell_integration: bool,
     pub cursor_blink: bool,
     pub opacity: u8,
@@ -39,6 +40,8 @@ pub struct Config {
     pub font: Font,
     pub keys: Keys,
     pub shell: Option<Shell>,
+    /// More to choose from than ffs finds.
+    pub shells: Vec<Named>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -57,6 +60,15 @@ pub struct Shell {
     pub args: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Named {
+    pub name: String,
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -67,6 +79,7 @@ impl Default for Config {
             background: true,
             prewarm: true,
             notifications: true,
+            updates: true,
             shell_integration: true,
             cursor_blink: true,
             opacity: 100,
@@ -78,6 +91,7 @@ impl Default for Config {
             font: Font::default(),
             keys: Keys::new(),
             shell: None,
+            shells: Vec::new(),
         }
     }
 }
