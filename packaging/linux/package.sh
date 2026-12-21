@@ -3,7 +3,8 @@
 set -euo pipefail
 version=$1 arch=$(uname -m)
 mkdir -p dist
-tar -C target/release -czf "dist/ffs-$version-linux-$arch.tar.gz" ffs
+tar -C target/release -czf "dist/ffs-$version-linux-$arch.tar.gz" ffs \
+    -C "$PWD/packaging/linux" ffs.desktop -C "$PWD/public" ffs-256.png
 
 cargo install cargo-deb --locked --version 3.6.0
 cargo deb --no-build --output "dist/ffs-$version-linux-$arch.deb"

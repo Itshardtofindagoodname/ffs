@@ -1,0 +1,11 @@
+# What ffs tells programs on Linux with TERM=xterm-ffs. After a change, compile it again:
+#   tic -x -o /tmp/ti assets/terminfo/xterm-ffs.src && cp /tmp/ti/*/xterm-ffs assets/terminfo/
+# pairs fits in 16 bits, so programs with an older ncurses can read it too.
+# ffs has no left and right margins, so those of xterm are taken out.
+xterm-ffs|ffs terminal emulator,
+	pairs#0x7fff,
+	mgc@, smglp@, smglr@, smgrp@, XR@, xr@, rv@,
+	Tc, Su,
+	Smulx=\E[4:%p1%dm,
+	Setulc=\E[58:2:%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m,
+	use=xterm-256color,

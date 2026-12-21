@@ -37,7 +37,7 @@ use crate::settings::{self, Kind, Panel, Row as SettingRow};
 use crate::ui::{self, Action, Find, Show};
 use crate::update::{self, State};
 use crate::warm::{self, Spare};
-use crate::{UserEvent, blocks, draw, keys, packs, platform, shell, trace, tray};
+use crate::{UserEvent, blocks, draw, font, keys, packs, platform, shell, trace, tray};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const AZURE: &str = "https://shell.azure.com";
@@ -1159,6 +1159,9 @@ impl App {
                 // Avoids a white backing surface when transparent.
                 .with_no_redirection_bitmap(true)
         };
+        // The name of the .desktop file, so the desktop shows its icon.
+        #[cfg(target_os = "linux")]
+        let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(attributes, "ffs", "ffs");
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
@@ -1564,10 +1567,7 @@ impl App {
 
     fn apply(&mut self, config: Config) {
         if config.font.family != self.config.font.family {
-            (self.fonts, self.notice) = Fonts::new(&config.font.family);
-            if let Some(gpu) = &mut self.gpu {
-                gpu.clear_glyphs();
-            }
+            self.load_fonts(&config.font.family);
         }
         let old = std::mem::replace(&mut self.config, config);
         let shell = |c: &Config| (c.shell.clone(), c.shell_integration, c.prewarm, c.scrollback);
@@ -1597,6 +1597,17 @@ impl App {
             }
         }
         self.redraw_all();
+    }
+
+    fn load_fonts(&mut self, family: &str) {
+        font::reload_added();
+        (self.fonts, self.notice) = Fonts::new(family);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.clear_glyphs();
+        }
+        for panel in self.windows.values_mut().filter_map(|win| win.panel.as_mut()) {
+            panel.families = font::families();
+        }
     }
 
     fn load_effects(&mut self) {
@@ -2198,6 +2209,7 @@ impl App {
                 self.set("theme", tiles[i].0.name, true);
             }
             Some(SettingRow::Font(name, _)) => self.set("font", name, true),
+            Some(SettingRow::AddFont) => self.choose_fonts(),
             Some(SettingRow::Shell(found, _)) => {
                 let text = settings::file_text().and_then(|text| settings::write_shell(&text, Some(&found.shell)));
                 self.change(text, true);
@@ -2257,6 +2269,18 @@ impl App {
         std::thread::spawn(move || {
             if let Some(file) = pollster::block_on(dialog) {
                 let _ = proxy.send_event(UserEvent::Picture(file.path().to_owned()));
+            }
+        });
+    }
+
+    fn choose_fonts(&self) {
+        let dialog =
+            rfd::AsyncFileDialog::new().set_title("Choose font files").add_filter("Fonts", font::FILES).pick_files();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            if let Some(files) = pollster::block_on(dialog) {
+                let files = files.iter().map(|file| file.path().to_owned()).collect();
+                let _ = proxy.send_event(UserEvent::Fonts(files));
             }
         });
     }
@@ -2944,6 +2968,14 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Recorded(Ok(path)) => self.say(&format!("Saved {}", path.display())),
             UserEvent::Recorded(Err(e)) => self.complain(&e),
             UserEvent::Picture(path) => self.set("wallpaper", &path.to_string_lossy(), true),
+            UserEvent::Fonts(files) => match font::add(&files) {
+                Ok(family) => {
+                    // More styles of the font in use do not change the settings.
+                    self.load_fonts(&family);
+                    self.set("font", &family, true);
+                }
+                Err(e) => self.complain(&e),
+            },
             UserEvent::LookForUpdate if self.config.updates => self.look_for_update(false),
             UserEvent::LookForUpdate => {}
             // Found while the one before is being installed.

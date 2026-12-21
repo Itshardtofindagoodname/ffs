@@ -51,6 +51,16 @@ main() {
             # mv, because a running ffs cannot be written over.
             cp "$folder/ffs" "$bin/.ffs-new"
             mv -f "$bin/.ffs-new" "$bin/ffs"
+            # Releases before 1.3.0 do not have these.
+            if [ -f "$folder/ffs.desktop" ]; then
+                share=${XDG_DATA_HOME:-$HOME/.local/share}
+                icon=$share/icons/hicolor/256x256/apps/ffs.png
+                mkdir -p "$share/applications" "${icon%/*}"
+                cp "$folder/ffs-256.png" "$icon"
+                # With full paths, because desktops often do not have ~/.local/bin on their PATH.
+                sed -e "s|^Exec=.*|Exec=\"$bin/ffs\"|" -e "s|^Icon=.*|Icon=$icon|" \
+                    "$folder/ffs.desktop" > "$share/applications/ffs.desktop"
+            fi
             echo "ffs is in $bin."
             case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to your PATH to run it as ffs." ;; esac ;;
     esac

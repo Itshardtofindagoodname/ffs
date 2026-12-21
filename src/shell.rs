@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, Shell};
 
-const SCRIPTS: [(&str, &str); 4] = [
-    ("ffs.ps1", include_str!("../assets/shell/ffs.ps1")),
-    ("ffs.bash", include_str!("../assets/shell/ffs.bash")),
-    ("ffs.fish", include_str!("../assets/shell/ffs.fish")),
-    ("zsh/.zshenv", include_str!("../assets/shell/zsh/.zshenv")),
+const SCRIPTS: &[(&str, &[u8])] = &[
+    ("ffs.ps1", include_bytes!("../assets/shell/ffs.ps1")),
+    ("ffs.bash", include_bytes!("../assets/shell/ffs.bash")),
+    ("ffs.fish", include_bytes!("../assets/shell/ffs.fish")),
+    ("zsh/.zshenv", include_bytes!("../assets/shell/zsh/.zshenv")),
 ];
 
 pub struct Launch {
@@ -27,7 +27,7 @@ impl Launch {
         };
         let mut launch = Self { program, args, env: HashMap::new(), marked: false };
         if config.shell_integration {
-            match write_scripts() {
+            match write_files("shell", SCRIPTS) {
                 Ok(dir) => launch.add_scripts(&dir),
                 Err(e) => eprintln!("ffs: no command blocks, the shell scripts could not be written: {e}"),
             }
@@ -181,11 +181,16 @@ fn installed() -> Vec<Found> {
     found
 }
 
-fn write_scripts() -> io::Result<PathBuf> {
-    let dir = dirs::data_local_dir().ok_or_else(|| io::Error::other("no data folder"))?.join("ffs").join("shell");
-    for (name, text) in SCRIPTS {
+/// Describes ffs to programs, for TERMINFO.
+pub fn write_terminfo() -> io::Result<PathBuf> {
+    write_files("terminfo", &[("x/xterm-ffs", include_bytes!("../assets/terminfo/xterm-ffs"))])
+}
+
+fn write_files(folder: &str, files: &[(&str, &[u8])]) -> io::Result<PathBuf> {
+    let dir = dirs::data_local_dir().ok_or_else(|| io::Error::other("no data folder"))?.join("ffs").join(folder);
+    for (name, text) in files {
         let file = dir.join(name);
-        if std::fs::read_to_string(&file).is_ok_and(|old| old == text) {
+        if std::fs::read(&file).is_ok_and(|old| old == *text) {
             continue;
         }
         std::fs::create_dir_all(file.parent().unwrap_or(&dir))?;
@@ -244,6 +249,17 @@ mod tests {
         assert_eq!(bash.env["FFS_LOGIN"], "1");
         assert_eq!(launch("bash", &["-c", "ls"]).args, ["-c", "ls"]);
         assert_eq!(launch("cmd.exe", &["/k"]).args, ["/k"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn programs_know_xterm_ffs() {
+        let dir = write_terminfo().unwrap();
+        for (what, want) in [("colors", "256"), ("smcup", "\x1b[?1049h")] {
+            let mut tput = std::process::Command::new("tput");
+            let said = tput.args(["-T", "xterm-ffs", what]).env("TERMINFO", &dir).output().unwrap();
+            assert!(said.status.success() && said.stdout.starts_with(want.as_bytes()), "{said:?}");
+        }
     }
 
     #[test]

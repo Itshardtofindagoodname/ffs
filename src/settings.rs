@@ -264,7 +264,7 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
             Number(min, max, _, _) => format!("from {min} to {max}"),
             Kind::Font => {
                 let ours: Vec<_> = crate::font::ours().collect();
-                format!("any installed monospace font, or {}", ours.join(", "))
+                format!("any installed monospace font, a font file (.ttf, .otf), or {}", ours.join(", "))
             }
             Picture => format!("a file, or {}", pictures().join(", ")),
             _ => setting.choices().join(", "),
@@ -279,6 +279,7 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
             }
             path.to_string_lossy().into_owned()
         }
+        Kind::Font if crate::font::is_file(Path::new(value)) => crate::font::add(&[value.into()])?,
         _ => value.to_owned(),
     };
     let mut text = setting.write(&file_text()?, &value)?;
@@ -327,6 +328,8 @@ pub enum Row {
     Setting(&'static Setting, String),
     Themes(Vec<(&'static Theme, bool)>),
     Font(String, bool),
+    /// To choose font files.
+    AddFont,
     Key(usize, String, bool),
     Shell(Found, bool),
     /// What is known about a new version, and what the button says.
@@ -358,7 +361,7 @@ pub struct Panel {
     demo_round: Option<u128>,
     moves: Moves,
     opened: std::time::Instant,
-    families: Vec<String>,
+    pub families: Vec<String>,
 }
 
 impl Panel {
@@ -434,7 +437,7 @@ impl Panel {
                 section("Size", text)
                     .chain(section("Input", named(&["input", "suggestions"])))
                     .chain(section("Fonts in ffs", ours.collect()))
-                    .chain(section("Fonts on this computer", theirs.collect()))
+                    .chain(section("Fonts on this computer", std::iter::once(Row::AddFont).chain(theirs).collect()))
                     .collect()
             }
             CURSOR => {
@@ -629,7 +632,7 @@ impl Panel {
         let mid = y + h / 2.0;
         let whole = [left, y, right - left, h];
         let hover = contains(whole, mouse);
-        if hover && matches!(row, Row::Font(..) | Row::Key(..) | Row::Shell(..)) {
+        if hover && matches!(row, Row::Font(..) | Row::AddFont | Row::Key(..) | Row::Shell(..)) {
             frame.fill([left + u(6.0), y + u(3.0), right - left - u(12.0), h - u(6.0)], 7.0 * s, ui.hover);
         }
         match row {
@@ -657,6 +660,12 @@ impl Panel {
                     frame.label(sample, (to - w, mid), font, 13.0 * s, theme.dim, f32::MAX);
                 }
                 mark_chosen(frame, *on, (to, mid), theme, s);
+                hits.push((whole, Action::Row(i, 0)));
+            }
+            Row::AddFont => {
+                let end = frame.label("Add font files...", (from, mid), SemiBold, 13.0 * s, theme.accent, to - from);
+                let about = "From a download: .ttf, .otf or .ttc";
+                frame.label(about, (end + u(10.0), mid), Medium, 12.0 * s, ui.muted, to - end - u(10.0));
                 hits.push((whole, Action::Row(i, 0)));
             }
             Row::Shell(found, on) => {
@@ -921,7 +930,7 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
             }
         }
         Row::Themes(_) => (whole * 0.115).round().max(u(58.0)) + u(10.0),
-        Row::Font(..) | Row::Shell(..) => u(42.0),
+        Row::Font(..) | Row::AddFont | Row::Shell(..) => u(42.0),
         Row::Key(..) | Row::Note(_) => u(40.0),
         Row::Update(..) => u(54.0),
         Row::Sample => frame.cell.h + u(28.0),

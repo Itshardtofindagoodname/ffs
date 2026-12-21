@@ -57,6 +57,7 @@ pub enum UserEvent {
     Wallpaper(wallpaper::Wallpaper, Result<image::RgbaImage, String>),
     Recorded(Result<PathBuf, String>),
     Picture(PathBuf),
+    Fonts(Vec<PathBuf>),
     LookForUpdate,
     /// What was found, and whether the user asked.
     Update(Result<Option<String>, String>, bool),
@@ -98,6 +99,7 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs theme                  what there is to choose from
   ffs wallpaper desktop ascii 60
   ffs typing blur
+  ffs font ~/Downloads/Hack.ttf   add a font file and use it
 
   ffs add <address or zip>   add a pack of themes and effects
   ffs packs                  the packs you have

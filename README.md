@@ -26,7 +26,8 @@ curl -fsSL https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/ins
 curl -fsSL https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.sh | sh
 ```
 
-With apt this installs the `.deb` and asks for your password. Elsewhere it puts `ffs` in `~/.local/bin`.
+With apt this installs the `.deb` and asks for your password. Elsewhere it puts `ffs` in `~/.local/bin` and
+adds it to your apps, with its icon.
 
 You can also download the files yourself from the
 [latest release](https://github.com/Itshardtofindagoodname/ffs/releases/latest). They are not signed yet, so a browser
@@ -57,6 +58,7 @@ Windows needs the MSVC toolchain with the C++ Build Tools. Build from PowerShell
 | `ffs settings` | list all settings |
 | `ffs theme nord` | change a setting, open windows follow |
 | `ffs theme` | show the choices |
+| `ffs font ~/Downloads/Hack.ttf` | add a font file and use it |
 | `ffs show <file or address>` | look at it next to the shell, `--tab` for a tab, `--close` |
 | `ffs agents on` | tell AI agents about that |
 | `ffs default-terminal on` | open programs and scripts in ffs (Windows 11) |
@@ -163,6 +165,17 @@ program = "ssh"
 args = ["me@example.com"]
 ```
 
+### TERM on Linux
+
+On Linux `TERM` is `xterm-ffs`, and ffs brings the description that programs need for it. Other computers do not have
+that. If a program says `unknown terminal type` after `ssh`, copy it there once:
+
+```sh
+infocmp -x xterm-ffs | ssh me@example.com -- tic -x -
+```
+
+or connect with `TERM=xterm-256color ssh me@example.com`. The same goes for `sudo`, unless ffs came from the `.deb`.
+
 ### Default terminal
 
 On Windows 11, `ffs default-terminal on` opens console programs and scripts in ffs, for example a `.bat` file you
@@ -261,6 +274,12 @@ style = "pill"          # line, block, plain
 label = "shell"         # folder, both
 width = "fit"           # equal
 ```
+
+### Fonts
+
+The Text page of the settings lists the fonts of ffs and the monospace fonts on your computer. "Add font files..."
+takes `.ttf`, `.otf` and `.ttc` files, for example from your downloads. Choose all styles of a font at once to get its
+bold and italic too. ffs copies them into the `fonts` folder next to `ffs.toml`, delete them there to remove them.
 
 ### Glass
 

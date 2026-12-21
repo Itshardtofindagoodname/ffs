@@ -1,17 +1,90 @@
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 
-use fontdb::{Database, Family, Query, Stretch, Style, Weight};
+use fontdb::{Database, FaceInfo, Family, Query, Source, Stretch, Style, Weight};
 use swash::scale::image::{Content, Image};
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
+use swash::scale::{Render, ScaleContext, Source as Ink, StrikeWith};
 use swash::zeno::Format;
 use swash::{CacheKey, FontRef};
 
-static SYSTEM: LazyLock<Database> = LazyLock::new(|| {
+use crate::config::Config;
+use crate::session::lock;
+
+static SYSTEM: LazyLock<Mutex<Database>> = LazyLock::new(|| {
     let mut db = Database::new();
     db.load_system_fonts();
-    db
+    // On Linux that is ~/.local/share/fonts, which the fontconfig of some systems leaves out.
+    if let Some(dir) = dirs::font_dir().filter(|dir| inside(&db, dir).is_empty()) {
+        db.load_fonts_dir(dir);
+    }
+    load_added(&mut db);
+    Mutex::new(db)
 });
+
+/// Where the fonts are that the user added to ffs.
+fn folder() -> Option<PathBuf> {
+    Some(Config::path()?.parent()?.join("fonts"))
+}
+
+fn is_inside(face: &FaceInfo, dir: &Path) -> bool {
+    matches!(&face.source, Source::File(path) if path.starts_with(dir))
+}
+
+fn inside(db: &Database, dir: &Path) -> Vec<fontdb::ID> {
+    db.faces().filter(|f| is_inside(f, dir)).map(|f| f.id).collect()
+}
+
+fn load_added(db: &mut Database) {
+    let Some(dir) = folder() else { return };
+    for id in inside(db, &dir) {
+        db.remove_face(id);
+    }
+    db.load_fonts_dir(dir);
+}
+
+/// Finds fonts that were added since the start.
+pub fn reload_added() {
+    load_added(&mut lock(&SYSTEM));
+}
+
+pub const FILES: &[&str] = &["ttf", "otf", "ttc", "otc"];
+
+fn extension(path: &Path) -> Option<String> {
+    path.extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| FILES.contains(&e.as_str()))
+}
+
+pub fn is_file(path: &Path) -> bool {
+    extension(path).is_some()
+}
+
+/// Copies font files into the folder of ffs, all or none if one is not a font. Returns the family of the first.
+pub fn add(files: &[PathBuf]) -> Result<String, String> {
+    add_to(&folder().ok_or("There is no folder for settings.")?, files)
+}
+
+fn add_to(dir: &Path, files: &[PathBuf]) -> Result<String, String> {
+    let mut fonts = Vec::new();
+    for path in files {
+        let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut db = Database::new();
+        db.load_font_data(data.clone());
+        let family = db.faces().next().and_then(|f| f.families.first()).map(|f| f.0.clone());
+        match (family, extension(path), path.file_stem()) {
+            (Some(family), Some(kind), Some(stem)) if FontRef::from_index(&data, 0).is_some() => {
+                fonts.push((family, format!("{}.{kind}", stem.to_string_lossy()), data));
+            }
+            _ => return Err(format!("{} is not a font that ffs can read (.ttf, .otf, .ttc).", path.display())),
+        }
+    }
+    let family = fonts.first().ok_or("No font was chosen.")?.0.clone();
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not add the font: {e}"))?;
+    for (_, name, data) in fonts {
+        // shortcut: replaces an added font with the same file name, name them by family if that ever happens.
+        std::fs::write(dir.join(name), data).map_err(|e| format!("Could not add the font: {e}"))?;
+    }
+    Ok(family)
+}
 
 pub fn warm_up() {
     std::thread::spawn(|| LazyLock::force(&SYSTEM));
@@ -65,8 +138,8 @@ impl Face {
         Some(Self { offset: font.offset, key: font.key, data: data.into() })
     }
 
-    fn installed(id: fontdb::ID) -> Option<Self> {
-        SYSTEM.with_face_data(id, |data, index| Self::new(data, index as usize))?
+    fn installed(db: &Database, id: fontdb::ID) -> Option<Self> {
+        db.with_face_data(id, |data, index| Self::new(data, index as usize))?
     }
 
     fn font(&self) -> FontRef<'_> {
@@ -88,7 +161,10 @@ pub fn ours() -> impl Iterator<Item = &'static str> {
 }
 
 pub fn families() -> Vec<String> {
-    let names = SYSTEM.faces().filter(|f| f.monospaced).filter_map(|f| f.families.first().map(|f| f.0.clone()));
+    let (db, added) = (lock(&SYSTEM), folder());
+    // Many patched fonts do not say that they are monospaced. Those that were added are listed anyway.
+    let wanted = |f: &&FaceInfo| f.monospaced || added.as_ref().is_some_and(|dir| is_inside(f, dir));
+    let names = db.faces().filter(wanted).filter_map(|f| f.families.first().map(|f| f.0.clone()));
     let names = names.collect::<std::collections::BTreeSet<_>>();
     names.into_iter().filter(|name| !MORE.iter().any(|m| m.0 == name)).collect()
 }
@@ -132,13 +208,14 @@ impl Fonts {
             .map(|data| Face::new(data, 0).expect("bundled font"))
         };
         let installed = |bold, italic| {
-            let id = SYSTEM.query(&Query {
+            let db = lock(&SYSTEM);
+            let id = db.query(&Query {
                 families: &[Family::Name(family)],
                 weight: if bold { Weight::BOLD } else { Weight::NORMAL },
                 stretch: Stretch::Normal,
                 style: if italic { Style::Italic } else { Style::Normal },
             })?;
-            Face::installed(id)
+            Face::installed(&db, id)
         };
         let mut notice = None;
         let faces = if family.is_empty() {
@@ -195,9 +272,11 @@ impl Fonts {
                 None if family == "default" => {
                     Face::new(include_bytes!("../assets/fonts/SplineSansMono-Regular.ttf"), 0)
                 }
-                None => SYSTEM
-                    .query(&Query { families: &[Family::Name(family)], ..Query::default() })
-                    .and_then(Face::installed),
+                None => {
+                    let db = lock(&SYSTEM);
+                    db.query(&Query { families: &[Family::Name(family)], ..Query::default() })
+                        .and_then(|id| Face::installed(&db, id))
+                }
             };
             self.samples.push((family.to_owned(), face));
             self.samples.len() - 1
@@ -225,7 +304,7 @@ impl Fonts {
         let font = face.font();
         let glyph = font.charmap().map(c);
         let mut scaler = self.scaler.builder(font).size(px).build();
-        Render::new(&[Source::Outline]).format(Format::Alpha).render(&mut scaler, glyph)
+        Render::new(&[Ink::Outline]).format(Format::Alpha).render(&mut scaler, glyph)
     }
 
     pub fn raster(&mut self, c: char, variant: Variant, px: f32, cell: Cell, span: u32) -> Option<Image> {
@@ -259,27 +338,25 @@ impl Fonts {
             }
         }
         let mut scaler = self.scaler.builder(font).size(px).hint(true).build();
-        Render::new(&[Source::ColorOutline(0), Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
+        Render::new(&[Ink::ColorOutline(0), Ink::ColorBitmap(StrikeWith::BestFit), Ink::Outline])
             .format(Format::Alpha)
             .render(&mut scaler, glyph)
     }
 }
 
 fn find_installed(c: char, span: u32) -> Option<Face> {
+    let db = lock(&SYSTEM);
     let has = |id| {
-        SYSTEM
-            .with_face_data(id, |data, i| {
-                FontRef::from_index(data, i as usize).is_some_and(|f| f.charmap().map(c) != 0)
-            })
+        db.with_face_data(id, |data, i| FontRef::from_index(data, i as usize).is_some_and(|f| f.charmap().map(c) != 0))
             .unwrap_or(false)
     };
     let preferred = if span == 2 { [EMOJI, TEXT] } else { [TEXT, EMOJI] };
     let named = preferred
         .into_iter()
         .flatten()
-        .filter_map(|name| SYSTEM.query(&Query { families: &[Family::Name(name)], ..Query::default() }));
-    let id = named.chain(SYSTEM.faces().map(|f| f.id)).find(|&id| has(id))?;
-    Face::installed(id)
+        .filter_map(|name| db.query(&Query { families: &[Family::Name(name)], ..Query::default() }));
+    let id = named.chain(db.faces().map(|f| f.id)).find(|&id| has(id))?;
+    Face::installed(&db, id)
 }
 
 #[cfg(test)]
@@ -297,6 +374,24 @@ mod tests {
             assert!(image.data.iter().any(|&p| p > 128), "{c:?} is blank");
             assert!(image.placement.width as f32 <= cell.w + 2.0, "{c:?} is too wide");
         }
+    }
+
+    #[test]
+    fn font_files_can_be_added() {
+        let dir = std::env::temp_dir().join(format!("ffs-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (upper, broken) = (dir.join("Mono.TTF"), dir.join("broken.ttf"));
+        std::fs::copy("assets/fonts/more/VT323-Regular.ttf", &upper).unwrap();
+        std::fs::write(&broken, "no font").unwrap();
+        let to = dir.join("added");
+        assert!(add_to(&to, &[upper.clone(), broken]).unwrap_err().contains("not a font"));
+        assert!(!to.exists());
+        assert_eq!(add_to(&to, &[upper]).unwrap(), "VT323");
+        let mut db = Database::new();
+        db.load_fonts_dir(&to);
+        assert_eq!(inside(&db, &to).len(), 1);
+        assert!(to.join("Mono.ttf").is_file() && is_file(Path::new("a.OTF")) && !is_file(Path::new("Fira Code")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

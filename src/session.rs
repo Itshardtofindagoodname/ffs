@@ -103,6 +103,15 @@ impl Session {
         if cfg!(unix) {
             env.insert("TERM".into(), "xterm-256color".into());
         }
+        if cfg!(target_os = "linux") {
+            match shell::write_terminfo() {
+                Ok(dir) => {
+                    env.insert("TERM".into(), "xterm-ffs".into());
+                    env.insert("TERMINFO".into(), dir.to_string_lossy().into_owned());
+                }
+                Err(e) => eprintln!("ffs: TERM stays xterm-256color, xterm-ffs could not be written: {e}"),
+            }
+        }
         env.extend(launch.env);
         if let Ok(exe) = std::env::current_exe() {
             let name = env.keys().find(|k| k.eq_ignore_ascii_case("PATH")).cloned().unwrap_or("PATH".into());
@@ -290,7 +299,7 @@ fn resize_like_conpty<T: EventListener>(term: &mut Term<T>, size: GridSize) {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
