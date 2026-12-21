@@ -20,14 +20,16 @@ if ($menu -ne "`"$folder\ffs.exe`" `"%V\.`"") { throw "the menu entry runs $menu
 bash test/smoke.sh "$folder/ffs.exe"
 if ($LASTEXITCODE) { throw 'the window test failed' }
 
-# The published ffs replaces this one while it runs, and opens again.
+# It updates itself while it runs, and opens again.
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B1B0E0B-7C53-4C0E-9C0E-2F6C5A0F1D7A}_is1'
+$ours = ffs --version
 $latest = (Invoke-WebRequest https://github.com/Itshardtofindagoodname/ffs/releases/latest -UseBasicParsing).BaseResponse.RequestMessage.RequestUri.Segments[-1].TrimStart('v')
 $old = Start-Process "$folder\ffs.exe" -PassThru
 Start-Sleep 5
 $env:FFS_VERSION = '0.0.1'
 $said = ffs update
 $env:FFS_VERSION = $null
-if ($LASTEXITCODE -or $said -notlike "*$latest*") { throw "ffs update said: $said" }
+if ($LASTEXITCODE -or "$said" -notlike "*$latest*") { throw "ffs update said: $said" }
 $new = $null
 for ($i = 0; $i -lt 90 -and -not $new; $i++) {
     Start-Sleep 1
@@ -35,9 +37,24 @@ for ($i = 0; $i -lt 90 -and -not $new; $i++) {
 }
 if (-not $new) { throw 'the new ffs did not open' }
 if (-not $old.HasExited) { throw 'the old ffs still runs' }
-$said = ffs --version
-if ($said -ne "ffs $latest") { throw "updated to '$said' instead of $latest" }
+# An older installer leaves a newer ffs.exe alone, but writes its version here.
+$installed = (Get-ItemProperty $key).DisplayVersion
+if ($installed -ne $latest) { throw "installed $installed instead of $latest" }
 "updated itself to $latest"
+Start-Process "$folder\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+Start-Sleep 3
+
+# This installer over the published ffs, which runs with a window and once like an AI agent starts it.
+& "$PSScriptRoot\..\install.ps1"
+$old = Start-Process "$folder\ffs.exe" -PassThru
+$agent = Start-Process "$folder\ffs.exe" -ArgumentList 'mcp' -PassThru
+Start-Sleep 5
+$done = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+if ($done.ExitCode) { throw "the installer failed over a running ffs: $($done.ExitCode)" }
+if (-not $old.HasExited) { throw 'the published ffs still runs' }
+$said = ffs --version
+if ($said -ne $ours) { throw "upgraded to '$said' instead of '$ours'" }
+"upgraded $latest to $said while it ran"
 
 Start-Process "$folder\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
 Start-Sleep 3

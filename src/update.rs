@@ -77,6 +77,9 @@ pub fn install() -> Result<Child, String> {
     Start-Process $env:FFS_NEW -WorkingDirectory $HOME
 }} catch {{
     [Console]::Error.WriteLine($_.Exception.Message)
+    if (-not (Get-Process ffs -ErrorAction Ignore | Where-Object {{ $_.Path -eq $env:FFS_NEW }})) {{
+        Start-Process $env:FFS_NEW -WorkingDirectory $HOME
+    }}
     exit 1
 }} finally {{
     Remove-Item -LiteralPath $PSCommandPath -ErrorAction Ignore

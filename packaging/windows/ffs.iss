@@ -14,6 +14,8 @@ DisableDirPage=auto
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesEnvironment=yes
+; Windows only closes the windows of ffs, not the part in the background. StopFfs does.
+CloseApplications=no
 LicenseFile=LICENSE
 SetupIconFile=public\ffs.ico
 UninstallDisplayIcon={app}\ffs.exe
@@ -54,11 +56,18 @@ Filename: "{app}\ffs.exe"; Parameters: "quit"; RunOnceId: "quit"; Flags: runhidd
 procedure StopFfs;
 var
   Code: Integer;
+  Exe: String;
 begin
-  if FileExists(ExpandConstant('{app}\ffs.exe')) then
+  Exe := ExpandConstant('{app}\ffs.exe');
+  if FileExists(Exe) then
   begin
-    Exec(ExpandConstant('{app}\ffs.exe'), 'quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
-    Sleep(1000);
+    Exec(Exe, 'quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    // Some do not listen, like `ffs mcp` of an AI agent.
+    StringChangeEx(Exe, '''', '''''', True);
+    Exec('powershell.exe', '-NoProfile -NonInteractive -Command "$old = Get-Process ffs -ErrorAction Ignore | ' +
+      'Where-Object { $_.Path -eq ''' + Exe + ''' }; if ($old) { $old | Wait-Process -Timeout 5 -ErrorAction Ignore; ' +
+      '$old | Stop-Process -Force -ErrorAction Ignore }"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Sleep(500);
   end;
 end;
 

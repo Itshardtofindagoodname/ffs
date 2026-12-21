@@ -18,6 +18,13 @@
         Invoke-WebRequest "$release/$name" -OutFile $setup -UseBasicParsing
         if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $sum) { throw 'The download is damaged, nothing was installed.' }
         Write-Host 'Installing. Open ffs windows close.'
+        # Installers before 1.1.1 cannot close an ffs that runs in the background.
+        $exe = "$env:LOCALAPPDATA\Programs\ffs\ffs.exe"
+        $old = Get-Process ffs -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+        if ($old) {
+            Start-Process $exe -ArgumentList 'quit' -Wait
+            $old | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
+        }
         $done = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
         if ($done.ExitCode) { throw "The installer failed with code $($done.ExitCode)." }
         Write-Host 'ffs is in the start menu. New terminals know the command ffs.'
