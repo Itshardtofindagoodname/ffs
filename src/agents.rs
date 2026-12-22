@@ -4,6 +4,8 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use jsonc_parser::ParseOptions;
+use jsonc_parser::cst::CstRootNode;
 use serde_json::{Value, json};
 
 use crate::links;
@@ -135,7 +137,8 @@ pub fn serve() {
     }
 }
 
-const AGENTS: [(&str, &str); 3] = [("claude", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini CLI")];
+const AGENTS: [(&str, &str); 4] =
+    [("claude", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini CLI"), ("opencode", "opencode")];
 
 /// Where a program is. Windows needs the ending, npm installs .cmd files.
 fn find(name: &str) -> Option<PathBuf> {
@@ -156,17 +159,64 @@ fn us() -> Result<PathBuf, String> {
     Ok(if cfg!(windows) && with_console.is_file() { with_console } else { exe })
 }
 
+/// The settings of opencode without us, None if we are not in there. Comments stay.
+fn without_us(settings: &str) -> Result<Option<String>, String> {
+    let root = CstRootNode::parse(settings, &ParseOptions::default()).map_err(|e| e.to_string())?;
+    let Some(mcp) = root.object_value().and_then(|all| all.object_value("mcp")) else { return Ok(None) };
+    // opencode 2 keeps the servers one level deeper than opencode 1.
+    let ours = [mcp.object_value("servers").and_then(|servers| servers.get("ffs")), mcp.get("ffs")];
+    let found = ours.iter().any(Option::is_some);
+    ours.into_iter().flatten().for_each(|entry| entry.remove());
+    Ok(found.then(|| root.to_string()))
+}
+
+/// opencode has no command that removes a server.
+fn leave_opencode(folder: &Path) -> Result<bool, String> {
+    let mut found = false;
+    for name in ["opencode.json", "opencode.jsonc"] {
+        let file = folder.join(name);
+        let settings = match std::fs::read_to_string(&file) {
+            Ok(settings) => settings,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("{}: {e}", file.display())),
+        };
+        if let Some(rest) = without_us(&settings).map_err(|e| format!("{}: {e}", file.display()))? {
+            std::fs::write(&file, rest).map_err(|e| format!("{}: {e}", file.display()))?;
+            found = true;
+        }
+    }
+    Ok(found)
+}
+
 fn change(agent: &str, program: &Path, us: &Path, on: bool) -> Result<(), String> {
     let run = |args: &[&str]| {
         let mut command = Command::new(program);
         crate::platform::no_window(&mut command);
         command.args(args).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())
     };
-    let scope: &[&str] = if agent == "codex" { &[] } else { &["--scope", "user"] };
+    let scope: &[&str] = match agent {
+        "codex" => &[],
+        // It always means the user and does not know --global.
+        "opencode" if run(&["--version"])?.stdout.starts_with(b"1.") => &[],
+        // One server in the background starts us for all terminals, with the variables of the first one.
+        // Shell 0 does not exist, so the preview opens in the tab that was used last.
+        "opencode" => &["--global", "--env", "FFS_SESSION=0", "--env", "TERM_PROGRAM=ffs"],
+        _ => &["--scope", "user"],
+    };
     // Adding it twice is a mistake for some of them.
-    let removed = run(&[&["mcp", "remove"], scope, &["ffs"]].concat())?;
+    let removed = if agent == "opencode" {
+        let paths = run(&["debug", "paths"])?.stdout;
+        let paths = String::from_utf8_lossy(&paths);
+        let folder = paths
+            .lines()
+            .find_map(|line| line.strip_prefix("config "))
+            .ok_or("it does not say where its settings are")?;
+        leave_opencode(Path::new(folder.trim()))?
+    } else {
+        run(&[&["mcp", "remove"], scope, &["ffs"]].concat())?.status.success()
+    };
     if !on {
-        return if removed.status.success() { Ok(()) } else { Err("it was not there".into()) };
+        return if removed { Ok(()) } else { Err("it was not there".into()) };
     }
     let us = us.to_string_lossy();
     let separator: &[&str] = if agent == "gemini" { &[] } else { &["--"] };
@@ -183,7 +233,7 @@ pub fn command(value: Option<&str>) -> Result<String, String> {
         Some("on") => true,
         Some("off") => false,
         _ => {
-            return Ok("ffs agents on    tell Claude Code, Codex and Gemini CLI that ffs can show files and web pages\n\
+            return Ok("ffs agents on    tell Claude Code, Codex, Gemini CLI and opencode that ffs can show files and web pages\n\
                        ffs agents off   take that back\n\n\
                        Any other agent: add the MCP server \"ffs mcp\", or tell it to run \"ffs show <file or address>\"."
                 .into());
@@ -200,7 +250,7 @@ pub fn command(value: Option<&str>) -> Result<String, String> {
         });
     }
     if lines.is_empty() {
-        return Err("Found none of Claude Code, Codex and Gemini CLI on the PATH.".into());
+        return Err("Found none of Claude Code, Codex, Gemini CLI and opencode on the PATH.".into());
     }
     Ok(lines.join("\n"))
 }
@@ -210,6 +260,18 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+
+    #[test]
+    fn opencode_forgets_only_us() {
+        let two = "{\n  // mine\n  \"mcp\": {\n    \"servers\": {\n      \"a\": {},\n      \"ffs\": { \"type\": \"local\" }\n    }\n  }, // why\n}\n";
+        let rest = without_us(two).unwrap().unwrap();
+        assert!(!rest.contains("ffs") && rest.contains("\"a\"") && rest.contains("// mine") && rest.contains("// why"));
+        assert_eq!(without_us(&rest), Ok(None));
+        let one = without_us(r#"{"model": "ffs", "mcp": {"ffs": {}, "b": {}}}"#).unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&one).unwrap(), json!({"model": "ffs", "mcp": {"b": {}}}));
+        assert_eq!(without_us(""), Ok(None));
+        assert!(without_us("{ broken").is_err());
+    }
 
     #[test]
     fn agents_can_ask_for_a_preview() {

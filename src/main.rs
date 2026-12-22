@@ -91,7 +91,7 @@ const HELP: &str = "ffs, a fast, animated terminal
                                pictures, text, folders, HTML, web pages
   ffs show --tab <...>         in a tab of its own
   ffs show --close
-  ffs agents on                tell Claude Code, Codex and Gemini CLI about that
+  ffs agents on                tell Claude Code, Codex, Gemini CLI and opencode
   ffs default-terminal on      open programs and scripts in ffs (Windows 11)
 
   ffs settings               every setting and its value

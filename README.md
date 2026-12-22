@@ -44,8 +44,9 @@ What it does differently:
 - **Text that moves, but is never late.** Letters glitch, blur or spring in as you type, dissolve as you delete them,
   scramble when Tab completes them. The text itself is on screen at once, the effect only changes how it is drawn. It
   works in every shell and inside vim, htop and the like.
-- **Agents can show you things.** `ffs agents on` tells Claude Code, Codex and Gemini CLI that this terminal can show
-  files and web pages. Ask "open the report" and the PDF opens next to the conversation, not in another window.
+- **Agents can show you things.** `ffs agents on` tells Claude Code, Codex, Gemini CLI and opencode that this
+  terminal can show files and web pages. Ask "open the report" and the PDF opens next to the conversation, not in
+  another window.
 - **Commands are blocks.** Every command has its run time and exit code, can be folded, copied or typed again. You type
   in a box at the bottom, with suggestions from what you ran before.
 - **Previews next to the shell.** Ctrl+click a file or a web address in the output and it opens beside the shell:
@@ -188,7 +189,7 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs <folder>` | open a window in that folder |
 | `ffs quit` | close everything, also the part in the background |
 | `ffs show <file or address>` | look at it next to the shell. `--tab` for a tab of its own, `--close` to close it |
-| `ffs agents on`, `ffs agents off` | tell Claude Code, Codex and Gemini CLI about `ffs show`, or take it back |
+| `ffs agents on`, `ffs agents off` | tell Claude Code, Codex, Gemini CLI and opencode about `ffs show`, or take it back |
 | `ffs mcp` | the MCP server that agents start, see [AI agents](#ai-agents) |
 | `ffs settings` | list all settings with their values |
 | `ffs <setting> <value>` | change one, for example `ffs theme ffs-dark`, `ffs typing particles`, `ffs opacity 85` |
@@ -312,10 +313,10 @@ out of the way when the shell suggests commands on its own.
 
 ![Claude Code in ffs has opened a GitHub page next to the conversation](docs/images/agent-web.png)
 
-`ffs agents on` adds ffs to Claude Code, Codex and Gemini CLI. From their next start they know that this terminal can
-show files and web pages, so "open the report", "show me the page you just made" or "open localhost:3000" opens it
-right next to the conversation. The preview follows changes of the file, so a page an agent is writing updates as it
-writes. `ffs agents off` takes it back.
+`ffs agents on` adds ffs to Claude Code, Codex, Gemini CLI and opencode. From their next start they know that this
+terminal can show files and web pages, so "open the report", "show me the page you just made" or "open
+localhost:3000" opens it right next to the conversation. The preview follows changes of the file, so a page an agent is
+writing updates as it writes. `ffs agents off` takes it back.
 
 For any other agent, add the MCP server `ffs mcp`, or write into its instructions: *Run `ffs show <file or address>`
 to show the user a document, a picture or a web page.*
@@ -326,6 +327,9 @@ to show the user a document, a picture or a web page.*
 starts, and the server hands the request to the running ffs, which opens the preview next to exactly that pane. The
 agent only learns that the user sees the file, never its content. Outside ffs the server offers no tools, so the agent
 is not told about something it cannot use.
+
+opencode 2 is different: one server in the background starts `ffs mcp` for all terminals, so it cannot tell which pane
+asked. Its previews open in the tab you used last, and it is offered the tools outside ffs too.
 
 ### Previews of files and web pages
 
