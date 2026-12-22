@@ -48,6 +48,8 @@ fn newer(address: &str, ours: &str) -> Result<Option<String>, String> {
 pub fn look() -> Result<Option<String>, String> {
     let mut curl = Command::new("curl");
     curl.args(["-q", "--fail", "--silent", "--show-error", "--max-time", "20", "--proto", "=https"]);
+    // On some networks a connection opens at once or never, so give up early and try again.
+    curl.args(["--connect-timeout", "3", "--retry", "10", "--retry-delay", "1"]);
     curl.args(["--output", if cfg!(windows) { "NUL" } else { "/dev/null" }, "--write-out", "%{redirect_url}", LATEST]);
     platform::no_window(&mut curl);
     let done = curl.stdin(Stdio::null()).output().map_err(|e| format!("Looking for updates needs curl: {e}"))?;

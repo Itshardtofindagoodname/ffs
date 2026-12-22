@@ -3,19 +3,22 @@
 
 & {
     $ErrorActionPreference = 'Stop'
-    $ProgressPreference = 'SilentlyContinue'
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $release = 'https://github.com/Itshardtofindagoodname/ffs/releases/latest/download'
     $folder = Join-Path ([IO.Path]::GetTempPath()) "ffs-$([guid]::NewGuid())"
     [void](New-Item -ItemType Directory $folder)
+    # On some networks a connection opens at once or never, so give up early and try again.
+    function Save-File($address, $file) {
+        curl.exe -q -fsSL --proto '=https' --connect-timeout 3 --retry 10 --retry-delay 1 -o $file $address
+        if ($LASTEXITCODE) { throw "Could not download $address (curl said $LASTEXITCODE)." }
+    }
     try {
-        Invoke-WebRequest "$release/SHA256SUMS" -OutFile "$folder\SHA256SUMS" -UseBasicParsing
+        Save-File "$release/SHA256SUMS" "$folder\SHA256SUMS"
         $line = Get-Content "$folder\SHA256SUMS" | Where-Object { $_ -match '-windows-x64-setup\.exe$' } | Select-Object -First 1
         if (-not $line) { throw 'The latest release has no installer for Windows.' }
         $sum, $name = $line -split '\s+\*?', 2
         Write-Host "Downloading $name"
         $setup = Join-Path $folder $name
-        Invoke-WebRequest "$release/$name" -OutFile $setup -UseBasicParsing
+        Save-File "$release/$name" $setup
         if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $sum) { throw 'The download is damaged, nothing was installed.' }
         Write-Host 'Installing. Open ffs windows close.'
         # Installers before 1.1.1 cannot close an ffs that runs in the background.
