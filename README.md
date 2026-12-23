@@ -211,7 +211,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 |---|---|
 | Ctrl+Shift+K | command palette, with every command below |
 | Ctrl+, | settings |
-| Ctrl+Shift+B | tabs at the side, or at the top |
+| Ctrl+Shift+B | open or close the sidebar with the tabs |
 | Ctrl+Space | the dropdown of recent commands and files |
 | Right or End | take the grey suggestion |
 | Ctrl+Shift+M | start or stop recording |
@@ -356,8 +356,9 @@ a document cannot tell anyone that you read it.
 
 ### Panes and tabs
 
-The tabs are at the side, each with its folder and branch. Ctrl+Shift+B, or the button above them, moves them to the
-top and back; `ffs tabs bottom` puts them below. In a narrow window they are at the top until there is room again.
+The tabs are in the sidebar, each with its folder and branch. Ctrl+Shift+B, or the button above them, closes it and
+opens it again; while it is closed, the tabs are in a row. `ffs tabs bottom/right` puts that row at the bottom and the
+sidebar at the right, and there are `top/left`, `top/right` and `bottom/left`. A narrow window shows only the row.
 
 ![Two panes side by side, a server log on the right](docs/images/panes.png)
 
@@ -529,7 +530,8 @@ blink = "blink"          # fade, pulse
 glow = false
 
 [tabs]
-place = "left"           # top, bottom
+place = "top/left"       # the row of the tabs and the side of the sidebar: top/right, bottom/left, bottom/right
+sidebar = true           # false puts the tabs in the row
 style = "pill"           # line, block, plain
 label = "shell"          # folder, both
 width = "fit"            # equal

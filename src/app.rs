@@ -20,7 +20,7 @@ use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, Wind
 use crate::blocks::Row;
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
-use crate::config::{Config, Shell, TabLabel, TabPlace, Tabs};
+use crate::config::{Config, Shell, TabLabel, TabPlace};
 use crate::cursor::{Blink, Motion, Moves};
 use crate::font::{Cell, Fonts};
 use crate::fx::{Effects, Pressed};
@@ -317,8 +317,7 @@ impl Win {
         let cell = fonts.cell(self.px, config.font.line_height);
         let changed = cell != self.cell;
         let narrow = (self.size.width as f32) < ui::NARROW * self.scale();
-        let place = if narrow && config.tabs.place == TabPlace::Left { TabPlace::Top } else { config.tabs.place };
-        (self.cell, self.tabs_at) = (cell, place);
+        (self.cell, self.tabs_at) = (cell, config.tabs.at(narrow));
         let area = self.area();
         let mut tabs = std::mem::take(&mut self.tabs);
         for tab in &mut tabs {
@@ -435,7 +434,7 @@ impl Win {
         let held = self.held.as_ref().filter(|h| h.moving)?;
         let (mouse, scale) = (self.mouse(), self.scale());
         let bar = ui::tab_bar(self.tabs_at, self.across(), scale);
-        let side = self.tabs_at == TabPlace::Left;
+        let side = self.tabs_at.is_side();
         if ui::contains(bar, mouse) {
             // At the side only some of them may be shown.
             let shown = |h: &(Rect, Action)| if let Action::Tab(i) = h.1 { Some((i, h.0)) } else { None };
@@ -826,7 +825,8 @@ impl Win {
             }),
             link: self.link.as_ref().map(|l| l.target.to_string()),
             tabs: Vec::new(),
-            look: Tabs { place: self.tabs_at, ..config.tabs },
+            tabs_at: self.tabs_at,
+            look: config.tabs,
             active: self.active,
             panes: Vec::new(),
             palette_keys: command::chord_of("palette", &config.keys),
@@ -1205,7 +1205,7 @@ impl App {
             link: None,
             dragging: None,
             held: None,
-            tabs_at: self.config.tabs.place,
+            tabs_at: self.config.tabs.at(false),
             panel: None,
             mouse: PhysicalPosition::new(-1.0, -1.0),
             mouse_inside: false,
@@ -1791,8 +1791,8 @@ impl App {
                 win.window.request_redraw();
             }
             Command::Sidebar => {
-                let side = self.config.tabs.place == TabPlace::Left;
-                self.set("tabs", if side { "top" } else { "left" }, true);
+                let open = self.config.tabs.sidebar;
+                self.set("sidebar", if open { "off" } else { "on" }, true);
             }
             Command::Suggest => self.suggest(id),
             Command::Record => self.record(id),

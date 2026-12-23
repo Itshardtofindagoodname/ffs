@@ -39,7 +39,7 @@ const fn setting(name: &'static str, path: &'static [&'static str], label: &'sta
 
 use Kind::*;
 
-static SETTINGS: [Setting; 38] = [
+static SETTINGS: [Setting; 39] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("opacity", &["opacity"], "Opacity", Number(10.0, 100.0, 5.0, "%")),
@@ -53,7 +53,8 @@ static SETTINGS: [Setting; 38] = [
     setting("cursor-blink", &["cursor_blink"], "Blink", Switch),
     setting("blink-style", &["cursor", "blink"], "Blink style", Choice(&["blink", "fade", "pulse"])),
     setting("cursor-glow", &["cursor", "glow"], "Glow", Switch),
-    setting("tabs", &["tabs", "place"], "Position", Choice(&["top", "bottom", "left"])),
+    setting("tabs", &["tabs", "place"], "Position", Choice(&["top/left", "top/right", "bottom/left", "bottom/right"])),
+    setting("sidebar", &["tabs", "sidebar"], "Sidebar", Switch),
     setting("tab-style", &["tabs", "style"], "Style", Choice(&["pill", "line", "block", "plain"])),
     setting("tab-label", &["tabs", "label"], "Name", Choice(&["shell", "folder", "both"])),
     setting("tab-width", &["tabs", "width"], "Width", Choice(&["fit", "equal"])),
@@ -145,6 +146,10 @@ impl Setting {
             _ if choices.iter().any(|c| c == value) => value.into(),
             _ => return Err(format!("{} cannot be \"{value}\". Choose one of: {}", self.name, choices.join(", "))),
         };
+        if self.name == "tabs" && Config::parse(text).is_ok_and(|c| !c.tabs.sidebar) {
+            // Without the old name of the place, the file has to say that the sidebar is closed.
+            return edit(&edit(text, self.path, value)?, &["tabs", "sidebar"], false.into());
+        }
         edit(text, self.path, value)
     }
 
@@ -427,7 +432,7 @@ impl Panel {
                 glass.chain(section("Space", named(&["padding"]))).collect()
             }
             2 => {
-                let place = section("Layout", named(&["tabs", "tab-style"]));
+                let place = section("Layout", named(&["tabs", "sidebar", "tab-style"]));
                 place.chain(section("Names", named(&["tab-label", "tab-width"]))).collect()
             }
             3 => {
@@ -1016,7 +1021,8 @@ fn hint(name: &str) -> &'static str {
         "opacity" => "Glass themes are see-through at 100% already",
         "input" => "In a box, or after the prompt",
         "suggestions" => "From what you ran before",
-        "tabs" => "At the side they show their folder too",
+        "tabs" => "The row of the tabs, and the side the sidebar opens at",
+        "sidebar" => "The tabs move into it, with their folders",
         "tab-label" => "What a tab says while no program runs",
         "cursor-glow" => "A soft light around it",
         "cursor-motion" => "On the way to the next letter",
@@ -1108,6 +1114,14 @@ mod tests {
         assert!(text.starts_with("# mine") && text.contains("[animations]\ntyping = \"blur\""), "{text}");
         let config = Config::parse(&set(&text, "opacity", "80%").unwrap()).unwrap();
         assert_eq!((config.opacity, config.font.size), (80, 14.0));
+    }
+
+    #[test]
+    fn a_new_place_leaves_the_sidebar_as_it_is() {
+        for (old, open) in [("top", false), ("bottom", false), ("left", true), ("top/left", true)] {
+            let text = set(&format!("[tabs]\nplace = \"{old}\"\n"), "tabs", "bottom/right").unwrap();
+            assert_eq!(Config::parse(&text).unwrap().tabs.sidebar, open, "{old}");
+        }
     }
 
     #[test]

@@ -19,12 +19,32 @@ pub enum Input {
     Inline,
 }
 
+/// The row the tabs are in, and the side the sidebar opens at. The names without a side are from before 2.0.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+pub enum TabPlaces {
+    #[serde(rename = "top/left", alias = "top", alias = "left")]
+    TopLeft,
+    #[serde(rename = "top/right")]
+    TopRight,
+    #[serde(rename = "bottom/left", alias = "bottom")]
+    BottomLeft,
+    #[serde(rename = "bottom/right")]
+    BottomRight,
+}
+
+/// Where the tabs are right now.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TabPlace {
     Top,
     Bottom,
     Left,
+    Right,
+}
+
+impl TabPlace {
+    pub fn is_side(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -54,7 +74,9 @@ pub enum TabWidth {
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tabs {
-    pub place: TabPlace,
+    pub place: TabPlaces,
+    /// Whether the sidebar is open. The tabs are in it then, not in their row.
+    pub sidebar: bool,
     pub style: TabStyle,
     pub label: TabLabel,
     pub width: TabWidth,
@@ -62,7 +84,26 @@ pub struct Tabs {
 
 impl Default for Tabs {
     fn default() -> Self {
-        Self { place: TabPlace::Left, style: TabStyle::Pill, label: TabLabel::Shell, width: TabWidth::Fit }
+        Self {
+            place: TabPlaces::TopLeft,
+            sidebar: true,
+            style: TabStyle::Pill,
+            label: TabLabel::Shell,
+            width: TabWidth::Fit,
+        }
+    }
+}
+
+impl Tabs {
+    /// A narrow window has no room for the sidebar.
+    pub fn at(&self, narrow: bool) -> TabPlace {
+        use TabPlaces::*;
+        match (self.sidebar && !narrow, self.place) {
+            (true, TopLeft | BottomLeft) => TabPlace::Left,
+            (true, TopRight | BottomRight) => TabPlace::Right,
+            (false, TopLeft | TopRight) => TabPlace::Top,
+            (false, BottomLeft | BottomRight) => TabPlace::Bottom,
+        }
     }
 }
 
@@ -184,6 +225,14 @@ impl Config {
             let line = e.span().map_or(1, |s| text[..s.start].matches('\n').count() + 1);
             format!("ffs.toml line {line}: {}", e.message())
         })?;
+        // Until 2.0 these places meant that there is no sidebar.
+        let file: toml::Table = text.parse().unwrap_or_default();
+        if let Some(tabs) = file.get("tabs")
+            && matches!(tabs.get("place").and_then(|p| p.as_str()), Some("top" | "bottom"))
+            && tabs.get("sidebar").is_none()
+        {
+            config.tabs.sidebar = false;
+        }
         match Theme::find(&config.theme) {
             // An old name becomes the one in the list.
             Some(theme) => config.theme = theme.name.into(),
@@ -263,8 +312,25 @@ mod tests {
         let see = |text: &str| Config::parse(text).unwrap().see_through();
         assert_eq!((see("theme = \"glass\""), see("theme = \"glass\"\nopacity = 90"), see("")), (0.66, 0.9, 1.0));
         let c = Config::parse("[tabs]\nplace = \"left\"\n[cursor]\nshape = \"bar\"\nblink = \"blink\"").unwrap();
-        assert_eq!((c.tabs.place, c.tabs.label), (TabPlace::Left, TabLabel::Shell));
+        assert_eq!((c.tabs.at(false), c.tabs.label), (TabPlace::Left, TabLabel::Shell));
         assert!(Config::parse("theme = \"glass\"").unwrap().blurred() && !c.blurred());
+    }
+
+    #[test]
+    fn the_sidebar_opens_at_its_side_and_old_places_still_work() {
+        for (text, wide, narrow) in [
+            ("", TabPlace::Left, TabPlace::Top),
+            ("place = \"top/right\"", TabPlace::Right, TabPlace::Top),
+            ("place = \"bottom/left\"", TabPlace::Left, TabPlace::Bottom),
+            ("place = \"bottom/right\"\nsidebar = false", TabPlace::Bottom, TabPlace::Bottom),
+            ("place = \"left\"", TabPlace::Left, TabPlace::Top),
+            ("place = \"top\"", TabPlace::Top, TabPlace::Top),
+            ("place = \"bottom\"", TabPlace::Bottom, TabPlace::Bottom),
+            ("place = \"top\"\nsidebar = true", TabPlace::Left, TabPlace::Top),
+        ] {
+            let tabs = Config::parse(&format!("[tabs]\n{text}")).unwrap().tabs;
+            assert_eq!((tabs.at(false), tabs.at(true)), (wide, narrow), "{text}");
+        }
     }
 
     #[test]

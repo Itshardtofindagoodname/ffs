@@ -67,7 +67,7 @@ const LISTED: [Listed; 24] = [
     listed(icon::TAB, "Move the preview to a tab, or back", "move-preview", "P", Command::MovePreview),
     listed(icon::CLOSE, "Close pane, preview or tab", "close", "W", Command::Close),
     listed(icon::SETTINGS, "Settings", "settings", ",", Command::Settings),
-    listed(icon::SIDEBAR, "Tabs at the side, or at the top", "sidebar", "B", Command::Sidebar),
+    listed(icon::SIDEBAR, "Open or close the sidebar", "sidebar", "B", Command::Sidebar),
     listed(icon::SEARCH, "Suggest commands and files", "suggest", "Space", Command::Suggest),
     listed(icon::WINDOW, "Start or stop recording", "record", "M", Command::Record),
     listed(icon::COPY, "Copy output of command", "copy-output", "O", Command::CopyOutput),

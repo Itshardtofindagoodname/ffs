@@ -1,5 +1,5 @@
 use crate::complete::{Item, Kind};
-use crate::config::{TabPlace, TabStyle, TabWidth, Tabs};
+use crate::config::{TabPlace, TabPlaces, TabStyle, TabWidth, Tabs};
 use crate::font::UiFont::{Medium, SemiBold};
 use crate::fx::{ease_in_out, ease_out};
 use crate::gpu::{Frame, Rect};
@@ -12,7 +12,7 @@ pub const HEADER: f32 = 46.0;
 /// The height of tabs at the bottom, and the width of those at the side.
 const TAB_ROW: f32 = 44.0;
 const TAB_SIDE: f32 = 212.0;
-/// Below this width the tabs at the side go to the top.
+/// Below this width there is no sidebar.
 pub const NARROW: f32 = 680.0;
 /// Around all panes, and around each of them.
 const MARGIN: f32 = 4.0;
@@ -161,6 +161,7 @@ pub struct View {
     /// Address of the link under the mouse.
     pub link: Option<String>,
     pub tabs: Vec<Tab>,
+    pub tabs_at: TabPlace,
     pub look: Tabs,
     pub active: usize,
     pub panes: Vec<PaneHead>,
@@ -421,24 +422,34 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
         x
     };
     let mut right = tool(frame, icon::SPLIT, 17.0, Action::Split);
-    let side = view.look.place == TabPlace::Left;
-    if !side {
+    let area = tab_bar(view.tabs_at, frame.size, s);
+    let at_right = matches!(view.look.place, TabPlaces::TopRight | TabPlaces::BottomRight);
+    if !view.tabs_at.is_side() {
         right = tool(frame, icon::SETTINGS, 17.0, Action::Settings);
+        if at_right {
+            right = tool(frame, icon::SIDEBAR, 17.0, Action::Sidebar);
+        }
     }
     right -= u(6.0);
 
-    let area = tab_bar(view.look.place, frame.size, s);
-    if side {
+    if view.tabs_at.is_side() {
         hits.push((area, Action::MoveWindow));
         face(frame, (u(16.0), mid - u(11.0)), u(22.0), 1.0, theme.accent, ui.on_accent);
-        let toggle = [area[2] - u(36.0), mid - u(15.0), u(32.0), u(30.0)];
+        // Above the edge of the sidebar that is next to the panes.
+        let toggle = if at_right { area[0] + u(4.0) } else { area[2] - u(36.0) };
+        let toggle = [toggle, mid - u(15.0), u(32.0), u(30.0)];
         button(frame, icon::SIDEBAR, 17.0, toggle, Action::Sidebar, view.mouse, look, hits);
         side_tabs(frame, view, area, theme, ui, hits);
-        return island(frame, view, (area[2] + u(12.0), right), Some((area[2] + width) / 2.0), look, hits);
+        let (from, to, end) =
+            if at_right { (u(50.0), toggle[0] - u(8.0), area[0]) } else { (area[2] + u(12.0), right, area[2] + width) };
+        return island(frame, view, (from, to), Some(end / 2.0), look, hits);
     }
-    let toggle = [u(10.0), mid - u(15.0), u(32.0), u(30.0)];
-    button(frame, icon::SIDEBAR, 17.0, toggle, Action::Sidebar, view.mouse, look, hits);
-    let mut left = u(50.0);
+    let mut left = u(10.0);
+    if !at_right {
+        let toggle = [left, mid - u(15.0), u(32.0), u(30.0)];
+        button(frame, icon::SIDEBAR, 17.0, toggle, Action::Sidebar, view.mouse, look, hits);
+        left = u(50.0);
+    }
     if let Some(version) = &view.update {
         let text = format!("ffs {version} is out");
         let w = frame.label_width(&text, SemiBold, 12.0 * s).ceil() + u(22.0);
@@ -448,7 +459,7 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
             right -= u(8.0);
         }
     }
-    if view.look.place == TabPlace::Top {
+    if view.tabs_at == TabPlace::Top {
         row_tabs(frame, view, [left, 0.0, right - u(40.0) - left, height], theme, ui, hits);
         // The messages may cover the tabs.
         left += u(60.0);
@@ -563,6 +574,7 @@ pub fn tab_bar(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
         TabPlace::Top => [0.0, 0.0, w, header],
         TabPlace::Bottom => [0.0, h - row, w, row],
         TabPlace::Left => [0.0, header, side, h - header],
+        TabPlace::Right => [w - side, header, side, h - header],
     }
 }
 
@@ -571,16 +583,18 @@ pub fn content(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
     let [header, row, side, margin] = [HEADER, TAB_ROW, TAB_SIDE, MARGIN].map(|v| (v * s).round());
     let left = if place == TabPlace::Left { side } else { margin };
     let below = if place == TabPlace::Bottom { row } else { margin };
-    [left, header, (w - left - margin).max(0.0), (h - header - below).max(0.0)]
+    let right = if place == TabPlace::Right { side } else { margin };
+    [left, header, (w - left - right).max(0.0), (h - header - below).max(0.0)]
 }
 
 /// What marks the tab in use. It slides from one to the next.
-fn mark_tab(frame: &mut Frame, look: Tabs, rect: Rect, theme: &Theme, ui: &Ui, s: f32) {
+fn mark_tab(frame: &mut Frame, view: &View, rect: Rect, theme: &Theme, ui: &Ui) {
+    let s = view.scale;
     let u = |v: f32| (v * s).round();
-    let side = look.place == TabPlace::Left;
+    let side = view.tabs_at.is_side();
     let [x, y, w, h] = follow(frame, if side { "side tab" } else { "tab" }, rect);
     let radius = 9.0 * s;
-    match look.style {
+    match view.look.style {
         TabStyle::Pill => {
             frame.fade([x, y + 2.0 * s, w, h], radius, 5.0 * s, [0; 3], 26);
             frame.fade([x, y + s, w, h], radius, 1.5 * s, [0; 3], 26);
@@ -611,7 +625,7 @@ fn tab_end(
     let mid = y + h / 2.0;
     hits.push(([x, y, w, h], Action::Tab(i)));
     let close = [x + w - u(26.0), mid - u(10.0), u(20.0), u(20.0)];
-    if over > 0.5 || i == view.active && view.look.place != TabPlace::Left {
+    if over > 0.5 || i == view.active && !view.tabs_at.is_side() {
         button(frame, icon::CLOSE, 13.0, close, Action::CloseTab(i), view.mouse, look, hits);
     } else if let Some(dot) = view.tabs[i].dot {
         frame.fill([x + w - u(20.0), mid - 3.5 * s, 7.0 * s, 7.0 * s], 3.5 * s, dot);
@@ -623,7 +637,9 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
     let s = view.scale;
     let u = |v: f32| (v * s).round();
     let look = (theme, ui, s);
-    let (x, w) = (area[0] + u(8.0), area[2] - u(12.0));
+    // The larger space is at the edge of the window.
+    let edge = if view.tabs_at == TabPlace::Right { 4.0 } else { 8.0 };
+    let (x, w) = (area[0] + u(edge), area[2] - u(12.0));
     let (tall, row) = (u(46.0), u(34.0));
     let step = tall + u(2.0);
 
@@ -642,7 +658,7 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
     let first = (view.active + 1).saturating_sub(fit);
     let place = |i: usize| [x, top + (i - first) as f32 * step, w, tall];
     if (first..first + fit).contains(&view.active) && view.active < view.tabs.len() {
-        mark_tab(frame, view.look, place(view.active), theme, ui, s);
+        mark_tab(frame, view, place(view.active), theme, ui);
     }
     let shown = view.tabs.len().min(first + fit) - first;
     for (i, tab) in view.tabs.iter().enumerate().skip(first).take(shown) {
@@ -718,7 +734,7 @@ fn row_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, 
         })
         .collect();
     if let Some(rect) = rects.get(view.active) {
-        mark_tab(frame, view.look, *rect, theme, ui, s);
+        mark_tab(frame, view, *rect, theme, ui);
     }
     for (i, (tab, rect)) in view.tabs.iter().zip(rects).enumerate() {
         let active = i == view.active;
@@ -873,7 +889,7 @@ pub fn recording(frame: &mut Frame, time: std::time::Duration, keys: &str, view:
     let text = format!("{}:{:02}  {keys} to stop", time.as_secs() / 60, time.as_secs() % 60);
     let w = frame.label_width(&text, Medium, 12.0 * s).ceil() + u(42.0);
     let mid = u(HEADER / 2.0) + if view.notice.is_some() { u(66.0) } else { 0.0 };
-    let place = content(view.look.place, frame.size, s);
+    let place = content(view.tabs_at, frame.size, s);
     let x = (place[0] + (place[2] - w) / 2.0).round();
     frame.float([x, mid - u(15.0), w, u(30.0)], 10.0 * s, ui.danger_bg, ui.line, 12.0 * s);
     frame.fill([x + u(14.0), mid - u(4.0), u(8.0), u(8.0)], 4.0 * s, ui.danger);
@@ -958,6 +974,7 @@ mod tests {
             (TabPlace::Top, [0.0, 0.0, 1000.0, 46.0], [4.0, 46.0, 992.0, 550.0]),
             (TabPlace::Bottom, [0.0, 556.0, 1000.0, 44.0], [4.0, 46.0, 992.0, 510.0]),
             (TabPlace::Left, [0.0, 46.0, 212.0, 554.0], [212.0, 46.0, 784.0, 550.0]),
+            (TabPlace::Right, [788.0, 46.0, 212.0, 554.0], [4.0, 46.0, 784.0, 550.0]),
         ] {
             assert_eq!((tab_bar(place, (1000.0, 600.0), 1.0), content(place, (1000.0, 600.0), 1.0)), (tabs, panes));
         }
