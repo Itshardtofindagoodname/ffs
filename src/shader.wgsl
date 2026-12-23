@@ -132,7 +132,11 @@ fn fragment(in: Pixel) -> @location(0) vec4<f32> {
 
 @fragment
 fn base(in: Pixel) -> @location(0) vec4<f32> {
-    return vec4<f32>(in.color.rgb * in.color.a, in.color.a);
+    // Lighter at the top. The noise hides the steps between shades that are this close.
+    let down = in.from_center.y / max(in.shape.y, 1.0);
+    let shade = 1.0 - in.shape.z * down;
+    let rgb = clamp(in.color.rgb * shade + (noise(in.position.xy) - 0.5) / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(rgb * in.color.a, in.color.a);
 }
 
 struct Letter {

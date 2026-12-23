@@ -358,6 +358,7 @@ impl Preview {
 
     /// Puts the web page in its place, and makes it if needed.
     pub fn place(&mut self, window: &Window, area: Rect, scale: f32) {
+        let area = ui::sheet(area, scale);
         let head = (HEAD * scale).round();
         // Space to grab the edge of the window.
         let edge = (5.0 * scale).round();
@@ -392,7 +393,8 @@ impl Preview {
     ) {
         let (s, ui) = (view.scale, theme.ui());
         let u = |v: f32| (v * s).round();
-        frame.base(area, theme.bg);
+        ui::lay_sheet(frame, area, theme.bg, true, theme, &ui, s);
+        let area = ui::sheet(area, s);
         hits.push((area, Action::Show(Show::Area)));
         self.draw_head(frame, area, view, alone, theme, &ui, hits);
 
@@ -481,35 +483,23 @@ impl Preview {
         let mid = area[1] + u(HEAD / 2.0);
         let mut x = area[0] + area[2] - u(12.0);
         let buttons = [
-            (Ok(icon::CLOSE), Show::Close, true),
-            (Ok(if alone { icon::SPLIT } else { icon::TAB }), Show::Move, true),
-            (Err("\u{f03cc}"), Show::Outside, true),
-            (Err("\u{f0450}"), Show::Reload, true),
-            (Err("\u{f004d}"), Show::Back, self.can_go_back()),
+            (icon::CLOSE, Show::Close, true),
+            (if alone { icon::SPLIT } else { icon::TAB }, Show::Move, true),
+            ('\u{f03cc}', Show::Outside, true),
+            ('\u{f0450}', Show::Reload, true),
+            ('\u{f004d}', Show::Back, self.can_go_back()),
         ];
         for (icon, action, _) in
             buttons.into_iter().filter(|b| b.2 && (!alone || b.1 != Show::Move || view.tabs.len() > 1))
         {
             x -= u(28.0);
             let rect = [x, mid - u(14.0), u(28.0), u(28.0)];
-            let hover = ui::contains(rect, view.mouse);
-            if hover {
-                frame.fill(rect, 8.0 * s, ui.hover);
-            }
-            let color = if hover { theme.fg } else { ui.muted };
-            match icon {
-                Ok(icon) => frame.icon(icon, x + u(14.0), mid, 16.0 * s, color),
-                Err(icon) => {
-                    let w = frame.label_width(icon, UiFont::Medium, 15.0 * s);
-                    frame.label(icon, (x + u(14.0) - w / 2.0, mid), UiFont::Medium, 15.0 * s, color, f32::MAX);
-                }
-            }
-            hits.push((rect, Action::Show(action)));
+            ui::button(frame, icon, 16.0, rect, Action::Show(action), view.mouse, (theme, ui, s), hits);
             x -= u(2.0);
         }
         let left = area[0] + u(20.0);
         frame.label(&self.title, (left, mid), UiFont::SemiBold, 13.0 * s, theme.fg, x - left - u(8.0));
-        frame.fill([area[0], area[1] + u(HEAD) - 1.0, area[2], 1.0], 0.0, ui.line);
+        frame.veil([area[0], area[1] + u(HEAD) - 1.0, area[2], 1.0], 0.0, theme.fg, 0.07);
     }
 }
 

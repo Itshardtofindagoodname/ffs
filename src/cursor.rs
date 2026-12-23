@@ -48,7 +48,7 @@ pub struct Cursor {
 
 impl Default for Cursor {
     fn default() -> Self {
-        Self { shape: Shape::Block, motion: Motion::Glide, blink: Blink::Hard, glow: false }
+        Self { shape: Shape::Rounded, motion: Motion::Glide, blink: Blink::Hard, glow: false }
     }
 }
 

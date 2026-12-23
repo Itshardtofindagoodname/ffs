@@ -13,6 +13,7 @@ use crate::cursor::{self, Cursor, Place, Shape};
 use crate::font::{PLAIN, UiFont, Variant};
 use crate::fx::{Effects, Light, Screen, Shown};
 use crate::gpu::{Frame, Rect, wide};
+use crate::motion::Id;
 use crate::theme::{Rgb, Theme, Ui, mix};
 use crate::ui;
 
@@ -45,13 +46,17 @@ fn dim(c: Rgb) -> Rgb {
     c.map(|v| (v as u16 * 2 / 3) as u8)
 }
 
+/// How round the input box is.
+const FIELD: f32 = 9.0;
+
 pub struct Pane<'a, T> {
+    pub index: usize,
     pub term: &'a Term<T>,
     pub blocks: &'a Blocks,
     pub rows: &'a [Row],
     pub area: Rect,
     pub at: (f32, f32),
-    /// The frames around the output and the input, if there are any.
+    /// The output and the input, if they are apart.
     pub boxes: Option<[Rect; 2]>,
     pub active: bool,
     pub focused: bool,
@@ -80,31 +85,21 @@ pub enum Hint {
 }
 
 pub fn boxes<T>(frame: &mut Frame, pane: &Pane<T>, hint: &Hint, theme: &Theme, ui: &Ui) {
-    let Some([output, input]) = pane.boxes else { return };
+    let Some([_, input]) = pane.boxes else { return };
     let (s, cell) = (pane.scale, frame.cell);
-    let thin = s.round().max(1.0);
-    if theme.is_glass() {
-        let light = if theme.is_light() { [255; 3] } else { mix([255; 3], theme.accent, 0.15) };
-        frame.glass(output, 14.0 * s, 2.0 * s, light);
-        frame.glass(input, 14.0 * s, 2.0 * s, light);
-    } else {
-        frame.outline(output, 10.0 * s, thin, ui.line);
-    }
-    let (width, color) = if pane.active { ((1.5 * s).round(), theme.accent) } else { (thin, ui.line) };
-    if !theme.is_glass() || pane.active {
-        frame.outline(input, if theme.is_glass() { 14.0 } else { 10.0 } * s, width, color);
-    }
+    let on = frame.motion.to(Id::Part("field", pane.index), (pane.active && pane.focused) as u8 as f32, 0.2);
+    frame.outline(input, FIELD * s, s.round().max(1.0), mix(ui.line, theme.accent, 0.3 * on));
     let y = input[1] + (ui::BOX_INSIDE * s).round();
     let mid = y + cell.h / 2.0;
     if let Hint::Running(_) = hint {
         frame.fill([pane.at.0, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, theme.accent);
     } else {
-        let color = if pane.active { theme.accent } else { ui.muted };
+        let color = mix(ui.muted, theme.accent, on);
         frame.char('>', pane.at.0, y, color, Variant { bold: true, italic: false }, 1);
     }
     if let Hint::Muted(text) | Hint::Running(text) = hint {
         let x = pane.at.0 + 2.0 * cell.w;
-        let room = input[0] + input[2] - x - ui::BOX_SIDE * s;
+        let room = input[0] + input[2] - x - ui::BOX_INSIDE * s;
         frame.label(text, (x, mid), UiFont::Medium, 13.0 * s, ui.muted, room);
     }
 }
@@ -116,16 +111,16 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
     let default_bg = table_color(NamedColor::Background as usize, colors, theme);
     let own_bg = default_bg == theme.bg;
     let panel = if own_bg && !pane.active { ui.back } else { default_bg };
-    match pane.boxes.filter(|_| ui.desk != theme.bg && frame.solid()) {
-        Some([output, input]) => {
-            let s = pane.scale;
-            frame.base(area, ui.desk);
-            for (rect, color) in [(output, panel), (input, if pane.active { ui.field } else { ui.back })] {
-                frame.pad([rect[0], rect[1] + 2.0 * s, rect[2], rect[3]], 10.0 * s, 8.0 * s, [0; 3], 0.16);
-                frame.pad(rect, 10.0 * s, 0.0, color, 1.0);
-            }
+    ui::lay_sheet(frame, area, panel, pane.active, theme, ui, pane.scale);
+    if let Some([_, input]) = pane.boxes {
+        let (s, [x, y, w, h]) = (pane.scale, input);
+        if frame.solid() {
+            let color = if pane.active { ui.field } else { panel };
+            frame.pad([x, y + 2.0 * s, w, h], FIELD * s, 5.0 * s, [0; 3], if pane.active { 0.1 } else { 0.0 });
+            frame.pad(input, FIELD * s, 0.0, color, 1.0);
+        } else {
+            frame.pad(input, FIELD * s, 0.0, ui.field, 0.45);
         }
-        None => frame.base(area, panel),
     }
     let cursor = content.cursor;
     let shape = pane.cursor.shown(cursor.shape).map(|shape| if pane.focused { shape } else { Shape::Outline });
@@ -370,10 +365,12 @@ fn block_marks<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &Them
             };
             let used = rows[i..i + len].iter().take_while(|r| !block.running() || r.line <= cursor_line).count();
             let (y, h) = (at.1 + rows[i].y, used as f32 * cell.h);
-            if let Some([[left, _, width, _], _]) = pane.boxes.filter(|_| i > 0 && rows[i].head) {
-                frame.fill([left + 1.0, y, width - 2.0, 1.0], 0.0, ui.line);
+            let left = at.0 - (13.0 * s).round();
+            if pane.boxes.is_some() && i > 0 && rows[i].head {
+                let right = at.0 + term.columns() as f32 * cell.w;
+                frame.veil([left, y, right - left, 1.0], 0.0, theme.fg, 0.07);
             }
-            frame.fill([at.0 - 13.0 * s, y + 3.0 * s, (3.0 * s).round(), h - 6.0 * s], 1.5 * s, color);
+            frame.fill([left, y + 5.0 * s, (3.0 * s).round(), h - 10.0 * s], 1.5 * s, color);
 
             let head = &rows[i];
             if head.head && block.took.is_some() {

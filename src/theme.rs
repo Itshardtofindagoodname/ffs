@@ -67,6 +67,15 @@ impl Theme {
 
     pub fn ui(&self) -> Ui {
         let up = |amount| mix(self.bg, self.fg, amount);
+        // The frame around the panes is a shade deeper than they are. There is no room for that below almost black.
+        let (desk, field, tab) = if self.is_light() {
+            let field = mix(self.bg, [255; 3], 0.75);
+            (mix(up(0.08), self.accent, 0.04), field, field)
+        } else if self.bg.iter().all(|&v| v < 26) {
+            (up(0.08), up(0.06), up(0.18))
+        } else {
+            (mix(self.bg, [0; 3], 0.38), up(0.05), up(0.1))
+        };
         let flat = Ui {
             bar: up(0.05),
             raised: up(0.1),
@@ -74,26 +83,26 @@ impl Theme {
             back: up(0.03),
             pressed: up(0.22),
             muted: up(0.7),
-            line: up(0.14),
+            line: up(0.12),
             on_accent: self.text_on(self.accent),
             alert: self.ansi[3],
             danger: self.ansi[1],
             danger_bg: mix(self.bg, self.ansi[1], 0.25),
-            desk: self.bg,
-            field: self.bg,
-            tab: self.bg,
+            desk,
+            field,
+            tab,
             on_tab: self.fg,
         };
-        // Ours are layered, the panels lie on a frame of another shade.
-        let ours = |bar, back, field| Ui { bar, back, field, desk: bar, tab: self.accent, on_tab: self.bg, ..flat };
+        // Ours have their shades chosen by hand.
+        let ours = |desk, back, field, tab| Ui { desk, back, field, tab, ..flat };
         match self.name {
-            "ffs-dark" => ours([16, 16, 15], [22, 22, 21], [38, 37, 35]),
+            "ffs-dark" => ours([16, 16, 15], [22, 22, 21], [36, 35, 33], [44, 43, 41]),
             "ffs-light" => Ui {
                 raised: [217, 215, 208],
                 hover: [208, 205, 198],
                 pressed: [198, 195, 187],
-                line: [208, 205, 198],
-                ..ours([230, 228, 223], [240, 239, 235], [255, 255, 255])
+                line: [221, 218, 211],
+                ..ours([231, 229, 224], [241, 240, 236], [255, 255, 255], [255, 255, 255])
             },
             _ => flat,
         }
@@ -333,10 +342,20 @@ mod tests {
             for c in [t.bg, t.fg, t.dim, t.selection, t.accent, ui.desk, ui.field] {
                 assert!(c.iter().max().unwrap() - c.iter().min().unwrap() < 20, "{}: {c:?} is a color", t.name);
             }
-            assert!(contrast(ui.on_tab, ui.tab) > 7.0 && contrast(ui.muted, ui.bar) > 4.5, "{}: tabs", t.name);
+            assert!(contrast(ui.on_tab, ui.tab) > 7.0 && contrast(ui.muted, ui.desk) > 4.5, "{}: tabs", t.name);
             assert!(contrast(t.fg, t.selection) > 7.0 && contrast(t.dim, t.bg) > 4.5, "{}: text", t.name);
             assert!(t.ansi[1..7].iter().all(|c| contrast(*c, t.bg) > 4.5), "{}: ansi", t.name);
         }
+    }
+
+    #[test]
+    fn panes_stand_out_from_the_frame_in_every_theme() {
+        let flat = |t: &&Theme| {
+            let ui = t.ui();
+            contrast(t.bg, ui.desk) < 1.03 || contrast(ui.tab, ui.desk) < 1.08
+        };
+        let flat: Vec<_> = THEMES.iter().filter(flat).map(|t| (t.name, t.bg, t.ui().desk)).collect();
+        assert!(flat.is_empty(), "{flat:?}");
     }
 
     #[test]

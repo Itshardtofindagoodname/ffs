@@ -18,10 +18,9 @@
 
 </div>
 
-![A tour of ffs in its light theme: a command typed with the glitch effect, a grey suggestion from the history, the dropdown of recent commands, two panes with a server log, a search in the output, and Claude Code in ffs opening a PDF report and a GitHub page right next to the conversation](website/demo.gif)
+![A tour of ffs: a command typed with the glitch effect and finished from the history, tests in a command block, a second pane with a server log, a search in the output, and the settings changing the theme from light to dark to violet glass](website/demo.gif)
 
-<sub>Recorded on Windows 11 with ffs 1.4.1 in its default theme, `ffs-light`. The waits for Claude's answers play
-three times faster, everything else is in real time.</sub>
+<sub>Recorded on Windows 11 with ffs 2.0.0, by ffs itself, in real time.</sub>
 
 ## Contents
 
@@ -107,7 +106,7 @@ macOS, allow ffs under System Settings, Privacy & Security.
 
 ### Updates
 
-When a newer version is out, ffs says so at the bottom of the window. Click that, or run `ffs update`. On Windows it
+When a newer version is out, ffs says so at the top of the window. Click that, or run `ffs update`. On Windows it
 downloads and checks the new version, closes all ffs windows and opens the new one. On macOS and Linux it opens the
 download page. Once a day ffs asks GitHub which version is the newest; `ffs updates off` stops that.
 
@@ -211,6 +210,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 |---|---|
 | Ctrl+Shift+K | command palette, with every command below |
 | Ctrl+, | settings |
+| Ctrl+Shift+B | tabs at the side, or at the top |
 | Ctrl+Space | the dropdown of recent commands and files |
 | Right or End | take the grey suggestion |
 | Ctrl+Shift+M | start or stop recording |
@@ -355,6 +355,9 @@ a document cannot tell anyone that you read it.
 
 ### Panes and tabs
 
+The tabs are at the side, each with its folder and branch. Ctrl+Shift+B, or the button above them, moves them to the
+top and back; `ffs tabs bottom` puts them below. In a narrow window they are at the top until there is room again.
+
 ![Two panes side by side, a server log on the right](docs/images/panes.png)
 
 Split as often as you like, and drag the lines between the panes to resize them. Ctrl+Shift+Z shows only the pane in
@@ -388,10 +391,10 @@ Ctrl+Shift+F searches everything that can be scrolled back to. Enter goes to old
 
 ffs records itself, no screen recorder needed. Every frame comes straight from the GPU with all effects, and other
 windows, notifications and the desktop are never in the picture. Web pages in a preview are not either, because the
-system draws those. The demo at the top shows web pages, so it was filmed from the screen instead.
+system draws those. The demo at the top was made this way.
 
 1. Give the window the size the video should have. A recording ends when the size changes.
-2. Press Ctrl+Shift+M, or choose "Start or stop recording" in the command palette. A red sign at the bottom shows the
+2. Press Ctrl+Shift+M, or choose "Start or stop recording" in the command palette. A red sign at the top shows the
    time. It is not part of the recording.
 3. Press Ctrl+Shift+M again. ffs shows where the file is: `ffs-1.gif`, `ffs-2.gif` and so on in your videos folder.
 
@@ -500,7 +503,7 @@ needs Windows 11 or macOS, on Linux it depends on the desktop.
 theme = "ffs-light"      # or "ffs-dark", "crimson", "espresso", "mint", "glass" and 82 more
 input = "bottom"         # or "inline"
 scrollback = 10000
-padding = 24
+padding = 16
 opacity = 100            # 10 to 100
 blur = false
 background = true        # stay in the background for a fast next window
@@ -518,13 +521,13 @@ size = 13
 line_height = 1.7
 
 [cursor]
-shape = "block"          # rounded, bar, underline, outline
+shape = "rounded"        # block, bar, underline, outline
 motion = "glide"         # jump, spring, stretch
 blink = "blink"          # fade, pulse
 glow = false
 
 [tabs]
-place = "top"            # bottom, left
+place = "left"           # top, bottom
 style = "pill"           # line, block, plain
 label = "shell"          # folder, both
 width = "fit"            # equal

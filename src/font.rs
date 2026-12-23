@@ -5,11 +5,12 @@ use std::sync::{Arc, LazyLock, Mutex};
 use fontdb::{Database, FaceInfo, Family, Query, Source, Stretch, Style, Weight};
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source as Ink, StrikeWith};
-use swash::zeno::Format;
+use swash::zeno::{Format, Mask, Transform, Vector};
 use swash::{CacheKey, FontRef};
 
 use crate::config::Config;
 use crate::session::lock;
+use crate::ui::icon;
 
 static SYSTEM: LazyLock<Mutex<Database>> = LazyLock::new(|| {
     let mut db = Database::new();
@@ -89,6 +90,9 @@ fn add_to(dir: &Path, files: &[PathBuf]) -> Result<String, String> {
 pub fn warm_up() {
     std::thread::spawn(|| LazyLock::force(&SYSTEM));
 }
+
+/// The mouth of the logo, in a square of 64.
+const SMILE: &str = "M12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z";
 
 const EMOJI: &[&str] = &["Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"];
 const TEXT: &[&str] = &[
@@ -299,12 +303,19 @@ impl Fonts {
         (glyph != 0).then(|| font.glyph_metrics(&[]).scale(px).advance_width(glyph))
     }
 
-    pub fn ui_raster(&mut self, c: char, font: UiFont, px: f32) -> Option<Image> {
+    /// `shift` moves it to the right by a part of a pixel.
+    pub fn ui_raster(&mut self, c: char, font: UiFont, px: f32, shift: f32) -> Option<Image> {
+        if c == icon::SMILE {
+            let scale = Transform::scale(px / 64.0, px / 64.0);
+            let (data, placement) = Mask::new(SMILE).transform(Some(scale)).format(Format::Alpha).render();
+            return Some(Image { content: Content::Mask, data, placement, ..Image::default() });
+        }
         let face = self.ui_face(font).clone();
         let font = face.font();
         let glyph = font.charmap().map(c);
         let mut scaler = self.scaler.builder(font).size(px).build();
-        Render::new(&[Ink::Outline]).format(Format::Alpha).render(&mut scaler, glyph)
+        let at = Vector::new(shift, 0.0);
+        Render::new(&[Ink::Outline]).format(Format::Alpha).offset(at).render(&mut scaler, glyph)
     }
 
     pub fn raster(&mut self, c: char, variant: Variant, px: f32, cell: Cell, span: u32) -> Option<Image> {

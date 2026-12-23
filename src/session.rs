@@ -245,24 +245,40 @@ impl Session {
         if titled && (self.folder.is_none() || self.blocks().running()) {
             return self.title.clone();
         }
-        let Some(folder) = self.folder.as_ref().filter(|_| what != TabLabel::Shell) else { return self.shell.clone() };
+        match self.folder_name().filter(|_| what != TabLabel::Shell) {
+            None => self.shell.clone(),
+            Some(name) if what == TabLabel::Folder => name,
+            Some(name) => format!("{name} · {}", self.shell),
+        }
+    }
+
+    fn folder_name(&self) -> Option<String> {
+        let folder = self.folder.as_ref()?;
         let name = match folder.file_name() {
             _ if Some(folder) == dirs::home_dir().as_ref() => "~".into(),
             Some(name) => name.to_string_lossy(),
             None => folder.to_string_lossy(),
         };
-        if what == TabLabel::Folder { name.into_owned() } else { format!("{name} · {}", self.shell) }
+        Some(name.into_owned())
     }
 
-    pub fn place(&self) -> String {
-        let Some(folder) = &self.folder else { return self.label() };
+    /// What the name of a tab leaves out.
+    pub fn about(&self, name: &str) -> String {
+        let parts = [self.folder_name(), Some(self.shell.clone()), self.branch.clone()];
+        let new = parts.into_iter().flatten().filter(|part| !name.split(" · ").any(|n| n == part));
+        new.take(2).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// The name of the shell and the folder it is in.
+    pub fn place(&self) -> (String, String) {
+        let Some(folder) = &self.folder else { return (self.label(), String::new()) };
         let path = match dirs::home_dir().and_then(|home| Some(folder.strip_prefix(home).ok()?.to_owned())) {
             Some(rest) if rest.as_os_str().is_empty() => "~".into(),
             Some(rest) => Path::new("~").join(rest),
             None => folder.clone(),
         };
         let path = path.display().to_string();
-        format!("{} · {}", self.shell, if cfg!(windows) { path.replace('/', "\\") } else { path })
+        (self.shell.clone(), if cfg!(windows) { path.replace('/', "\\") } else { path })
     }
 }
 

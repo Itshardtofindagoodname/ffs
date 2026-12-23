@@ -19,6 +19,7 @@ mod history;
 mod keys;
 mod links;
 mod marks;
+mod motion;
 mod packs;
 mod page;
 mod panes;

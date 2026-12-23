@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 use swash::scale::image::{Content, Image};
 
-use crate::font::{Cell, Fonts, UiFont, Variant};
+use crate::font::{Cell, Fonts, PLAIN, UiFont, Variant};
 use crate::fx::{self, Motion, Shown};
+use crate::motion::Motions;
 use crate::packs;
 use crate::theme::{Rgb, mix};
 
@@ -40,7 +41,7 @@ struct Glyph {
 #[derive(PartialEq, Eq, Hash)]
 enum GlyphKey {
     Text { c: char, variant: Variant, px: u32, cell: (u32, u32), span: u32 },
-    Ui { c: char, font: UiFont, px: u32 },
+    Ui { c: char, font: UiFont, px: u32, shift: u8 },
 }
 
 pub struct Gpu {
@@ -299,12 +300,13 @@ impl Gpu {
         self.store(key, image)
     }
 
-    fn ui_glyph(&mut self, fonts: &mut Fonts, c: char, font: UiFont, px: f32) -> Option<Glyph> {
-        let key = GlyphKey::Ui { c, font, px: px.to_bits() };
+    /// `shift` counts quarters of a pixel.
+    fn ui_glyph(&mut self, fonts: &mut Fonts, c: char, font: UiFont, px: f32, shift: u8) -> Option<Glyph> {
+        let key = GlyphKey::Ui { c, font, px: px.to_bits(), shift };
         if let Some(glyph) = self.glyphs.get(&key) {
             return *glyph;
         }
-        let image = fonts.ui_raster(c, font, px);
+        let image = fonts.ui_raster(c, font, px, shift as f32 / 4.0);
         self.store(key, image)
     }
 
@@ -424,6 +426,7 @@ pub struct Frame<'a> {
     recorded: Option<usize>,
     /// Text, pictures and filled shapes end here.
     pub clip: Option<Rect>,
+    pub motion: &'a mut Motions,
     pictures: Vec<wgpu::BindGroup>,
 }
 
@@ -436,10 +439,17 @@ pub struct Layers {
 }
 
 impl<'a> Frame<'a> {
-    pub fn new(gpu: &'a mut Gpu, fonts: &'a mut Fonts, cell: Cell, px: f32, size: (f32, f32)) -> Self {
+    pub fn new(
+        gpu: &'a mut Gpu,
+        fonts: &'a mut Fonts,
+        motion: &'a mut Motions,
+        cell: Cell,
+        px: f32,
+        size: (f32, f32),
+    ) -> Self {
         let (base, under, over, pictures) = Default::default();
         let (opacity, picture, recorded, clip) = (1.0, None, None, None);
-        Self { gpu, fonts, cell, px, size, opacity, base, picture, under, over, recorded, clip, pictures }
+        Self { gpu, fonts, cell, px, size, opacity, base, picture, under, over, recorded, clip, motion, pictures }
     }
 
     fn cut(&self, rect: Rect, uv: [f32; 4]) -> (Rect, [f32; 4]) {
@@ -467,8 +477,10 @@ impl<'a> Frame<'a> {
         self.recorded = Some(self.over.len());
     }
 
+    /// The lowest layer, a little lighter at its top.
     pub fn base(&mut self, rect: Rect, color: Rgb) {
         let mut quad = self.quad(rect, [0.0; 4], color, 0);
+        quad.shape[2] = 0.05;
         quad.color[3] = (self.opacity * 255.0).round() as u8;
         self.base.push(quad);
     }
@@ -533,6 +545,36 @@ impl<'a> Frame<'a> {
         self.under.push(quad);
     }
 
+    /// How much is above the text, for `arrive`.
+    pub fn above(&self) -> usize {
+        self.over.len()
+    }
+
+    /// Shows what was drawn above the text since then only in part, and that much of the way from its place.
+    pub fn arrive(&mut self, from: usize, part: f32, (dx, dy): (f32, f32)) {
+        let (dx, dy) = (dx * (1.0 - part) / self.size.0 * 2.0, -dy * (1.0 - part) / self.size.1 * 2.0);
+        for quad in &mut self.over[from..] {
+            quad.rect = [quad.rect[0] + dx, quad.rect[1] + dy, quad.rect[2] + dx, quad.rect[3] + dy];
+            quad.color[3] = (quad.color[3] as f32 * part) as u8;
+        }
+    }
+
+    /// A surface above everything else: a wide shadow, a close one, a thin edge.
+    pub fn float(&mut self, rect: Rect, radius: f32, fill: Rgb, edge: Rgb, height: f32) {
+        let [x, y, w, h] = rect;
+        self.fade([x, y + height * 0.6, w, h], radius, height, [0; 3], 46);
+        self.fade([x, y + height * 0.1, w, h], radius, height * 0.2, [0; 3], 26);
+        self.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], radius + 1.0, edge);
+        self.fill(rect, radius, fill);
+    }
+
+    /// A color over what is there, from 0 to 1.
+    pub fn veil(&mut self, rect: Rect, radius: f32, color: Rgb, amount: f32) {
+        if amount > 0.0 {
+            self.fade(rect, radius, 0.0, color, (amount.min(1.0) * 255.0) as u8);
+        }
+    }
+
     /// Nothing shows through the window.
     pub fn solid(&self) -> bool {
         self.opacity == 1.0 && self.gpu.wallpaper.is_none()
@@ -583,7 +625,13 @@ impl<'a> Frame<'a> {
     }
 
     pub fn icon(&mut self, icon: char, x: f32, y: f32, px: f32, color: Rgb) {
-        if let Some(g) = self.gpu.ui_glyph(self.fonts, icon, UiFont::Icons, px) {
+        let glyph = if icon >= '\u{f0000}' {
+            let cell = self.fonts.cell(px, 1.0);
+            self.gpu.glyph(self.fonts, icon, PLAIN, px, cell, label_span(icon))
+        } else {
+            self.gpu.ui_glyph(self.fonts, icon, UiFont::Icons, px, 0)
+        };
+        if let Some(g) = glyph {
             let rect = [(x - g.w / 2.0).round(), (y - g.h / 2.0).round(), g.w, g.h];
             let quad = self.quad(rect, g.uv, color, g.kind);
             self.over.push(quad);
@@ -608,14 +656,17 @@ impl<'a> Frame<'a> {
             if next > end {
                 return self.label("…", (at, y), font, px, color, f32::MAX);
             }
+            // Letters keep their distance to a quarter of a pixel.
+            let quarters = (at * 4.0).round();
+            let (left, shift) = ((quarters / 4.0).floor(), quarters.rem_euclid(4.0) as u8);
             let glyph = if self.fonts.ui_advance(c, font, px).is_some() {
-                self.gpu.ui_glyph(self.fonts, c, font, px)
+                self.gpu.ui_glyph(self.fonts, c, font, px, shift)
             } else {
                 let cell = self.fonts.cell(px, 1.0);
-                self.gpu.glyph(self.fonts, c, Variant { bold: false, italic: false }, px, cell, label_span(c))
+                self.gpu.glyph(self.fonts, c, PLAIN, px, cell, label_span(c))
             };
             if let Some(g) = glyph {
-                let quad = self.quad([(at + g.left).round(), baseline + g.top, g.w, g.h], g.uv, color, g.kind);
+                let quad = self.quad([left + g.left, baseline + g.top, g.w, g.h], g.uv, color, g.kind);
                 self.over.push(quad);
             }
             at = next;

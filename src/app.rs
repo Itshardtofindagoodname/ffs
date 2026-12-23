@@ -20,13 +20,14 @@ use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, Wind
 use crate::blocks::Row;
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
-use crate::config::{Config, Shell, TabLabel, TabPlace};
+use crate::config::{Config, Shell, TabLabel, TabPlace, Tabs};
 use crate::cursor::{Blink, Motion, Moves};
 use crate::font::{Cell, Fonts};
 use crate::fx::{Effects, Pressed};
 use crate::gpu::{Frame, Gpu, Layers, Rect};
 use crate::history::History;
 use crate::links::{self, Link, Target};
+use crate::motion::Motions;
 use crate::panes::{self, Bar, Spot, Tree};
 use crate::preview::{self, Preview};
 use crate::record::{self, Recorder};
@@ -190,6 +191,7 @@ struct Win {
     hits: Vec<(Rect, Action)>,
     hover: Option<Action>,
     icon: CursorIcon,
+    motions: Motions,
     reported: Option<u8>,
     selecting: bool,
     last_click: Option<(Instant, PhysicalPosition<f64>, u8)>,
@@ -295,17 +297,16 @@ impl Win {
     fn place(&self, config: &Config, area: Rect, boxed: bool) -> ((f32, f32), GridSize) {
         let (s, pad) = (self.scale(), self.padding(config));
         let u = |v: f32| (v * s).round();
-        let [x, top, _, height] = area;
+        let [x, top, width, height] = ui::sheet(area, s);
         let (at, right, end) = if boxed {
-            let side = pad + u(ui::BOX_SIDE);
-            let input = self.cell.h + 2.0 * u(ui::BOX_INSIDE);
-            let at = (x + side, top + pad + u(ui::BOX_TOP) + u(ui::BOX_INSIDE));
-            (at, side, top + height - pad - input - u(ui::BOX_GAP) - u(ui::BOX_INSIDE))
+            let side = pad + u(ui::BOX_EDGE);
+            let input = self.cell.h + 2.0 * u(ui::BOX_INSIDE) + u(ui::BOX_EDGE);
+            ((x + side, top + u(ui::PANE_HEAD)), side, top + height - input - u(ui::BOX_GAP))
         } else {
-            ((x + pad, top + pad + u(ui::PANE_HEAD)), pad, top + height - pad / 2.0)
+            ((x + pad, top + u(ui::PANE_HEAD)), pad, top + height - pad / 2.0)
         };
         let grid = GridSize {
-            cols: ((area[0] + area[2] - right - at.0) / self.cell.w).max(2.0) as usize,
+            cols: ((x + width - right - at.0) / self.cell.w).max(2.0) as usize,
             lines: ((end - at.1) / self.cell.h).max(1.0) as usize,
         };
         (at, grid)
@@ -315,7 +316,9 @@ impl Win {
         self.px = ((config.font.size + self.zoom) * self.scale()).clamp(6.0, 200.0);
         let cell = fonts.cell(self.px, config.font.line_height);
         let changed = cell != self.cell;
-        (self.cell, self.tabs_at) = (cell, config.tabs.place);
+        let narrow = (self.size.width as f32) < ui::NARROW * self.scale();
+        let place = if narrow && config.tabs.place == TabPlace::Left { TabPlace::Top } else { config.tabs.place };
+        (self.cell, self.tabs_at) = (cell, place);
         let area = self.area();
         let mut tabs = std::mem::take(&mut self.tabs);
         for tab in &mut tabs {
@@ -434,18 +437,22 @@ impl Win {
         let bar = ui::tab_bar(self.tabs_at, self.across(), scale);
         let side = self.tabs_at == TabPlace::Left;
         if ui::contains(bar, mouse) {
-            let tabs: Vec<Rect> = self.hits.iter().filter(|h| matches!(h.1, Action::Tab(_))).map(|h| h.0).collect();
+            // At the side only some of them may be shown.
+            let shown = |h: &(Rect, Action)| if let Action::Tab(i) = h.1 { Some((i, h.0)) } else { None };
+            let first = self.hits.iter().find_map(shown)?.0;
+            let tabs: Vec<Rect> = self.hits.iter().filter_map(shown).map(|t| t.1).collect();
             let before = |r: &&Rect| if side { r[1] + r[3] / 2.0 < mouse.1 } else { r[0] + r[2] / 2.0 < mouse.0 };
-            let to = tabs.iter().filter(before).count();
+            let at = tabs.iter().filter(before).count();
+            let to = first + at;
             if matches!(held.what, What::Tab(i) if to == i || to == i + 1) {
                 return None;
             }
-            let [x, y, w, h] = *tabs.get(to).or(tabs.last())?;
+            let [x, y, w, h] = *tabs.get(at).or(tabs.last())?;
             if side {
-                let y = if to < tabs.len() { y - 3.0 * scale } else { y + h + scale };
+                let y = if at < tabs.len() { y - 2.0 * scale } else { y + h + scale };
                 return Some((Goal::Tab(to), [x, y.round(), w, (2.0 * scale).round()]));
             }
-            let x = if to < tabs.len() { x - 3.0 * scale } else { x + w + scale };
+            let x = if at < tabs.len() { x - 2.0 * scale } else { x + w + scale };
             return Some((Goal::Tab(to), [x.round(), y, (2.0 * scale).round(), h]));
         }
         let tab = self.tab()?;
@@ -714,6 +721,7 @@ impl Win {
         if self.hidden || self.size.width == 0 || self.size.height == 0 || self.surface.is_none() {
             return;
         }
+        self.motions.begin(config.animations.on(), config.animations.speed);
         let mut layers = self.layers(gpu, fonts, config, notice, history, recording);
         if gpu.full {
             gpu.clear_glyphs();
@@ -767,7 +775,7 @@ impl Win {
         let animating = animating || (self.focused && self.panel.as_ref().is_some_and(|p| p.animating(config)));
         let pulsing = config.suggestions == Suggestions::Keycap
             && self.pane().and_then(|p| p.ghost.as_ref()).is_some_and(|g| g.1.elapsed() < PULSE);
-        let wait = if animating || pulsing {
+        let wait = if animating || pulsing || self.motions.active() {
             Some(FRAME)
         } else {
             let breathing = (config.cursor.blink != Blink::Hard && self.blinking(config)).then_some(BREATH);
@@ -801,7 +809,11 @@ impl Win {
         let in_use = self.focused && self.palette.is_none() && !self.panel.as_ref().is_some_and(|p| p.focused);
         let mut view = ui::View {
             scale,
-            mouse: if self.mouse_inside || self.moving() { self.mouse() } else { (-1.0, -1.0) },
+            mouse: if (self.mouse_inside || self.moving()) && self.palette.is_none() {
+                self.mouse()
+            } else {
+                (-1.0, -1.0)
+            },
             maximized: self.window.is_maximized(),
             split: self.tab().is_some_and(|t| t.panes.len() > 1),
             bars: self.tab().map_or(Vec::new(), |t| t.places(self.area()).bars),
@@ -814,13 +826,17 @@ impl Win {
             }),
             link: self.link.as_ref().map(|l| l.target.to_string()),
             tabs: Vec::new(),
-            look: config.tabs,
-            title: self.tab().map_or(String::new(), |t| t.label(TabLabel::Both)),
+            look: Tabs { place: self.tabs_at, ..config.tabs },
             active: self.active,
             panes: Vec::new(),
-            padding: self.padding(config),
             palette_keys: command::chord_of("palette", &config.keys),
-            status: Default::default(),
+            hints: [
+                ("Command palette", "palette"),
+                ("Bring back what you ran", "suggest"),
+                ("Split this pane", "split"),
+                ("Make it yours", "settings"),
+            ]
+            .map(|(name, id)| (name, command::chord_of(id, &config.keys))),
             update: match update::state() {
                 State::Out(version) if config.updates => Some(version),
                 _ => None,
@@ -834,13 +850,15 @@ impl Win {
             notice: notice.map(|(text, bad)| (text.to_owned(), bad)),
         };
 
-        let mut frame = Frame::new(gpu, fonts, self.cell, self.px, size);
+        let mut motions = std::mem::take(&mut self.motions);
+        let mut frame = Frame::new(gpu, fonts, &mut motions, self.cell, self.px, size);
         frame.opacity = if recording.is_some() { 1.0 } else { config.see_through() };
         let whole = config.wallpaper.fit == crate::wallpaper::Fit::Whole;
-        frame.picture(self.area(), 1.0 - config.wallpaper.transparency as f32 / 100.0, whole);
+        let window = [0.0, 0.0, size.0, size.1];
+        frame.base(window, colors.desk);
+        frame.picture(window, 1.0 - config.wallpaper.transparency as f32 / 100.0, whole);
         let animate = config.animations.on();
         let (mut anchor, mut settle) = (None, None);
-        let padding = self.padding(config);
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let active = i == self.active;
             let dot = if tab.panes.iter().any(|p| p.alert) {
@@ -849,7 +867,13 @@ impl Win {
                 let running = !active && tab.panes.iter().any(|p| p.session.blocks().running());
                 running.then_some(theme.accent)
             };
-            view.tabs.push(ui::Tab { label: tab.label(config.tabs.label), dot });
+            let label = tab.label(config.tabs.label);
+            let (icon, about) = match (tab.panes.get(tab.focus), &tab.preview) {
+                (Some(pane), _) => (ui::icon::SHELL, pane.session.about(&label)),
+                (None, Some(preview)) => (ui::icon::PAGE, preview.target.to_string()),
+                (None, None) => (ui::icon::SHELL, String::new()),
+            };
+            view.tabs.push(ui::Tab { label, about, icon, dot });
             if !active {
                 continue;
             }
@@ -858,10 +882,12 @@ impl Win {
                 let pane = &mut tab.panes[j];
                 let term = pane.session.term.lock();
                 let blocks = pane.session.blocks();
+                let mut empty = false;
                 let boxes = if pane.boxed {
                     let (rows, first) = blocks.boxed_rows(&term);
                     pane.rows = rows;
-                    Some(arrange(&mut pane.rows, first, pane.area, pane.at, self.cell, padding, scale))
+                    empty = first == 0 && blocks.at_prompt();
+                    Some(arrange(&mut pane.rows, first, pane.area, pane.at, self.cell, scale))
                 } else {
                     pane.rows = blocks.rows(&term);
                     pane.rows.iter_mut().enumerate().for_each(|(i, row)| row.y = i as f32 * self.cell.h);
@@ -881,6 +907,7 @@ impl Win {
                 pane.moves.go(pane.cursor, motion, config.animations.speed);
                 let moves = pane.moves.place(motion, config.animations.speed);
                 let drawing = draw::Pane {
+                    index: j,
                     term: &term,
                     blocks: &blocks,
                     rows: &pane.rows,
@@ -966,30 +993,19 @@ impl Win {
                         }
                     }
                 }
+                let (shell, folder) = pane.session.place();
                 view.panes.push(ui::PaneHead {
                     index: j,
                     area: pane.area,
-                    place: pane.session.place(),
+                    left: pane.at.0,
+                    shell,
+                    folder,
                     branch: pane.session.branch.clone(),
                     took: pane.session.took.map(blocks::time),
                     focused,
                     alert: pane.alert,
-                    boxed: pane.boxed,
+                    empty: boxes.filter(|_| empty).map(|b| b[0]),
                 });
-                if focused {
-                    let os = match std::env::consts::OS {
-                        "windows" => "Windows",
-                        "macos" => "macOS",
-                        _ => "Linux",
-                    };
-                    let family = &config.font.family;
-                    let family = if family.is_empty() { "Spline Sans Mono" } else { family };
-                    let size = config.font.size + self.zoom;
-                    view.status = (
-                        format!("{os} · {}", pane.session.shell),
-                        format!("{}×{}    {family} {size}px", pane.grid.cols, pane.grid.lines),
-                    );
-                }
             }
         }
         let mut hits = ui::draw(&mut frame, &view, theme);
@@ -998,9 +1014,6 @@ impl Win {
             && let (Some(place), alone) = (tab.places(area).preview, tab.panes.is_empty())
             && let Some(preview) = &mut tab.preview
         {
-            if alone {
-                view.status.0 = preview.target.to_string();
-            }
             preview.draw(&mut frame, place, &view, alone, theme, &mut hits);
         }
         if let (Some(search), Some(pane)) = (&self.search, self.pane()) {
@@ -1026,11 +1039,11 @@ impl Win {
         }
         if let Some(time) = recording {
             frame.only_on_screen();
-            ui::recording(&mut frame, time, &command::chord_of("record", &config.keys), theme, scale);
+            ui::recording(&mut frame, time, &command::chord_of("record", &config.keys), &view, theme);
         }
-        self.hits = hits;
-        self.settle = settle;
-        frame.finish()
+        let layers = frame.finish();
+        (self.hits, self.settle, self.motions) = (hits, settle, motions);
+        layers
     }
 
     fn entries(&self, palette: &Palette, config: &Config) -> Vec<(char, String, String, Command)> {
@@ -1148,7 +1161,7 @@ impl App {
             .with_transparent(true)
             .with_visible(false)
             .with_min_inner_size(LogicalSize::new(480.0, 280.0))
-            .with_inner_size(LogicalSize::new(1160.0, 720.0));
+            .with_inner_size(LogicalSize::new(1240.0, 780.0));
         #[cfg(windows)]
         let attributes = {
             use winit::platform::windows::{CornerPreference, IconExtWindows, WindowAttributesExtWindows};
@@ -1199,6 +1212,7 @@ impl App {
             hits: Vec::new(),
             hover: None,
             icon: CursorIcon::Default,
+            motions: Motions::default(),
             reported: None,
             selecting: false,
             last_click: None,
@@ -1776,6 +1790,10 @@ impl App {
                 packs::load();
                 win.window.request_redraw();
             }
+            Command::Sidebar => {
+                let side = self.config.tabs.place == TabPlace::Left;
+                self.set("tabs", if side { "top" } else { "left" }, true);
+            }
             Command::Suggest => self.suggest(id),
             Command::Record => self.record(id),
             Command::Copy if win.read().is_some() => {
@@ -2130,6 +2148,7 @@ impl App {
             }
             Action::Nothing => {}
             Action::Settings => self.run(event_loop, id, Command::Settings),
+            Action::Sidebar => self.run(event_loop, id, Command::Sidebar),
             Action::ClosePanel => {
                 win.panel = None;
                 win.window.request_redraw();
@@ -2819,16 +2838,15 @@ fn suggestions(session: &Session, typed: &str, history: &History) -> Vec<Item> {
     complete::items(typed, session.folder.as_deref(), history, slash)
 }
 
-/// Puts the output above the input box and the text of both on their lines. Returns the two frames.
-fn arrange(rows: &mut [Row], first: usize, area: Rect, at: (f32, f32), cell: Cell, pad: f32, scale: f32) -> [Rect; 2] {
+/// Puts the output above the input box and the text of both on their lines. Returns where the two are.
+fn arrange(rows: &mut [Row], first: usize, area: Rect, at: (f32, f32), cell: Cell, scale: f32) -> [Rect; 2] {
     let u = |v: f32| (v * scale).round();
-    let (x, width) = (area[0] + pad, area[2] - 2.0 * pad);
-    let inside = u(ui::BOX_INSIDE);
+    let [x, y, width, height] = ui::sheet(area, scale);
+    let (edge, inside) = (u(ui::BOX_EDGE), u(ui::BOX_INSIDE));
     let tall = (rows.len() - first).max(1) as f32 * cell.h + 2.0 * inside;
-    let input = [x, area[1] + area[3] - pad - tall, width, tall];
-    let top = at.1 - inside;
-    let output = [x, top, width, (input[1] - u(ui::BOX_GAP) - top).max(0.0)];
-    let end = output[1] + output[3] - inside - at.1;
+    let input = [x + edge, y + height - edge - tall, width - 2.0 * edge, tall];
+    let output = [x, at.1, width, (input[1] - u(ui::BOX_GAP) - at.1).max(0.0)];
+    let end = output[3];
     for (i, row) in rows.iter_mut().enumerate() {
         row.y = if i < first {
             end - (first - i) as f32 * cell.h

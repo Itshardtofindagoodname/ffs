@@ -9,7 +9,7 @@
     "layers": {
       "frame": "#10100f",
       "panel": "#1b1b1a",
-      "input": "#262523"
+      "input": "#242321"
     },
     "ansi": {
       "black": "#3a3936",
@@ -29,7 +29,7 @@
     "selection": "#d9d6cd",
     "accent": "#1f1e1c",
     "layers": {
-      "frame": "#e6e4df",
+      "frame": "#e7e5e0",
       "panel": "#f8f7f4",
       "input": "#ffffff"
     },

@@ -9,10 +9,11 @@ use crate::font::UiFont::{Medium, SemiBold};
 use crate::font::{PLAIN, Variant};
 use crate::fx::{self, Effects, Style};
 use crate::gpu::{Frame, Rect};
+use crate::motion::Id;
 use crate::packs;
 use crate::shell::{self, Found};
 use crate::theme::{THEMES, Theme, mix};
-use crate::ui::{Action, contains, icon};
+use crate::ui::{self, Action, contains, icon};
 use crate::update::{self, State};
 
 pub enum Kind {
@@ -302,24 +303,24 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
 }
 
 /// The name of a page and what it is for.
-const PAGES: [(&str, &str); 10] = [
-    ("Themes", "Colors for the text and everything around it"),
-    ("Window", "How much shows through, and how much space there is"),
-    ("Tabs", "Where the tabs are and what they look like"),
-    ("Text", "Fonts, sizes and where you type"),
-    ("Cursor", "How it looks, moves and blinks"),
-    ("Background", "A picture behind the text"),
-    ("Motion", "What happens when text comes and goes"),
-    ("Shell", "What new tabs start"),
-    ("General", "Updates and how ffs behaves"),
-    ("Keyboard", "Every shortcut, and how to change it"),
+const PAGES: [(&str, &str, char); 10] = [
+    ("Themes", "Colors for the text and everything around it", '\u{f0e0c}'),
+    ("Window", "How much shows through, and how much space there is", '\u{f0614}'),
+    ("Tabs", "Where the tabs are and what they look like", icon::SIDEBAR),
+    ("Text", "Fonts, sizes and where you type", '\u{f06d6}'),
+    ("Cursor", "How it looks, moves and blinks", '\u{f05e7}'),
+    ("Background", "A picture behind the text", '\u{f0976}'),
+    ("Motion", "What happens when text comes and goes", '\u{f0a8f}'),
+    ("Shell", "What new tabs start", icon::SHELL),
+    ("General", "Updates and how ffs behaves", '\u{f08bb}'),
+    ("Keyboard", "Every shortcut, and how to change it", '\u{f097b}'),
 ];
 const CURSOR: usize = 4;
 const MOTION: usize = 6;
 pub const GENERAL: usize = 8;
 
-const WIDTH: f32 = 640.0;
-const NAV: f32 = 148.0;
+const WIDTH: f32 = 700.0;
+const NAV: f32 = 172.0;
 /// Theme tiles in a row.
 const ACROSS: usize = 3;
 
@@ -532,47 +533,46 @@ impl Panel {
     ) {
         let (theme, ui) = (config.theme(), config.theme().ui());
         let u = |v: f32| (v * s).round();
-        let (top, bottom) = (u(crate::ui::HEADER), frame.size.1 - u(crate::ui::STATUS));
-        let w = u(WIDTH).min(frame.size.0 - u(24.0));
-        let x = frame.size.0 - w;
-        frame.fade([x, top + u(6.0), w, bottom - top - u(12.0)], 0.0, 24.0 * s, [0; 3], 70);
-        frame.fill([x, top, w, bottom - top], 0.0, theme.bg);
-        frame.fill([x, top, u(NAV), bottom - top], 0.0, ui.bar);
-        frame.fill([x, top, 1.0, bottom - top], 0.0, ui.line);
+        let (top, bottom) = (u(ui::HEADER + 4.0), frame.size.1 - u(8.0));
+        let w = u(WIDTH).min(frame.size.0 - u(16.0));
+        let x = frame.size.0 - w - u(8.0);
+        let above = frame.above();
+        frame.float([x, top, w, bottom - top], ui::RADIUS * s, theme.bg, ui.line, 36.0 * s);
         hits.push(([x, top, w, bottom - top], Action::Panel));
 
-        frame.label("Settings", (x + u(20.0), top + u(32.0)), SemiBold, 15.0 * s, theme.fg, f32::MAX);
-        let step = u(34.0).min((bottom - top - u(66.0)) / PAGES.len() as f32);
-        for (i, (name, _)) in PAGES.iter().enumerate() {
-            let rect = [x + u(10.0), top + u(58.0) + i as f32 * step, u(NAV - 20.0), step - u(4.0)];
-            let (on, hover) = (i == self.page, contains(rect, mouse));
-            if on || hover {
-                frame.fill(rect, 7.0 * s, if on { ui.pressed } else { ui.hover });
-            }
-            let color = if on || hover { theme.fg } else { ui.muted };
+        frame.label("Settings", (x + u(24.0), top + u(34.0)), SemiBold, 15.0 * s, theme.fg, f32::MAX);
+        let step = u(36.0).min((bottom - top - u(70.0)) / PAGES.len() as f32);
+        let place = |i: usize| [x + u(12.0), top + u(60.0) + i as f32 * step, u(NAV - 20.0), step - u(3.0)];
+        let mut mark = place(self.page);
+        // Only within the panel, so it does not trail behind a window that changes its size.
+        mark[1] = top + frame.motion.to(Id::Part("page", 0), mark[1] - top, 0.2);
+        frame.veil(mark, 9.0 * s, theme.fg, 0.08);
+        for (i, (name, _, icon)) in PAGES.iter().enumerate() {
+            let rect = place(i);
+            let on = i == self.page;
+            let over = ui::hover(frame, Action::Page(i), rect, mouse);
+            frame.veil(rect, 9.0 * s, theme.fg, if on { 0.0 } else { 0.05 * over });
+            let color = mix(ui.muted, theme.fg, if on { 1.0 } else { over });
             let font = if on { SemiBold } else { Medium };
-            frame.label(name, (rect[0] + u(10.0), rect[1] + rect[3] / 2.0), font, 13.0 * s, color, f32::MAX);
+            let mid = rect[1] + rect[3] / 2.0;
+            frame.icon(*icon, rect[0] + u(18.0), mid, 16.0 * s, color);
+            frame.label(name, (rect[0] + u(35.0), mid), font, 13.0 * s, color, f32::MAX);
             hits.push((rect, Action::Page(i)));
         }
 
-        let (left, right) = (x + u(NAV + 22.0), x + w - u(22.0));
-        let (title, about) = PAGES[self.page];
-        frame.label(title, (left, top + u(32.0)), SemiBold, 18.0 * s, theme.fg, f32::MAX);
-        frame.label(about, (left, top + u(55.0)), Medium, 12.0 * s, ui.muted, right - left);
-        let close = [right - u(28.0), top + u(16.0), u(28.0), u(28.0)];
-        let hover = contains(close, mouse);
-        if hover {
-            frame.fill(close, 8.0 * s, ui.hover);
-        }
-        let color = if hover { theme.fg } else { ui.muted };
-        frame.icon(icon::CLOSE, close[0] + u(14.0), close[1] + u(14.0), 16.0 * s, color);
-        hits.push((close, Action::ClosePanel));
+        let (left, right) = (x + u(NAV + 16.0), x + w - u(24.0));
+        let (title, about, _) = PAGES[self.page];
+        frame.label(title, (left, top + u(34.0)), SemiBold, 20.0 * s, theme.fg, f32::MAX);
+        frame.label(about, (left, top + u(59.0)), Medium, 12.5 * s, ui.muted, right - left);
+        let close = [right - u(26.0), top + u(16.0), u(30.0), u(30.0)];
+        ui::button(frame, icon::CLOSE, 16.0, close, Action::ClosePanel, mouse, (theme, &ui, s), hits);
+        let page = frame.above();
 
         self.play_demos(config);
         let rows = self.rows(config);
         // Inside of the cards.
         let (from, to) = (left + u(16.0), right - u(16.0));
-        let start = top + u(76.0);
+        let start = top + u(80.0);
         let heights: Vec<f32> = rows.iter().map(|row| height(frame, row, to - from, right - left, s)).collect();
         let fit = |first: usize| {
             let room = bottom - u(10.0) - start;
@@ -601,10 +601,9 @@ impl Panel {
             if in_card(i) && (i == self.first || !in_card(i - 1)) {
                 let end = (i..last).take_while(|&k| in_card(k)).last().unwrap_or(i);
                 let tall = tops[end - self.first] + heights[end] - y;
-                frame.fill([left - 1.0, y - 1.0, right - left + 2.0, tall + 2.0], 11.0 * s, ui.line);
-                frame.fill([left, y, right - left, tall], 10.0 * s, mix(theme.bg, theme.fg, 0.035));
+                frame.veil([left, y, right - left, tall], 12.0 * s, theme.fg, 0.04);
             } else if in_card(i) {
-                frame.fill([from, y, to - from, 1.0], 0.0, ui.line);
+                frame.veil([from, y, to - from, 1.0], 0.0, theme.fg, 0.07);
             }
             let chosen = self.focused && self.selected == i;
             if chosen && in_card(i) {
@@ -616,8 +615,12 @@ impl Panel {
         if last < rows.len() || self.first > 0 {
             let track = bottom - start - u(10.0);
             let (size, at) = (self.visible as f32 / rows.len() as f32, self.first as f32 / rows.len() as f32);
-            frame.fill([x + w - u(8.0), start + track * at, u(4.0), track * size], 2.0 * s, ui.pressed);
+            frame.veil([x + w - u(10.0), start + track * at, u(4.0), track * size], 2.0 * s, theme.fg, 0.2);
         }
+        let part = frame.motion.arrive(Id::Part("page content", self.page), 0.2);
+        frame.arrive(page, fx::ease_out(part), (0.0, 8.0 * s));
+        let part = frame.motion.arrive(Id::Part("panel", 0), 0.24);
+        frame.arrive(above, fx::ease_out(part), (32.0 * s, 0.0));
     }
 
     fn draw_row(
@@ -634,9 +637,10 @@ impl Panel {
         let u = |v: f32| (v * s).round();
         let mid = y + h / 2.0;
         let whole = [left, y, right - left, h];
-        let hover = contains(whole, mouse);
-        if hover && matches!(row, Row::Font(..) | Row::AddFont | Row::Key(..) | Row::Shell(..)) {
-            frame.fill([left + u(6.0), y + u(3.0), right - left - u(12.0), h - u(6.0)], 7.0 * s, ui.hover);
+        if matches!(row, Row::Font(..) | Row::AddFont | Row::Key(..) | Row::Shell(..)) {
+            let over = ui::hover(frame, Action::Row(i, 0), whole, mouse);
+            let inner = [left + u(5.0), y + u(3.0), right - left - u(10.0), h - u(6.0)];
+            frame.veil(inner, 8.0 * s, theme.fg, 0.05 * over);
         }
         match row {
             Row::Head(title) => {
@@ -644,12 +648,13 @@ impl Panel {
             }
             Row::Setting(setting, value) => self.draw_setting(frame, config, i, (setting, value), space, hits),
             Row::Themes(tiles) => {
-                let gap = u(10.0);
+                let gap = u(12.0);
                 let w = (right - left - gap * (ACROSS - 1) as f32) / ACROSS as f32;
                 for (k, (other, on)) in tiles.iter().enumerate() {
                     let tile = [left + k as f32 * (w + gap), y + 1.0, w, h - gap];
                     let chosen = self.focused && self.selected == i && self.column.min(tiles.len() - 1) == k;
-                    self.draw_theme(frame, theme, other, *on, chosen || contains(tile, mouse), tile, s);
+                    let over = ui::hover(frame, Action::Row(i, k), tile, mouse);
+                    self.draw_theme(frame, theme, other, *on, if chosen { 1.0 } else { over }, tile, s);
                     hits.push((tile, Action::Row(i, k)));
                 }
             }
@@ -701,12 +706,15 @@ impl Panel {
                     "" => "None",
                     chord => chord,
                 };
-                let text_w = frame.label_width(text, Medium, 12.0 * s).ceil();
-                let key = [to - text_w - u(16.0), mid - u(12.0), text_w + u(16.0), u(24.0)];
-                frame.fill(key, 6.0 * s, if *waiting { theme.accent } else { ui.pressed });
-                let color = if *waiting { ui.on_accent } else { theme.fg };
-                frame.label(text, (key[0] + u(8.0), mid), Medium, 12.0 * s, color, f32::MAX);
-                let room = key[0] - from - u(8.0);
+                let end = if *waiting {
+                    let w = frame.label_width(text, Medium, 12.0 * s).ceil() + u(16.0);
+                    frame.fill([to - w, mid - u(12.0), w, u(24.0)], 6.0 * s, theme.accent);
+                    frame.label(text, (to - w + u(8.0), mid), Medium, 12.0 * s, ui.on_accent, f32::MAX);
+                    to - w
+                } else {
+                    ui::keycaps(frame, text, (to, mid), (theme, &ui, s))
+                };
+                let room = end - from - u(8.0);
                 frame.label(command::name(*command), (from, mid), Medium, 13.0 * s, theme.fg, room);
                 hits.push((whole, Action::Row(i, 0)));
             }
@@ -743,10 +751,11 @@ impl Panel {
             Switch => {
                 let (on, mid) = (value == "on", y + h / 2.0);
                 let pill = [to - u(38.0), mid - u(11.0), u(38.0), u(22.0)];
-                frame.fill(pill, 11.0 * s, if on { theme.accent } else { ui.pressed });
-                let knob = if on { pill[0] + u(18.0) } else { pill[0] + u(2.0) };
-                let color = if on { ui.on_accent } else { theme.fg };
-                frame.fill([knob, pill[1] + u(2.0), u(18.0), u(18.0)], 9.0 * s, color);
+                let part = frame.motion.to(Id::Part(setting.name, 0), on as u8 as f32, 0.18);
+                frame.fill(pill, 11.0 * s, mix(ui.pressed, theme.accent, part));
+                let knob = [pill[0] + (2.0 + 16.0 * part) * s, pill[1] + u(2.0), u(18.0), u(18.0)];
+                frame.fade([knob[0], knob[1] + s, knob[2], knob[3]], 9.0 * s, 2.0 * s, [0; 3], 40);
+                frame.fill(knob, 9.0 * s, mix(if theme.is_light() { [255; 3] } else { theme.fg }, ui.on_accent, part));
                 hits.push(([left, y, right - left, h], Action::Row(i, 0)));
             }
             Number(min, max, _, unit) => {
@@ -755,12 +764,12 @@ impl Panel {
                 frame.label(&text, (to - text_w, mid), SemiBold, 12.0 * s, theme.fg, f32::MAX);
                 let track = [from, y + h - u(18.0), to - from, u(4.0)];
                 let part = ((value.parse::<f64>().unwrap_or(min) - min) / (max - min)).clamp(0.0, 1.0) as f32;
-                frame.fill(track, 2.0 * s, ui.pressed);
+                frame.veil(track, 2.0 * s, theme.fg, 0.14);
                 frame.fill([from, track[1], track[2] * part, track[3]], 2.0 * s, theme.accent);
                 let knob = (from + track[2] * part).clamp(from + u(8.0), to - u(8.0));
-                frame.fade([knob - u(8.0), track[1] - u(5.0), u(16.0), u(16.0)], 8.0 * s, 2.0 * s, [0; 3], 60);
-                frame.fill([knob - u(8.0), track[1] - u(6.0), u(16.0), u(16.0)], 8.0 * s, theme.accent);
-                frame.fill([knob - u(3.0), track[1] - u(1.0), u(6.0), u(6.0)], 3.0 * s, ui.on_accent);
+                let white = if theme.is_light() { [255; 3] } else { theme.fg };
+                let knob = [knob - u(8.0), track[1] - u(6.0), u(16.0), u(16.0)];
+                frame.float(knob, 8.0 * s, white, mix(white, [0; 3], 0.12), 4.0 * s);
                 hits.push(([from - u(8.0), track[1] - u(10.0), track[2] + u(16.0), u(24.0)], Action::Slide(i)));
             }
             Kind::Style(_) => self.draw_demo(frame, setting.name, config, (end + u(12.0), mid, to), s),
@@ -772,14 +781,34 @@ impl Panel {
             }
             _ => {}
         }
+        // Side by side they are one control, and what marks the choice slides along it.
+        let joined = beside && !chips.is_empty();
+        if joined {
+            let (first, last) = (chips[0].1, chips[chips.len() - 1].1);
+            let track = [from + first[0], y + first[1], last[0] + last[2] - first[0], first[3]];
+            frame.veil(track, 8.0 * s, theme.fg, 0.07);
+            if let Some((_, [cx, cy, w, h], _)) = chips.iter().find(|c| c.2) {
+                let x = from + frame.motion.to(Id::Part(setting.name, 0), *cx, 0.2);
+                let w = frame.motion.to(Id::Part(setting.name, 1), *w, 0.2);
+                let mark = [x + u(2.0), y + cy + u(2.0), w - u(4.0), h - u(4.0)];
+                frame.fade([mark[0], mark[1] + s, mark[2], mark[3]], 6.0 * s, 2.0 * s, [0; 3], 36);
+                frame.fill(mark, 6.0 * s, ui.tab);
+            }
+        }
         for (k, (text, chip, on)) in chips.into_iter().enumerate() {
             let chip = [from + chip[0], y + chip[1], chip[2], chip[3]];
-            let (bg, fg) = match () {
-                _ if on => (theme.accent, ui.on_accent),
-                _ if contains(chip, mouse) => (ui.hover, theme.fg),
-                _ => (ui.raised, theme.fg),
+            let over = ui::hover(frame, Action::Row(i, k), chip, mouse);
+            let fg = match () {
+                _ if joined => mix(ui.muted, theme.fg, if on { 1.0 } else { over }),
+                _ if on => {
+                    frame.fill(chip, 8.0 * s, theme.accent);
+                    ui.on_accent
+                }
+                _ => {
+                    frame.veil(chip, 8.0 * s, theme.fg, 0.06 + 0.07 * over);
+                    theme.fg
+                }
             };
-            frame.fill(chip, 7.0 * s, bg);
             let font = if on { SemiBold } else { Medium };
             let text_w = frame.label_width(&text, font, 12.0 * s);
             let at = chip[0] + (chip[2] - text_w) / 2.0;
@@ -788,24 +817,46 @@ impl Panel {
         }
     }
 
-    /// A small terminal in the colors of a theme.
+    /// A small ffs in the colors of a theme.
     #[allow(clippy::too_many_arguments)]
-    fn draw_theme(&self, frame: &mut Frame, theme: &Theme, other: &Theme, on: bool, near: bool, tile: Rect, s: f32) {
+    fn draw_theme(&self, frame: &mut Frame, theme: &Theme, other: &Theme, on: bool, near: f32, tile: Rect, s: f32) {
         let u = |v: f32| (v * s).round();
         let [x, y, w, h] = tile;
-        let edge = if on || near { theme.accent } else { theme.ui().pressed };
-        let thick = if on { u(2.0) } else { 1.0 };
-        frame.fill([x - thick, y - thick, w + 2.0 * thick, h + 2.0 * thick], 9.0 * s + thick, edge);
-        frame.fill(tile, 9.0 * s, other.bg);
+        let (radius, theirs) = (10.0 * s, other.ui());
+        // A ring around the one in use, with some space between.
+        let (space, ring) = if on { (u(2.0), u(2.0)) } else { (0.0, 1.0) };
+        let around = |by: f32| [x - by, y - by, w + 2.0 * by, h + 2.0 * by];
+        let edge = if on { theme.accent } else { mix(theme.ui().line, theme.accent, 0.6 * near) };
+        frame.fill(around(space + ring), radius + space + ring, edge);
+        if on {
+            frame.fill(around(space), radius + space, theme.bg);
+        }
+        frame.fill(tile, radius, theirs.desk);
+        let pane = [x + u(26.0), y + u(6.0), w - u(32.0), h - u(34.0)];
+        frame.fade([pane[0], pane[1] + s, pane[2], pane[3]], 5.0 * s, 3.0 * s, [0; 3], 30);
+        frame.fill(pane, 5.0 * s, other.bg);
         if other.is_glass() {
-            frame.glass_above(tile, 9.0 * s, 2.0 * s, if other.is_light() { other.accent } else { [255; 3] });
+            frame.glass_above(pane, 5.0 * s, 2.0 * s, if other.is_light() { other.accent } else { [255; 3] });
         }
-        frame.label(&pretty(other.name), (x + u(12.0), y + u(18.0)), SemiBold, 12.0 * s, other.fg, w - u(24.0));
-        let colors = [other.accent, other.ansi[1], other.ansi[2], other.ansi[3], other.ansi[4], other.ansi[5]];
-        for (k, color) in colors.into_iter().enumerate() {
-            let at = x + u(12.0) + k as f32 * u(15.0);
-            frame.fill([at, y + h - u(20.0), u(10.0), u(10.0)], 5.0 * s, color);
+        for k in 0..3 {
+            let color = if k == 0 { theirs.tab } else { mix(theirs.desk, other.fg, 0.12) };
+            frame.fill([x + u(7.0), y + u(8.0) + k as f32 * u(9.0), u(13.0), u(6.0)], 2.0 * s, color);
         }
+        // Lines of output: a command in the accent color, then the others.
+        let lines: [&[(usize, f32)]; 3] =
+            [&[(0, 0.1), (7, 0.3)], &[(2, 0.24), (3, 0.16), (4, 0.2)], &[(1, 0.14), (5, 0.32)]];
+        let step = ((pane[3] - u(12.0)) / 3.0).min(u(11.0));
+        for (row, parts) in lines.iter().enumerate() {
+            let mut at = pane[0] + u(8.0);
+            for &(color, part) in *parts {
+                let color = if color == 0 { other.accent } else { other.ansi[color] };
+                let long = (pane[2] - u(24.0)) * part;
+                frame.fill([at, pane[1] + u(8.0) + row as f32 * step, long, u(4.0)], 2.0 * s, color);
+                at += long + u(4.0);
+            }
+        }
+        let name = (x + u(10.0), y + h - u(14.0));
+        frame.label(&pretty(other.name), name, SemiBold, 12.0 * s, other.fg, w - u(20.0));
     }
 
     /// Types a command again and again, to show the font and the cursor.
@@ -932,7 +983,7 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
                 _ => u(46.0) + hint * 0.8,
             }
         }
-        Row::Themes(_) => (whole * 0.115).round().max(u(58.0)) + u(10.0),
+        Row::Themes(_) => (whole * 0.175).round().max(u(76.0)) + u(12.0),
         Row::Font(..) | Row::AddFont | Row::Shell(..) => u(42.0),
         Row::Key(..) | Row::Note(_) => u(40.0),
         Row::Update(..) => u(54.0),
@@ -965,6 +1016,7 @@ fn hint(name: &str) -> &'static str {
         "opacity" => "Glass themes are see-through at 100% already",
         "input" => "In a box, or after the prompt",
         "suggestions" => "From what you ran before",
+        "tabs" => "At the side they show their folder too",
         "tab-label" => "What a tab says while no program runs",
         "cursor-glow" => "A soft light around it",
         "cursor-motion" => "On the way to the next letter",
@@ -1104,7 +1156,7 @@ mod tests {
     #[test]
     fn keys_reach_every_row_of_every_page_and_skip_titles() {
         let config = Config::default();
-        for (page, (name, _)) in PAGES.iter().enumerate() {
+        for (page, (name, ..)) in PAGES.iter().enumerate() {
             let mut panel = Panel::new();
             panel.show(page);
             let rows = panel.rows(&config);

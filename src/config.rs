@@ -62,7 +62,7 @@ pub struct Tabs {
 
 impl Default for Tabs {
     fn default() -> Self {
-        Self { place: TabPlace::Top, style: TabStyle::Pill, label: TabLabel::Shell, width: TabWidth::Fit }
+        Self { place: TabPlace::Left, style: TabStyle::Pill, label: TabLabel::Shell, width: TabWidth::Fit }
     }
 }
 
@@ -125,7 +125,7 @@ impl Default for Config {
             theme: "ffs-light".into(),
             input: Input::Bottom,
             scrollback: 10_000,
-            padding: 24.0,
+            padding: 16.0,
             background: true,
             prewarm: true,
             notifications: true,

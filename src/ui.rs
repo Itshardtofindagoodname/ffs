@@ -1,22 +1,33 @@
 use crate::complete::{Item, Kind};
 use crate::config::{TabPlace, TabStyle, TabWidth, Tabs};
 use crate::font::UiFont::{Medium, SemiBold};
+use crate::fx::{ease_in_out, ease_out};
 use crate::gpu::{Frame, Rect};
+use crate::motion::Id;
 use crate::panes::Bar;
 use crate::search::Search;
 use crate::theme::{Rgb, Theme, Ui, mix};
 
-pub const HEADER: f32 = 49.0;
-pub const STATUS: f32 = 31.0;
+pub const HEADER: f32 = 46.0;
 /// The height of tabs at the bottom, and the width of those at the side.
-const TAB_ROW: f32 = 40.0;
-const TAB_SIDE: f32 = 184.0;
-pub const PANE_HEAD: f32 = 39.0;
-/// The frames around the output and the input: where the first starts, the space inside and between them.
-pub const BOX_TOP: f32 = 30.0;
-pub const BOX_SIDE: f32 = 18.0;
+const TAB_ROW: f32 = 44.0;
+const TAB_SIDE: f32 = 212.0;
+/// Below this width the tabs at the side go to the top.
+pub const NARROW: f32 = 680.0;
+/// Around all panes, and around each of them.
+const MARGIN: f32 = 4.0;
+const GAP: f32 = 4.0;
+pub const RADIUS: f32 = 12.0;
+/// The top line of a pane.
+pub const PANE_HEAD: f32 = 40.0;
+/// Around the input box, inside of it, and between it and the output.
+pub const BOX_EDGE: f32 = 10.0;
 pub const BOX_INSIDE: f32 = 12.0;
 pub const BOX_GAP: f32 = 12.0;
+
+/// How long movements take, in seconds.
+const QUICK: f32 = 0.12;
+const SMOOTH: f32 = 0.22;
 
 pub mod icon {
     pub const SETTINGS: char = '\u{e8b8}';
@@ -37,6 +48,12 @@ pub mod icon {
     pub const WINDOW: char = '\u{e89e}';
     pub const ZOOM_IN: char = '\u{e8ff}';
     pub const ZOOM_OUT: char = '\u{e900}';
+    pub const SIDEBAR: char = '\u{f10aa}';
+    pub const BRANCH: char = '\u{f062c}';
+    pub const SHELL: char = '\u{f07b7}';
+    pub const PAGE: char = '\u{f09ee}';
+    /// Of the logo, see `font`.
+    pub const SMILE: char = '\u{f8fe}';
     pub const OS: char = if cfg!(windows) {
         '\u{f088}'
     } else if cfg!(target_os = "macos") {
@@ -46,7 +63,7 @@ pub mod icon {
     };
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     Tab(usize),
     CloseTab(usize),
@@ -69,6 +86,7 @@ pub enum Action {
     Dismiss,
     Nothing,
     Settings,
+    Sidebar,
     Panel,
     ClosePanel,
     Page(usize),
@@ -81,7 +99,7 @@ pub enum Action {
 }
 
 /// In the preview.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Show {
     Area,
     Back,
@@ -92,7 +110,7 @@ pub enum Show {
     Link(usize),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Find {
     Case,
     Regex,
@@ -103,19 +121,25 @@ pub enum Find {
 
 pub struct Tab {
     pub label: String,
+    /// Below the label, when the tabs are at the side.
+    pub about: String,
+    pub icon: char,
     pub dot: Option<Rgb>,
 }
 
 pub struct PaneHead {
     pub index: usize,
     pub area: Rect,
-    pub place: String,
+    /// Where its text starts.
+    pub left: f32,
+    pub shell: String,
+    pub folder: String,
     pub branch: Option<String>,
     pub took: Option<String>,
     pub focused: bool,
     pub alert: bool,
-    /// The text has a frame of its own.
-    pub boxed: bool,
+    /// Its output, while there is none.
+    pub empty: Option<Rect>,
 }
 
 pub struct Palette {
@@ -127,6 +151,7 @@ pub struct Palette {
 
 pub struct View {
     pub scale: f32,
+    /// Outside while something covers the window.
     pub mouse: (f32, f32),
     pub maximized: bool,
     pub split: bool,
@@ -137,13 +162,11 @@ pub struct View {
     pub link: Option<String>,
     pub tabs: Vec<Tab>,
     pub look: Tabs,
-    /// Of the tab in use, for when the tabs are elsewhere.
-    pub title: String,
     pub active: usize,
     pub panes: Vec<PaneHead>,
-    pub padding: f32,
     pub palette_keys: String,
-    pub status: (String, String),
+    /// What an empty pane suggests, with the keys for it.
+    pub hints: [(&'static str, String); 4],
     /// A newer version.
     pub update: Option<String>,
     pub palette: Option<Palette>,
@@ -154,47 +177,156 @@ pub fn contains([x, y, w, h]: Rect, (px, py): (f32, f32)) -> bool {
     px >= x && px < x + w && py >= y && py < y + h
 }
 
+/// How much the mouse is over something, from 0 to 1.
+pub fn hover(frame: &mut Frame, action: Action, rect: Rect, mouse: (f32, f32)) -> f32 {
+    frame.motion.to(Id::Hover(action), contains(rect, mouse) as u8 as f32, QUICK)
+}
+
+/// Follows a rectangle to its next place.
+pub fn follow(frame: &mut Frame, name: &'static str, rect: Rect) -> Rect {
+    std::array::from_fn(|i| frame.motion.to(Id::Part(name, i), rect[i], SMOOTH))
+}
+
+/// An icon that can be clicked.
+#[allow(clippy::too_many_arguments)]
+pub fn button(
+    frame: &mut Frame,
+    icon: char,
+    px: f32,
+    rect: Rect,
+    action: Action,
+    mouse: (f32, f32),
+    (theme, ui, s): (&Theme, &Ui, f32),
+    hits: &mut Vec<(Rect, Action)>,
+) {
+    let over = hover(frame, action, rect, mouse);
+    let closes = matches!(action, Action::CloseWindow | Action::CloseTab(_) | Action::ClosePane(_));
+    let (veil, amount, strong) = if closes { (ui.danger, 0.18, ui.danger) } else { (theme.fg, 0.09, theme.fg) };
+    let [x, y, w, h] = rect;
+    frame.veil(rect, (w.min(h) * 0.28).round(), veil, amount * over);
+    frame.icon(icon, x + w / 2.0, y + h / 2.0, px * s, mix(ui.muted, strong, over));
+    hits.push((rect, action));
+}
+
+/// Every key of a shortcut on a cap of its own, up to `right`. Returns where they start.
+pub fn keycaps(frame: &mut Frame, keys: &str, (right, mid): (f32, f32), (theme, ui, s): (&Theme, &Ui, f32)) -> f32 {
+    let u = |v: f32| (v * s).round();
+    // The last key can be a plus.
+    let (rest, plus) = keys.strip_suffix("++").map_or((keys, false), |rest| (rest, true));
+    let all: Vec<&str> = rest.split('+').filter(|k| !k.is_empty()).chain(plus.then_some("+")).collect();
+    let mut x = right;
+    for key in all.into_iter().rev() {
+        let text_w = frame.label_width(key, Medium, 11.0 * s);
+        let w = (text_w + u(10.0)).max(u(19.0)).round();
+        x -= w;
+        frame.veil([x, mid - u(9.5), w, u(19.0)], 5.0 * s, theme.fg, 0.07);
+        frame.label(key, (x + (w - text_w) / 2.0, mid), Medium, 11.0 * s, ui.muted, f32::MAX);
+        x -= u(3.0);
+    }
+    x
+}
+
+/// A pane without the space around it.
+pub fn sheet([x, y, w, h]: Rect, s: f32) -> Rect {
+    let gap = (GAP * s).round();
+    [x + gap, y + gap, (w - 2.0 * gap).max(0.0), (h - 2.0 * gap).max(0.0)]
+}
+
+/// Lays a pane on the frame of the window.
+pub fn lay_sheet(frame: &mut Frame, area: Rect, color: Rgb, active: bool, theme: &Theme, ui: &Ui, s: f32) {
+    let rect = sheet(area, s);
+    let [x, y, w, h] = rect;
+    let radius = RADIUS * s;
+    if theme.is_glass() {
+        let light = if theme.is_light() { [255; 3] } else { mix([255; 3], theme.accent, 0.15) };
+        frame.pad(rect, radius, 0.0, color, 0.3);
+        return frame.glass(rect, radius, 2.0 * s, light);
+    }
+    if !frame.solid() {
+        frame.pad(rect, radius, 0.0, color, 0.35);
+        return frame.outline(rect, radius, 1.0, ui.line);
+    }
+    let strength = if active { 0.1 } else { 0.05 };
+    frame.pad([x, y + 5.0 * s, w, h], radius, 10.0 * s, [0; 3], strength);
+    frame.pad([x, y + s, w, h], radius, 1.5 * s, [0; 3], strength);
+    frame.pad(rect, radius, 0.0, color, 1.0);
+    // Light catches the edge of dark sheets, light ones have their shadow.
+    if !theme.is_light() {
+        frame.outline(rect, radius, s.round().max(1.0), mix(color, theme.fg, 0.07));
+    }
+}
+
+/// The logo. `wink` goes from two open eyes to one.
+fn face(frame: &mut Frame, (x, y): (f32, f32), size: f32, wink: f32, back: Rgb, ink: Rgb) {
+    let k = size / 64.0;
+    let part = |x0: f32, y0: f32, w: f32, h: f32| [x + x0 * k, y + y0 * k, w * k, h * k];
+    let way = |from: f32, to: f32| from + (to - from) * wink;
+    frame.fill([x, y, size, size], 15.0 * k, back);
+    frame.fill(part(16.0, 12.0, 8.0, 16.0), 0.0, ink);
+    frame.fill(part(way(40.0, 40.0), way(12.0, 20.0), way(8.0, 12.0), way(16.0, 8.0)), 0.0, ink);
+    frame.icon(icon::SMILE, x + 32.0 * k, y + 44.5 * k, size, ink);
+}
+
 pub fn draw(frame: &mut Frame, view: &View, theme: &Theme) -> Vec<(Rect, Action)> {
     let ui = theme.ui();
     let mut hits = Vec::new();
     for pane in &view.panes {
         hits.push((pane.area, Action::Pane(pane.index)));
+        if let Some(area) = pane.empty {
+            welcome(frame, view, pane.index, area, theme, &ui);
+        }
         pane_head(frame, view, pane, theme, &ui, &mut hits);
     }
     hits
 }
 
+/// The logo and a few things to begin with, while a pane is empty.
+fn welcome(frame: &mut Frame, view: &View, pane: usize, [x, y, w, h]: Rect, theme: &Theme, ui: &Ui) {
+    const FACE: f32 = 60.0;
+    const ROW: f32 = 32.0;
+    let s = view.scale;
+    let u = |v: f32| (v * s).round();
+    let (wide, tall) = (u(268.0), u(FACE + 32.0 + 4.0 * ROW));
+    if w < wide + u(40.0) || h < tall + u(24.0) {
+        return;
+    }
+    let from = frame.above();
+    let (left, top) = ((x + (w - wide) / 2.0).round(), (y + (h - tall) / 2.0).round());
+    // It looks at you for a moment, then it winks.
+    let since = frame.motion.arrive(Id::Part("wink", pane), 1.5);
+    let wink = ease_in_out(((since - 0.72) / 0.12).clamp(0.0, 1.0));
+    let at = ((x + (w - u(FACE)) / 2.0).round(), top);
+    frame.fade([at.0, at.1 + u(8.0), u(FACE), u(FACE)], 14.0 * s, 14.0 * s, [0; 3], 40);
+    face(frame, at, u(FACE), wink, theme.accent, ui.on_accent);
+    for (i, (name, keys)) in view.hints.iter().enumerate() {
+        let mid = top + u(FACE + 32.0 + ROW / 2.0) + i as f32 * u(ROW);
+        frame.label(name, (left, mid), Medium, 13.0 * s, ui.muted, f32::MAX);
+        keycaps(frame, keys, (left + wide, mid), (theme, ui, s));
+    }
+    let part = frame.motion.arrive(Id::Part("welcome", pane), 0.4);
+    frame.arrive(from, ease_out(part), (0.0, 10.0 * s));
+}
+
 /// The lines between the panes, and everything around them.
 pub fn draw_frame(frame: &mut Frame, view: &View, theme: &Theme, hits: &mut Vec<(Rect, Action)>) {
     let ui = theme.ui();
-    let near = (3.0 * view.scale).round();
+    let s = view.scale;
     for (i, bar) in view.bars.iter().enumerate() {
+        let near = ((GAP + 1.0) * s).round();
         let [x, y, w, h] = bar.line;
         let grab = if bar.down { [x, y - near, w, h + 2.0 * near] } else { [x - near, y, w + 2.0 * near, h] };
-        let hover = view.palette.is_none() && contains(grab, view.mouse);
-        let thick = (3.0 * view.scale).round();
-        // The handle in the middle says that it can be dragged.
-        let (long, wide) = ((36.0 * view.scale).round(), (5.0 * view.scale).round());
-        let (line, handle) = if bar.down {
-            ([x, y - 1.0, w, thick], [x + (w - long) / 2.0, y - 1.0 - (wide - thick) / 2.0, long, wide])
+        let over = hover(frame, Action::Bar(i), grab, view.mouse);
+        // Only a handle, that says that it can be dragged.
+        let (long, wide) = (((36.0 + 20.0 * over) * s).round(), (4.0 * s).round());
+        let handle = if bar.down {
+            [x + (w - long) / 2.0, y + (1.0 - wide) / 2.0, long, wide]
         } else {
-            ([x - 1.0, y, thick, h], [x - 1.0 - (wide - thick) / 2.0, y + (h - long) / 2.0, wide, long])
+            [x + (1.0 - wide) / 2.0, y + (h - long) / 2.0, wide, long]
         };
-        let strong = |amount| if hover { theme.accent } else { mix(theme.bg, theme.fg, amount) };
-        frame.fill(line, 0.0, strong(0.3));
-        frame.fill(handle, wide / 2.0, strong(0.65));
+        frame.veil(handle, wide / 2.0, theme.fg, 0.18 + 0.5 * over);
         hits.push((grab, Action::Bar(i)));
     }
     title_bar(frame, view, theme, &ui, hits);
-    if view.look.place != TabPlace::Top {
-        let area = tab_bar(view.look.place, frame.size, view.scale);
-        let [x, y, w, h] = area;
-        frame.base(area, ui.bar);
-        let edge = if view.look.place == TabPlace::Left { [x + w - 1.0, y, 1.0, h] } else { [x, y, w, 1.0] };
-        frame.fill(edge, 0.0, ui.line);
-        tabs(frame, view, area, theme, &ui, hits);
-    }
-    status_line(frame, view, theme, &ui, hits);
     if let Some((label, place)) = &view.held {
         draw_held(frame, view, label, *place, theme, &ui);
     }
@@ -208,58 +340,57 @@ fn draw_held(frame: &mut Frame, view: &View, label: &str, place: Option<Rect>, t
     let u = |v: f32| (v * s).round();
     if let Some(place) = place {
         // Between tabs it is only a line.
-        frame.fade(place, 0.0, 0.0, theme.accent, if place[2] < u(8.0) || place[3] < u(8.0) { 255 } else { 90 });
+        if place[2] < u(8.0) || place[3] < u(8.0) {
+            frame.fill(place, s, theme.accent);
+        } else {
+            let place = follow(frame, "goal", sheet(place, s));
+            frame.veil(place, RADIUS * s, theme.accent, 0.22);
+        }
     }
-    let w = frame.label_width(label, Medium, 12.0 * s).min(u(200.0)) + u(20.0);
+    let w = frame.label_width(label, Medium, 12.0 * s).min(u(200.0)) + u(24.0);
     let x = (view.mouse.0 + u(12.0)).min(frame.size.0 - w - u(4.0));
-    let y = (view.mouse.1 + u(12.0)).min(frame.size.1 - u(30.0));
-    frame.fill([x - 1.0, y - 1.0, w + 2.0, u(26.0) + 2.0], 7.0 * s, ui.line);
-    frame.fill([x, y, w, u(26.0)], 6.0 * s, theme.bg);
-    frame.label(label, (x + u(10.0), y + u(13.0)), Medium, 12.0 * s, theme.fg, w - u(19.0));
+    let y = (view.mouse.1 + u(12.0)).min(frame.size.1 - u(34.0));
+    frame.float([x, y, w, u(30.0)], 8.0 * s, ui.field, ui.line, 12.0 * s);
+    frame.label(label, (x + u(12.0), y + u(15.0)), Medium, 12.0 * s, theme.fg, w - u(23.0));
 }
 
 fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
     let s = view.scale;
     let u = |v: f32| (v * s).round();
-    let (left, right) = (pane.area[0] + view.padding, pane.area[0] + pane.area[2] - view.padding);
-    let (top, mid) = (pane.area[1] + view.padding, pane.area[1] + view.padding + 9.0 * s);
-    let dot = match () {
-        _ if pane.alert => ui.alert,
-        _ if pane.focused => theme.accent,
-        _ => mix(ui.back, theme.dim, 0.5),
-    };
-    frame.fill([left, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, dot);
-
-    let [x, y, w, _] = pane.area;
-    hits.push(([x, y, w, view.padding + u(24.0)], Action::PaneHead(pane.index)));
-    let mut end = right;
+    let [x, y, w, _] = sheet(pane.area, s);
+    let mid = y + u(PANE_HEAD / 2.0 + 1.0);
+    let mut end = x + w - (pane.left - x);
+    hits.push(([x, y, w, u(PANE_HEAD)], Action::PaneHead(pane.index)));
     if view.split {
-        end -= u(20.0);
-        let close = [end, mid - u(10.0), u(20.0), u(20.0)];
-        let over = view.palette.is_none() && contains(close, view.mouse);
-        if over {
-            frame.fill(close, 5.0 * s, ui.danger_bg);
-        }
-        frame.icon(icon::CLOSE, end + u(10.0), mid, 14.0 * s, if over { ui.danger } else { ui.muted });
-        hits.push((close, Action::ClosePane(pane.index)));
+        end = x + w - u(34.0);
+        let close = [end, mid - u(12.0), u(24.0), u(24.0)];
+        button(frame, icon::CLOSE, 14.0, close, Action::ClosePane(pane.index), view.mouse, (theme, ui, s), hits);
         end -= u(8.0);
     }
     if let Some(branch) = &pane.branch {
-        let w = frame.label_width(branch, Medium, 12.0 * s).min(160.0 * s);
-        end -= w + u(16.0);
-        frame.fill([end, top, w + u(16.0), u(18.0)], 4.0 * s, theme.accent);
-        frame.label(branch, (end + u(8.0), mid), Medium, 12.0 * s, ui.on_accent, w + 1.0);
-        end -= u(8.0);
+        end -= frame.label_width(branch, Medium, 12.0 * s).min(u(160.0)).ceil();
+        frame.label(branch, (end, mid), Medium, 12.0 * s, ui.muted, u(161.0));
+        end -= u(11.0);
+        frame.icon(icon::BRANCH, end, mid, 13.0 * s, ui.muted);
+        end -= u(20.0);
     } else if let Some(took) = &pane.took {
         end -= frame.label_width(took, Medium, 12.0 * s);
         frame.label(took, (end, mid), Medium, 12.0 * s, ui.muted, f32::MAX);
-        end -= u(8.0);
+        end -= u(12.0);
+    }
+    let mut left = pane.left;
+    if view.split || pane.alert {
+        // Which one gets the keys, and which one wants something.
+        let on = frame.motion.to(Id::Part("focus", pane.index), pane.focused as u8 as f32, SMOOTH);
+        let quiet = mix(ui.back, theme.dim, 0.45);
+        let dot = if pane.alert { ui.alert } else { mix(quiet, theme.accent, on) };
+        frame.fill([left, mid - 3.5 * s, 7.0 * s, 7.0 * s], 3.5 * s, dot);
+        left += u(15.0);
     }
     let color = if pane.focused { theme.fg } else { ui.muted };
-    let x = left + u(16.0);
-    frame.label(&pane.place, (x, mid), Medium, 12.0 * s, color, end - x);
-    if !pane.boxed {
-        frame.fill([left, top + u(26.0), right - left, 1.0], 0.0, ui.line);
+    let next = frame.label(&pane.shell, (left, mid), SemiBold, 12.0 * s, color, end - left) + u(8.0);
+    if next + u(30.0) < end {
+        frame.label(&pane.folder, (next, mid), Medium, 12.0 * s, ui.muted, end - next);
     }
 }
 
@@ -267,246 +398,349 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
     let s = view.scale;
     let u = |v: f32| (v * s).round();
     let (width, height) = (frame.size.0, u(HEADER));
-    let mid = ((height - 1.0) / 2.0).round();
-    let mouse = if view.palette.is_some() { (-1.0, -1.0) } else { view.mouse };
-    frame.base([0.0, 0.0, width, height], ui.bar);
-    frame.fill([0.0, height - 1.0, width, 1.0], 0.0, ui.line);
+    let mid = (height / 2.0).round();
+    let look = (theme, ui, s);
     hits.push(([0.0, 0.0, width, height], Action::MoveWindow));
 
-    let mut x = width - u(16.0);
+    let mut x = width - u(8.0);
     let maximize = if view.maximized { icon::RESTORE } else { icon::MAXIMIZE };
     for (icon, px, action) in [
         (icon::CLOSE, 16.0, Action::CloseWindow),
-        (maximize, if view.maximized { 13.0 } else { 15.0 }, Action::Maximize),
+        (maximize, 13.5, Action::Maximize),
         (icon::MINIMIZE, 16.0, Action::Minimize),
     ] {
-        x -= u(28.0);
-        let rect = [x, mid - u(14.0), u(28.0), u(28.0)];
-        let hover = contains(rect, mouse);
-        let fg = if hover {
-            let (bg, fg) = if action == Action::CloseWindow { (ui.danger_bg, ui.danger) } else { (ui.hover, theme.fg) };
-            frame.fill(rect, 8.0 * s, bg);
-            fg
-        } else {
-            ui.muted
-        };
-        frame.icon(icon, x + u(14.0), mid, px * s, fg);
-        hits.push((rect, action));
-        x -= u(4.0);
+        x -= u(34.0);
+        button(frame, icon, px, [x, mid - u(15.0), u(34.0), u(30.0)], action, view.mouse, look, hits);
+        x -= u(2.0);
     }
-    x -= u(8.0);
-    frame.fill([x, mid - u(8.0), 1.0, u(16.0)], 0.0, ui.line);
-
-    x -= u(12.0) + u(32.0);
-    let rect = [x, mid - u(16.0), u(32.0), u(32.0)];
-    if contains(rect, mouse) {
-        frame.fill(rect, 8.0 * s, ui.hover);
-    } else if view.split {
-        frame.fill(rect, 8.0 * s, ui.pressed);
+    x -= u(10.0);
+    let mut tool = |frame: &mut Frame, icon, px, action| {
+        x -= u(32.0);
+        button(frame, icon, px, [x, mid - u(15.0), u(32.0), u(30.0)], action, view.mouse, look, hits);
+        x -= u(2.0);
+        x
+    };
+    let mut right = tool(frame, icon::SPLIT, 17.0, Action::Split);
+    let side = view.look.place == TabPlace::Left;
+    if !side {
+        right = tool(frame, icon::SETTINGS, 17.0, Action::Settings);
     }
-    frame.icon(icon::SPLIT, x + u(16.0), mid, 18.0 * s, if view.split { theme.fg } else { ui.muted });
-    hits.push((rect, Action::Split));
+    right -= u(6.0);
 
-    let text = "Command palette";
-    let (text_w, keys_w) =
-        (frame.label_width(text, Medium, 12.0 * s), frame.label_width(&view.palette_keys, Medium, 11.0 * s) + u(8.0));
-    let wide = width > 820.0 * s;
-    let w = if wide { u(12.0) + u(15.0) + u(8.0) + text_w + u(8.0) + keys_w + u(8.0) } else { u(32.0) };
-    x -= u(8.0) + w;
-    let rect = [x, mid - u(13.0), w, u(26.0)];
-    frame.fill(rect, 8.0 * s, if contains(rect, mouse) { ui.hover } else { ui.raised });
-    if wide {
-        frame.icon(icon::SEARCH, x + u(12.0) + u(7.5), mid, 15.0 * s, theme.accent);
-        let at = frame.label(text, (x + u(35.0), mid), Medium, 12.0 * s, theme.fg, f32::MAX) + u(8.0);
-        frame.fill([at, mid - u(9.0), keys_w, u(18.0)], 4.0 * s, theme.bg);
-        frame.label(&view.palette_keys, (at + u(4.0), mid), Medium, 11.0 * s, ui.muted, f32::MAX);
-    } else {
-        frame.icon(icon::SEARCH, x + u(16.0), mid, 15.0 * s, theme.accent);
+    let area = tab_bar(view.look.place, frame.size, s);
+    if side {
+        hits.push((area, Action::MoveWindow));
+        face(frame, (u(16.0), mid - u(11.0)), u(22.0), 1.0, theme.accent, ui.on_accent);
+        let toggle = [area[2] - u(36.0), mid - u(15.0), u(32.0), u(30.0)];
+        button(frame, icon::SIDEBAR, 17.0, toggle, Action::Sidebar, view.mouse, look, hits);
+        side_tabs(frame, view, area, theme, ui, hits);
+        return island(frame, view, (area[2] + u(12.0), right), Some((area[2] + width) / 2.0), look, hits);
     }
-    hits.push((rect, Action::Palette));
-    let end = x;
-
+    let toggle = [u(10.0), mid - u(15.0), u(32.0), u(30.0)];
+    button(frame, icon::SIDEBAR, 17.0, toggle, Action::Sidebar, view.mouse, look, hits);
+    let mut left = u(50.0);
+    if let Some(version) = &view.update {
+        let text = format!("ffs {version} is out");
+        let w = frame.label_width(&text, SemiBold, 12.0 * s).ceil() + u(22.0);
+        if right - left - w > u(320.0) {
+            right -= w;
+            update_pill(frame, view, &text, [right, mid - u(14.0), w, u(28.0)], look, hits);
+            right -= u(8.0);
+        }
+    }
     if view.look.place == TabPlace::Top {
-        tabs(frame, view, [0.0, 0.0, end, height], theme, ui, hits);
+        row_tabs(frame, view, [left, 0.0, right - u(40.0) - left, height], theme, ui, hits);
+        // The messages may cover the tabs.
+        left += u(60.0);
+        island(frame, view, (left, right), None, look, hits);
     } else {
-        frame.label(&view.title, (u(20.0), mid), Medium, 12.0 * s, ui.muted, end - u(40.0));
+        row_tabs(frame, view, [u(10.0), area[1], width - u(20.0), area[3]], theme, ui, hits);
+        island(frame, view, (left, right), Some(width / 2.0), look, hits);
     }
+}
+
+fn update_pill(
+    frame: &mut Frame,
+    view: &View,
+    text: &str,
+    rect: Rect,
+    (theme, ui, s): (&Theme, &Ui, f32),
+    hits: &mut Vec<(Rect, Action)>,
+) {
+    let over = hover(frame, Action::Update, rect, view.mouse);
+    frame.fill(rect, 9.0 * s, mix(theme.accent, ui.desk, 0.12 * over));
+    let mid = rect[1] + rect[3] / 2.0;
+    frame.label(text, (rect[0] + (11.0 * s).round(), mid), SemiBold, 12.0 * s, ui.on_accent, rect[2] - 12.0 * s);
+    hits.push((rect, Action::Update));
+}
+
+/// Text on as many lines as it needs, but not more than `most`.
+fn wrap(frame: &Frame, text: &str, px: f32, room: f32, most: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let line = &lines[lines.len() - 1];
+        let longer = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+        if line.is_empty() || lines.len() == most || frame.label_width(&longer, Medium, px) <= room {
+            *lines.last_mut().expect("there is a line") = longer;
+        } else {
+            lines.push(word.to_owned());
+        }
+    }
+    lines
+}
+
+/// The field in the title bar that opens the palette. It grows to say what happened, and what a link leads to.
+/// Without a middle it stays at the right, as small as it can be.
+fn island(
+    frame: &mut Frame,
+    view: &View,
+    (from, to): (f32, f32),
+    middle: Option<f32>,
+    (theme, ui, s): (&Theme, &Ui, f32),
+    hits: &mut Vec<(Rect, Action)>,
+) {
+    let u = |v: f32| (v * s).round();
+    let (px, line, most) = (12.0 * s, u(17.0), (to - from).max(u(32.0)));
+    let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+    let how = format!("{key}+click opens it here, with Shift outside");
+    let notice = view.notice.as_ref();
+    let lines = match notice {
+        Some((text, _)) => wrap(frame, text, px, most - u(32.0), 3),
+        None => view.link.iter().cloned().collect(),
+    };
+    let widest = lines.iter().map(|l| frame.label_width(l, Medium, px)).fold(0.0, f32::max).ceil();
+    let how_w = if notice.is_none() { frame.label_width(&how, Medium, px).ceil() + u(16.0) } else { 0.0 };
+    let how_fits = !lines.is_empty() && notice.is_none() && widest + how_w + u(32.0) <= most;
+    let w = match middle {
+        _ if !lines.is_empty() => widest + u(32.0) + if how_fits { how_w } else { 0.0 },
+        Some(_) => u(400.0),
+        None => u(32.0),
+    };
+    let w = w.min(most);
+    let x = middle.map_or(to - w, |middle| (middle - w / 2.0).min(to - w).max(from));
+    let h = u(30.0) + line * lines.len().saturating_sub(1) as f32;
+    let top = u(HEADER / 2.0) - u(15.0);
+    let rect = follow(frame, "island", [x.round(), top, w.round(), h]);
+    let [x, y, w, _] = rect;
+    let (left, mid) = (x + u(16.0), y + u(15.0));
+    let over = hover(frame, Action::Palette, rect, view.mouse);
+    hits.push((rect, Action::Palette));
+    let radius = 10.0 * s;
+    if !lines.is_empty() {
+        let bad = notice.is_some_and(|n| n.1);
+        let (fill, color) = if bad { (ui.danger_bg, mix(ui.danger, theme.fg, 0.35)) } else { (ui.field, theme.fg) };
+        frame.float(rect, radius, fill, ui.line, 12.0 * s);
+        frame.clip = Some(rect);
+        for (i, text) in lines.iter().enumerate() {
+            let at = (left, mid + i as f32 * line);
+            let end = frame.label(text, at, Medium, px, color, most - u(31.0));
+            if how_fits {
+                frame.label(&how, (end + u(16.0), mid), Medium, px, ui.muted, f32::MAX);
+            }
+        }
+        frame.clip = None;
+        return;
+    }
+    let wide = middle.is_some() && w > u(150.0);
+    frame.veil(rect, radius, theme.fg, if wide { 0.05 + 0.05 * over } else { 0.09 * over });
+    let color = mix(ui.muted, theme.fg, over);
+    if !wide {
+        return frame.icon(icon::SEARCH, x + w / 2.0, mid, 16.0 * s, color);
+    }
+    frame.clip = Some(rect);
+    frame.icon(icon::SEARCH, x + u(18.0), mid, 15.0 * s, color);
+    let end = frame.label("Command palette", (x + u(32.0), mid), Medium, px, color, w - u(40.0));
+    if end + u(130.0) < x + w {
+        keycaps(frame, &view.palette_keys, (x + w - u(6.0), mid), (theme, ui, s));
+    }
+    frame.clip = None;
 }
 
 /// Where the tabs are.
 pub fn tab_bar(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
-    let [header, status, row, side] = [HEADER, STATUS, TAB_ROW, TAB_SIDE].map(|v| (v * s).round());
+    let [header, row, side] = [HEADER, TAB_ROW, TAB_SIDE].map(|v| (v * s).round());
     match place {
         TabPlace::Top => [0.0, 0.0, w, header],
-        TabPlace::Bottom => [0.0, h - status - row, w, row],
-        TabPlace::Left => [0.0, header, side, h - header - status],
+        TabPlace::Bottom => [0.0, h - row, w, row],
+        TabPlace::Left => [0.0, header, side, h - header],
     }
 }
 
 /// What is left for the panes.
 pub fn content(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
-    let [header, status, row, side] = [HEADER, STATUS, TAB_ROW, TAB_SIDE].map(|v| (v * s).round());
-    let left = if place == TabPlace::Left { side } else { 0.0 };
-    let below = if place == TabPlace::Bottom { status + row } else { status };
-    [left, header, w - left, (h - header - below).max(0.0)]
+    let [header, row, side, margin] = [HEADER, TAB_ROW, TAB_SIDE, MARGIN].map(|v| (v * s).round());
+    let left = if place == TabPlace::Left { side } else { margin };
+    let below = if place == TabPlace::Bottom { row } else { margin };
+    [left, header, (w - left - margin).max(0.0), (h - header - below).max(0.0)]
 }
 
-fn tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
-    let s = view.scale;
+/// What marks the tab in use. It slides from one to the next.
+fn mark_tab(frame: &mut Frame, look: Tabs, rect: Rect, theme: &Theme, ui: &Ui, s: f32) {
     let u = |v: f32| (v * s).round();
-    let mouse = if view.palette.is_some() { (-1.0, -1.0) } else { view.mouse };
-    let (look, side) = (view.look, view.look.place == TabPlace::Left);
-    let count = view.tabs.len().max(1) as f32;
-    let extra = |tab: &Tab| u(42.0) + if tab.dot.is_some() { u(16.0) } else { 0.0 };
-
-    // Side by side they share the width, below each other they all get it.
-    let mut rects = Vec::new();
-    let mut at = if side { (area[0] + u(8.0), area[1] + u(10.0)) } else { (area[0] + u(16.0), 0.0) };
-    if side {
-        for _ in &view.tabs {
-            rects.push([at.0, at.1, area[2] - u(17.0), u(32.0)]);
-            at.1 += u(36.0);
+    let side = look.place == TabPlace::Left;
+    let [x, y, w, h] = follow(frame, if side { "side tab" } else { "tab" }, rect);
+    let radius = 9.0 * s;
+    match look.style {
+        TabStyle::Pill => {
+            frame.fade([x, y + 2.0 * s, w, h], radius, 5.0 * s, [0; 3], 26);
+            frame.fade([x, y + s, w, h], radius, 1.5 * s, [0; 3], 26);
+            frame.fill([x, y, w, h], radius, ui.tab);
         }
-    } else {
-        let mid = area[1] + ((area[3] - 1.0) / 2.0).round();
-        let fixed: f32 = view.tabs.iter().map(|t| extra(t) + u(4.0)).sum::<f32>() + u(4.0);
-        let room = ((area[0] + area[2] - at.0 - u(68.0) - fixed) / count).clamp(0.0, 200.0 * s);
-        let text = |t: &Tab| frame.label_width(&t.label, Medium, 12.0 * s).ceil().min(room);
-        let mut widths: Vec<f32> = view.tabs.iter().map(text).collect();
-        if look.width == TabWidth::Equal {
-            widths.fill(room.min(u(120.0)));
+        TabStyle::Block => {
+            frame.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], radius + 1.0, theme.accent);
+            frame.fill([x, y, w, h], radius, theme.bg);
         }
-        let group = fixed + widths.iter().sum::<f32>();
-        if look.style == TabStyle::Pill {
-            frame.fill([at.0, mid - u(16.0), group, u(32.0)], 8.0 * s, ui.raised);
-        }
-        let mut x = at.0 + u(4.0);
-        for (tab, text_w) in view.tabs.iter().zip(widths) {
-            let w = text_w + extra(tab);
-            rects.push([x, mid - u(12.0), w, u(24.0)]);
-            x += w + u(4.0);
-        }
-        at = (at.0 + group + u(8.0), mid - u(16.0));
-    }
-
-    for (i, (tab, rect)) in view.tabs.iter().zip(rects).enumerate() {
-        let [x, y, w, h] = rect;
-        if y + h > area[1] + area[3] {
-            break;
-        }
-        let mid = y + h / 2.0;
-        let (active, hover) = (i == view.active, contains(rect, mouse));
-        match look.style {
-            TabStyle::Pill if active => {
-                let bg = if side && ui.tab == theme.bg { ui.pressed } else { ui.tab };
-                frame.fade([x, y + 1.0, w, h], 6.0 * s, 2.0 * s, [0, 0, 0], 28);
-                frame.fill(rect, 6.0 * s, bg);
-            }
-            TabStyle::Block => {
-                let edge = if active { theme.accent } else { ui.line };
-                frame.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 5.0 * s, edge);
-                frame.fill(rect, 4.0 * s, if active { theme.bg } else { ui.bar });
-            }
-            TabStyle::Line if active && side => {
-                frame.fill([area[0], y + u(4.0), u(3.0), h - u(8.0)], 1.5 * s, theme.accent)
-            }
-            TabStyle::Line if active => {
-                frame.fill([x + u(8.0), area[1] + area[3] - u(3.0), w - u(16.0), u(3.0)], 1.5 * s, theme.accent);
-            }
-            _ => {}
-        }
-        if hover && !active {
-            frame.fill(rect, 6.0 * s, ui.hover);
-        }
-        let (strong, weak) = if active && look.style == TabStyle::Pill {
-            (ui.on_tab, mix(ui.tab, ui.on_tab, 0.7))
-        } else {
-            (theme.fg, ui.muted)
-        };
-        let color = if active || hover { strong } else { weak };
-        let font = if active { SemiBold } else { Medium };
-        let room = w - extra(tab);
-        let text_w = frame.label_width(&tab.label, font, 12.0 * s).min(room + u(2.0));
-        frame.label(&tab.label, (x + u(12.0), mid), font, 12.0 * s, color, room + u(2.0));
-        if let Some(dot) = tab.dot {
-            frame.fill([x + u(20.0) + text_w, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, dot);
-        }
-        hits.push((rect, Action::Tab(i)));
-        let close = [x + w - u(22.0), mid - u(9.0), u(18.0), u(18.0)];
-        let over = contains(close, mouse);
-        if over {
-            frame.fill(close, 5.0 * s, ui.danger_bg);
-        }
-        if active || hover {
-            frame.icon(icon::CLOSE, close[0] + u(9.0), mid, 13.0 * s, if over { ui.danger } else { weak });
-        }
-        hits.push((close, Action::CloseTab(i)));
-    }
-
-    // They stay in reach when there are too many tabs.
-    let y = at.1.min(area[1] + area[3] - u(34.0));
-    let mut x = at.0;
-    for (icon, w, px, action) in
-        [(icon::ADD, u(32.0), 18.0, Action::NewTab), (icon::DOWN, u(20.0), 16.0, Action::OtherShell)]
-    {
-        let rect = [x, y, w, u(32.0)];
-        let hover = contains(rect, mouse);
-        if hover {
-            frame.fill(rect, 8.0 * s, ui.hover);
-        }
-        frame.icon(icon, x + w / 2.0, y + u(16.0), px * s, if hover { theme.fg } else { ui.muted });
-        hits.push((rect, action));
-        x += w;
+        TabStyle::Line if side => frame.fill([x, y + u(9.0), u(3.0), h - u(18.0)], 1.5 * s, theme.accent),
+        TabStyle::Line => frame.fill([x + u(10.0), y + h - u(2.0), w - u(20.0), u(2.0)], s, theme.accent),
+        TabStyle::Plain => {}
     }
 }
 
-fn status_line(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
+/// What all tabs have: the mouse over them, their dot, and the button that closes them.
+fn tab_end(
+    frame: &mut Frame,
+    view: &View,
+    i: usize,
+    [x, y, w, h]: Rect,
+    over: f32,
+    look: (&Theme, &Ui, f32),
+    hits: &mut Vec<(Rect, Action)>,
+) {
+    let s = look.2;
+    let u = |v: f32| (v * s).round();
+    let mid = y + h / 2.0;
+    hits.push(([x, y, w, h], Action::Tab(i)));
+    let close = [x + w - u(26.0), mid - u(10.0), u(20.0), u(20.0)];
+    if over > 0.5 || i == view.active && view.look.place != TabPlace::Left {
+        button(frame, icon::CLOSE, 13.0, close, Action::CloseTab(i), view.mouse, look, hits);
+    } else if let Some(dot) = view.tabs[i].dot {
+        frame.fill([x + w - u(20.0), mid - 3.5 * s, 7.0 * s, 7.0 * s], 3.5 * s, dot);
+    }
+}
+
+/// Tabs below each other, with what is in them, and the settings at the bottom.
+fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
     let s = view.scale;
     let u = |v: f32| (v * s).round();
-    let (w, h) = (frame.size.0, u(STATUS));
-    let top = frame.size.1 - h;
-    let mid = top + (h / 2.0).round();
-    if let Some((notice, bad)) = &view.notice {
-        let (bg, fg) = if *bad { (ui.danger_bg, ui.danger) } else { (ui.pressed, theme.fg) };
-        frame.fill([0.0, top, w, h], 0.0, bg);
-        frame.label(notice, (u(24.0), mid), Medium, 12.0 * s, fg, w - u(48.0));
-        return;
-    }
-    frame.base([0.0, top, w, h], ui.bar);
-    frame.fill([0.0, top, w, 1.0], 0.0, ui.line);
-    if let Some(link) = &view.link {
-        let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-        let how = format!("{key}+click to look at it here, {key}+Shift+click to open it outside");
-        let room = w - u(48.0);
-        let how_w = frame.label_width(&how, Medium, 12.0 * s);
-        let x =
-            frame.label(link, (u(24.0), mid), Medium, 12.0 * s, theme.accent, (room - how_w - u(24.0)).max(room / 2.0));
-        frame.label(&how, (x + u(16.0), mid), Medium, 12.0 * s, ui.muted, w - u(24.0) - x - u(16.0));
-        return;
-    }
-    let end = frame.label(&view.status.0, (u(24.0), mid), Medium, 12.0 * s, theme.fg, w / 2.0);
-    let end = frame.label("UTF-8", (end + u(16.0), mid), Medium, 12.0 * s, ui.muted, f32::MAX);
-    let gear = [w - u(24.0) - u(20.0), mid - u(11.0), u(22.0), u(22.0)];
-    let hover = view.palette.is_none() && contains(gear, view.mouse);
-    if hover {
-        frame.fill(gear, 6.0 * s, ui.hover);
-    }
-    frame.icon(icon::SETTINGS, gear[0] + u(11.0), mid, 14.0 * s, if hover { theme.fg } else { ui.muted });
-    hits.push((gear, Action::Settings));
-    let text_w = frame.label_width(&view.status.1, Medium, 12.0 * s);
-    if w > 480.0 * s {
-        frame.label(&view.status.1, (gear[0] - u(10.0) - text_w, mid), Medium, 12.0 * s, ui.muted, f32::MAX);
-    }
+    let look = (theme, ui, s);
+    let (x, w) = (area[0] + u(8.0), area[2] - u(12.0));
+    let (tall, row) = (u(46.0), u(34.0));
+    let step = tall + u(2.0);
+
+    let mut bottom = area[1] + area[3] - u(8.0) - row;
+    let settings = [x, bottom, w, row];
+    side_row(frame, view, icon::SETTINGS, "Settings", settings, Action::Settings, look, hits);
     if let Some(version) = &view.update {
-        let long = format!("Hey! Just a heads-up: ffs {version} is out, you might like it");
-        let room = gear[0] - u(10.0) - text_w - end - u(60.0);
-        let fits = frame.label_width(&long, Medium, 12.0 * s) <= room;
-        let text = if fits { long } else { format!("ffs {version} is out") };
-        let area = [end + u(16.0), mid - u(10.0), frame.label_width(&text, Medium, 12.0 * s) + u(20.0), u(20.0)];
-        frame.fill(area, 10.0 * s, theme.accent);
-        frame.label(&text, (area[0] + u(10.0), mid), Medium, 12.0 * s, ui.on_accent, f32::MAX);
-        hits.push((area, Action::Update));
+        bottom -= row + u(6.0);
+        update_pill(frame, view, &format!("ffs {version} is out"), [x, bottom, w, row], look, hits);
     }
+    bottom -= u(8.0);
+
+    // The one in use is always shown.
+    let top = area[1] + u(4.0);
+    let fit = (((bottom - top - row - u(4.0)) / step) as usize).max(1);
+    let first = (view.active + 1).saturating_sub(fit);
+    let place = |i: usize| [x, top + (i - first) as f32 * step, w, tall];
+    if (first..first + fit).contains(&view.active) && view.active < view.tabs.len() {
+        mark_tab(frame, view.look, place(view.active), theme, ui, s);
+    }
+    let shown = view.tabs.len().min(first + fit) - first;
+    for (i, tab) in view.tabs.iter().enumerate().skip(first).take(shown) {
+        let rect = place(i);
+        let [x, y, w, h] = rect;
+        let active = i == view.active;
+        let over = hover(frame, Action::Tab(i), rect, view.mouse);
+        if view.look.style == TabStyle::Block && !active {
+            frame.veil(rect, 9.0 * s, theme.fg, 0.04);
+        }
+        if !active {
+            frame.veil(rect, 9.0 * s, theme.fg, 0.06 * over);
+        }
+        let on = if active { 1.0 } else { over };
+        frame.icon(tab.icon, x + u(20.0), y + h / 2.0, 17.0 * s, mix(ui.muted, theme.fg, on));
+        let (left, room) = (x + u(38.0), w - u(38.0) - u(28.0));
+        let font = if active { SemiBold } else { Medium };
+        let color = mix(ui.muted, theme.fg, on);
+        if tab.about.is_empty() {
+            frame.label(&tab.label, (left, y + h / 2.0), font, 13.0 * s, color, room);
+        } else {
+            frame.label(&tab.label, (left, y + u(15.5)), font, 13.0 * s, color, room);
+            frame.label(&tab.about, (left, y + u(32.0)), Medium, 11.0 * s, ui.muted, room);
+        }
+        tab_end(frame, view, i, rect, over, look, hits);
+    }
+    let new = [x, top + shown as f32 * step, w, row];
+    side_row(frame, view, icon::ADD, "New tab", new, Action::NewTab, look, hits);
+    let other = [x + w - u(32.0), new[1] + u(4.0), u(26.0), u(26.0)];
+    button(frame, icon::DOWN, 16.0, other, Action::OtherShell, view.mouse, look, hits);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn side_row(
+    frame: &mut Frame,
+    view: &View,
+    icon: char,
+    name: &str,
+    rect: Rect,
+    action: Action,
+    (theme, ui, s): (&Theme, &Ui, f32),
+    hits: &mut Vec<(Rect, Action)>,
+) {
+    let over = hover(frame, action, rect, view.mouse);
+    let mid = rect[1] + rect[3] / 2.0;
+    let color = mix(ui.muted, theme.fg, over);
+    frame.veil(rect, 9.0 * s, theme.fg, 0.06 * over);
+    frame.icon(icon, rect[0] + (20.0 * s).round(), mid, 17.0 * s, color);
+    frame.label(name, (rect[0] + (38.0 * s).round(), mid), Medium, 13.0 * s, color, f32::MAX);
+    hits.push((rect, action));
+}
+
+/// Tabs next to each other.
+fn row_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
+    let s = view.scale;
+    let u = |v: f32| (v * s).round();
+    let look = (theme, ui, s);
+    let mid = area[1] + (area[3] / 2.0).round();
+    let (extra, tall) = (u(42.0), u(30.0));
+    let count = view.tabs.len().max(1) as f32;
+    let room = ((area[2] - u(60.0) - count * (extra + u(2.0))) / count).clamp(0.0, 200.0 * s);
+    let text = |t: &Tab| frame.label_width(&t.label, SemiBold, 12.5 * s).ceil().min(room);
+    let mut widths: Vec<f32> = view.tabs.iter().map(text).collect();
+    if view.look.width == TabWidth::Equal {
+        widths.fill(room.min(u(120.0)));
+    }
+    let mut x = area[0];
+    let rects: Vec<Rect> = widths
+        .iter()
+        .map(|w| {
+            x += w + extra + u(2.0);
+            [x - w - extra - u(2.0), mid - u(15.0), w + extra, tall]
+        })
+        .collect();
+    if let Some(rect) = rects.get(view.active) {
+        mark_tab(frame, view.look, *rect, theme, ui, s);
+    }
+    for (i, (tab, rect)) in view.tabs.iter().zip(rects).enumerate() {
+        let active = i == view.active;
+        let over = hover(frame, Action::Tab(i), rect, view.mouse);
+        if view.look.style == TabStyle::Block && !active {
+            frame.veil(rect, 9.0 * s, theme.fg, 0.04);
+        }
+        if !active {
+            frame.veil(rect, 9.0 * s, theme.fg, 0.06 * over);
+        }
+        let color = mix(ui.muted, theme.fg, if active { 1.0 } else { over });
+        let font = if active { SemiBold } else { Medium };
+        let room = rect[2] - extra + 1.0;
+        frame.label(&tab.label, (rect[0] + u(13.0), mid), font, 12.5 * s, color, room);
+        tab_end(frame, view, i, rect, over, look, hits);
+    }
+    // They stay in reach when there are too many tabs.
+    let x = (x + u(4.0)).min(area[0] + area[2] - u(54.0));
+    let add = [x, mid - u(15.0), u(30.0), tall];
+    button(frame, icon::ADD, 18.0, add, Action::NewTab, view.mouse, look, hits);
+    let other = [x + u(31.0), mid - u(15.0), u(22.0), tall];
+    button(frame, icon::DOWN, 16.0, other, Action::OtherShell, view.mouse, look, hits);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -527,21 +761,22 @@ pub fn suggestions(
     let rows = items.len().min(ROWS);
     let text_w = items.iter().map(|i| frame.label_width(&i.text, Medium, 13.0 * s)).fold(0.0, f32::max);
     let w = (text_w + u(64.0)).clamp(u(220.0), u(560.0)).min(frame.size.0 - u(32.0));
-    let h = rows as f32 * u(28.0) + u(12.0);
+    let h = rows as f32 * u(30.0) + u(12.0);
     let below = at.1 + frame.cell.h + u(4.0);
-    let y = if below + h < frame.size.1 - u(STATUS) { below } else { (at.1 - h - u(4.0)).max(0.0) };
+    let y = if below + h < frame.size.1 - u(8.0) { below } else { (at.1 - h - u(4.0)).max(0.0) };
     let x = (at.0 - u(34.0)).clamp(u(16.0), frame.size.0 - w - u(16.0));
-    frame.fade([x + u(4.0), y + u(8.0), w - u(8.0), h - u(4.0)], 10.0 * s, 14.0 * s, [0; 3], 56);
-    frame.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 11.0 * s, ui.line);
-    frame.fill([x, y, w, h], 10.0 * s, theme.bg);
+    let from = frame.above();
+    frame.float([x, y, w, h], 12.0 * s, ui.field, ui.line, 18.0 * s);
     hits.push(([x, y, w, h], Action::Nothing));
+    let chosen = u(6.0) + (selected - first) as f32 * u(30.0);
+    let chosen = frame.motion.to(Id::Part("suggestion", 0), chosen, QUICK);
+    frame.veil([x + u(6.0), y + chosen, w - u(12.0), u(30.0)], 8.0 * s, theme.fg, 0.08);
     for (i, item) in items.iter().enumerate().skip(first).take(rows) {
-        let rect = [x + u(6.0), y + u(6.0) + (i - first) as f32 * u(28.0), w - u(12.0), u(28.0)];
-        let mid = rect[1] + u(14.0);
-        if i == selected {
-            frame.fill(rect, 6.0 * s, ui.pressed);
-        } else if contains(rect, mouse) {
-            frame.fill(rect, 6.0 * s, ui.bar);
+        let rect = [x + u(6.0), y + u(6.0) + (i - first) as f32 * u(30.0), w - u(12.0), u(30.0)];
+        let mid = rect[1] + u(15.0);
+        if i != selected {
+            let over = hover(frame, Action::Suggestion(i), rect, mouse);
+            frame.veil(rect, 8.0 * s, theme.fg, 0.04 * over);
         }
         let icon = match item.kind {
             Kind::Command => "\u{f02da}",
@@ -558,6 +793,8 @@ pub fn suggestions(
         let track = h - u(12.0);
         frame.fill([x + w - u(5.0), y + u(6.0) + track * from, u(3.0), track * size], 1.5 * s, ui.pressed);
     }
+    let part = frame.motion.arrive(Id::Part("suggestions", 0), 0.14);
+    frame.arrive(from, ease_out(part), (0.0, 6.0 * s));
 }
 
 /// The search box in the top right corner of a pane.
@@ -573,22 +810,23 @@ pub fn search(
     let ui = theme.ui();
     let u = |v: f32| (v * s).round();
     let w = u(420.0).min(area[2] - u(16.0));
-    let [x, y, w, h] = [area[0] + area[2] - w - u(8.0), area[1] + u(8.0), w, u(40.0)];
-    frame.fade([x, y + u(4.0), w, h], 10.0 * s, 12.0 * s, [0; 3], 60);
-    frame.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 11.0 * s, ui.line);
-    frame.fill([x, y, w, h], 10.0 * s, theme.bg);
+    let [x, y, w, h] = [area[0] + area[2] - w - u(12.0), area[1] + u(12.0), w, u(42.0)];
+    let from = frame.above();
+    frame.float([x, y, w, h], 12.0 * s, ui.field, ui.line, 18.0 * s);
     hits.push(([x, y, w, h], Action::Nothing));
-    let mid = y + u(20.0);
+    let mid = y + u(21.0);
 
     let mut right = x + w - u(6.0);
     let mut button = |frame: &mut Frame, what: Result<char, &str>, on: bool, action: Find| {
         right -= u(28.0);
         let rect = [right, mid - u(13.0), u(26.0), u(26.0)];
-        let hover = contains(rect, mouse);
-        if on || hover {
-            frame.fill(rect, 6.0 * s, if on { theme.accent } else { ui.hover });
+        let over = hover(frame, Action::Find(action), rect, mouse);
+        if on {
+            frame.fill(rect, 7.0 * s, theme.accent);
+        } else {
+            frame.veil(rect, 7.0 * s, theme.fg, 0.09 * over);
         }
-        let color = if on { ui.on_accent } else { ui.muted };
+        let color = if on { ui.on_accent } else { mix(ui.muted, theme.fg, over) };
         match what {
             Ok(icon) => frame.icon(icon, right + u(13.0), mid, 16.0 * s, color),
             Err(text) => {
@@ -610,7 +848,7 @@ pub fn search(
     let bad = search.hits.is_empty() && !status.is_empty();
     let at = right - u(8.0) - status_w;
     frame.label(&status, (at, mid), Medium, 12.0 * s, if bad { ui.danger } else { ui.muted }, f32::MAX);
-    frame.icon(icon::SEARCH, x + u(20.0), mid, 15.0 * s, theme.accent);
+    frame.icon(icon::SEARCH, x + u(20.0), mid, 15.0 * s, ui.muted);
     let (left, room) = (x + u(36.0), at - x - u(48.0));
     // The end of a long query is what is being typed.
     let mut query = search.query.as_str();
@@ -624,22 +862,29 @@ pub fn search(
         frame.label(query, (left, mid), Medium, 13.0 * s, theme.fg, f32::MAX)
     };
     frame.fill([end + 1.0, mid - u(8.0), (1.5 * s).round(), u(16.0)], 0.0, theme.accent);
+    let part = frame.motion.arrive(Id::Part("search", 0), 0.16);
+    frame.arrive(from, ease_out(part), (0.0, -8.0 * s));
 }
 
-pub fn recording(frame: &mut Frame, time: std::time::Duration, keys: &str, theme: &Theme, s: f32) {
-    let ui = theme.ui();
+/// Over the field in the title bar, or below the message there.
+pub fn recording(frame: &mut Frame, time: std::time::Duration, keys: &str, view: &View, theme: &Theme) {
+    let (ui, s) = (theme.ui(), view.scale);
     let u = |v: f32| (v * s).round();
     let text = format!("{}:{:02}  {keys} to stop", time.as_secs() / 60, time.as_secs() % 60);
-    let w = frame.label_width(&text, Medium, 12.0 * s) + u(34.0);
-    let mid = frame.size.1 - (STATUS * s / 2.0).round();
-    let x = ((frame.size.0 - w) / 2.0).round();
-    frame.fill([x, mid - u(11.0), w, u(22.0)], 11.0 * s, ui.danger_bg);
-    frame.fill([x + u(10.0), mid - u(4.0), u(8.0), u(8.0)], 4.0 * s, ui.danger);
-    frame.label(&text, (x + u(24.0), mid), Medium, 12.0 * s, ui.danger, f32::MAX);
+    let w = frame.label_width(&text, Medium, 12.0 * s).ceil() + u(42.0);
+    let mid = u(HEADER / 2.0) + if view.notice.is_some() { u(66.0) } else { 0.0 };
+    let place = content(view.look.place, frame.size, s);
+    let x = (place[0] + (place[2] - w) / 2.0).round();
+    frame.float([x, mid - u(15.0), w, u(30.0)], 10.0 * s, ui.danger_bg, ui.line, 12.0 * s);
+    frame.fill([x + u(14.0), mid - u(4.0), u(8.0), u(8.0)], 4.0 * s, ui.danger);
+    frame.label(&text, (x + u(29.0), mid), Medium, 12.0 * s, mix(ui.danger, theme.fg, 0.35), f32::MAX);
 }
 
-pub fn palette_rows(height: f32, scale: f32) -> usize {
-    ((height / scale - 96.0 - 46.0 - 40.0) / 41.0).clamp(1.0, 10.0) as usize
+const ENTRY: f32 = 42.0;
+const QUERY: f32 = 58.0;
+
+fn palette_rows(height: f32, scale: f32) -> usize {
+    ((height / scale * 0.86 - QUERY - 40.0) / ENTRY).clamp(1.0, 9.0) as usize
 }
 
 fn draw_palette(
@@ -653,54 +898,54 @@ fn draw_palette(
     let s = view.scale;
     let u = |v: f32| (v * s).round();
     let (width, height) = frame.size;
-    frame.fade([0.0, 0.0, width, height], 0.0, 0.0, mix(theme.fg, [0, 0, 0], 0.5), 51);
+    let part = ease_out(frame.motion.arrive(Id::Part("palette", 0), 0.18));
+    frame.veil([0.0, 0.0, width, height], 0.0, mix(theme.fg, [0; 3], 0.6), 0.24 * part);
     hits.push(([0.0, 0.0, width, height], Action::Dismiss));
 
+    let from = frame.above();
     let rows = palette_rows(height, s);
     let first = palette.selected.saturating_sub(rows - 1);
     let shown = palette.entries.len().clamp(1, rows);
-    let w = u(512.0).min(width - u(32.0));
-    let h = u(46.0) + u(16.0) + shown as f32 * u(37.0) + (shown - 1) as f32 * u(4.0);
-    let (x, y) = (((width - w) / 2.0).round(), u(96.0).min((height - h).max(0.0)));
-    frame.fade([x + u(12.0), y + u(24.0), w - u(24.0), h - u(12.0)], 12.0 * s, 24.0 * s, [0, 0, 0], 60);
-    frame.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 13.0 * s, ui.line);
-    frame.fill([x, y, w, h], 12.0 * s, theme.bg);
+    let w = u(600.0).min(width - u(32.0));
+    let h = u(QUERY) + u(16.0) + shown as f32 * u(ENTRY);
+    // The place is that of the longest list, so typing does not move it.
+    let most = u(QUERY) + u(16.0) + rows as f32 * u(ENTRY);
+    let (x, y) = (((width - w) / 2.0).round(), ((height - most) * 0.36).max(0.0).round());
+    frame.float([x, y, w, h], 16.0 * s, ui.field, ui.line, 40.0 * s);
     hits.push(([x, y, w, h], Action::Nothing));
 
-    let mid = y + u(22.0);
-    frame.icon(icon::SEARCH, x + u(25.0), mid, 18.0 * s, theme.accent);
-    let (text_x, room) = (x + u(42.0), w - u(100.0));
+    let mid = y + u(QUERY / 2.0);
+    frame.icon(icon::SEARCH, x + u(28.0), mid, 19.0 * s, ui.muted);
+    let (text_x, room) = (x + u(48.0), w - u(110.0));
     let end = if palette.query.is_empty() {
-        frame.label(palette.hint, (text_x, mid), Medium, 14.0 * s, ui.muted, room);
+        frame.label(palette.hint, (text_x, mid), Medium, 16.0 * s, ui.muted, room);
         text_x - 1.0
     } else {
-        frame.label(&palette.query, (text_x, mid), Medium, 14.0 * s, theme.fg, room)
+        frame.label(&palette.query, (text_x, mid), Medium, 16.0 * s, theme.fg, room)
     };
-    frame.fill([end + 1.0, mid - u(9.0), (1.5 * s).round(), u(18.0)], 0.0, theme.accent);
-    let esc = frame.label_width("Esc", Medium, 11.0 * s) + u(8.0);
-    frame.fill([x + w - u(16.0) - esc, mid - u(9.0), esc, u(18.0)], 4.0 * s, ui.raised);
-    frame.label("Esc", (x + w - u(12.0) - esc, mid), Medium, 11.0 * s, ui.muted, f32::MAX);
-    frame.fill([x, y + u(45.0), w, 1.0], 0.0, ui.line);
+    frame.fill([end + 1.0, mid - u(10.0), (1.5 * s).round(), u(20.0)], 0.0, theme.accent);
+    keycaps(frame, "Esc", (x + w - u(16.0), mid), (theme, ui, s));
+    frame.veil([x, y + u(QUERY) - 1.0, w, 1.0], 0.0, theme.fg, 0.08);
 
-    let mut top = y + u(54.0);
+    let top = y + u(QUERY) + u(8.0);
     if palette.entries.is_empty() {
-        frame.label("Nothing matches", (x + u(20.0), top + u(18.0)), Medium, 14.0 * s, ui.muted, w - u(40.0));
+        let at = (x + u(20.0), top + u(ENTRY / 2.0));
+        frame.label("Nothing matches", at, Medium, 14.0 * s, ui.muted, w - u(40.0));
+    } else {
+        let chosen = palette.selected.min(palette.entries.len() - 1).saturating_sub(first) as f32 * u(ENTRY);
+        let chosen = frame.motion.to(Id::Part("entry", 0), chosen, QUICK);
+        frame.veil([x + u(8.0), top + chosen, w - u(16.0), u(ENTRY)], 10.0 * s, theme.fg, 0.07);
     }
     for (i, (icon, name, keys)) in palette.entries.iter().enumerate().skip(first).take(rows) {
-        let rect = [x + u(8.0), top, w - u(16.0), u(37.0)];
-        let mid = top + u(18.0);
+        let rect = [x + u(8.0), top + (i - first) as f32 * u(ENTRY), w - u(16.0), u(ENTRY)];
+        let mid = rect[1] + u(ENTRY / 2.0);
         let selected = i == palette.selected;
-        if selected {
-            frame.fill(rect, 8.0 * s, ui.bar);
-        }
-        frame.icon(*icon, x + u(28.0), mid, 16.0 * s, if selected { theme.accent } else { ui.muted });
-        let keys_w = frame.label_width(keys, Medium, 12.0 * s);
-        let right = x + w - u(20.0) - keys_w;
-        frame.label(name, (x + u(44.0), mid), Medium, 14.0 * s, theme.fg, right - x - u(56.0));
-        frame.label(keys, (right, mid), Medium, 12.0 * s, ui.muted, f32::MAX);
+        frame.icon(*icon, x + u(28.0), mid, 17.0 * s, if selected { theme.fg } else { ui.muted });
+        let right = keycaps(frame, keys, (x + w - u(18.0), mid), (theme, ui, s));
+        frame.label(name, (x + u(48.0), mid), Medium, 14.0 * s, theme.fg, right - x - u(60.0));
         hits.push((rect, Action::Entry(i)));
-        top += u(41.0);
     }
+    frame.arrive(from, part, (0.0, 14.0 * s));
 }
 
 #[cfg(test)]
@@ -710,9 +955,9 @@ mod tests {
     #[test]
     fn tabs_and_panes_share_the_window_without_a_gap() {
         for (place, tabs, panes) in [
-            (TabPlace::Top, [0.0, 0.0, 1000.0, 49.0], [0.0, 49.0, 1000.0, 520.0]),
-            (TabPlace::Bottom, [0.0, 529.0, 1000.0, 40.0], [0.0, 49.0, 1000.0, 480.0]),
-            (TabPlace::Left, [0.0, 49.0, 184.0, 520.0], [184.0, 49.0, 816.0, 520.0]),
+            (TabPlace::Top, [0.0, 0.0, 1000.0, 46.0], [4.0, 46.0, 992.0, 550.0]),
+            (TabPlace::Bottom, [0.0, 556.0, 1000.0, 44.0], [4.0, 46.0, 992.0, 510.0]),
+            (TabPlace::Left, [0.0, 46.0, 212.0, 554.0], [212.0, 46.0, 784.0, 550.0]),
         ] {
             assert_eq!((tab_bar(place, (1000.0, 600.0), 1.0), content(place, (1000.0, 600.0), 1.0)), (tabs, panes));
         }
