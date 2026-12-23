@@ -18,9 +18,10 @@
 
 </div>
 
-![A tour of ffs: a command typed with the glitch effect and finished from the history, tests in a command block, a second pane with a server log, a search in the output, and the settings changing the theme from light to dark to violet glass](website/demo.gif)
+![A tour of ffs: a command typed with the glitch effect and finished from the history, tests in a command block, a second pane with a server log, a search in the output, Claude Code opening a PDF report and a GitHub page next to the conversation, and the settings changing the theme from light to dark to violet glass](website/demo.gif)
 
-<sub>Recorded on Windows 11 with ffs 2.0.0, by ffs itself, in real time.</sub>
+<sub>Recorded on Windows 11 with ffs 2.0.0. The waits for Claude play three times faster, everything else is in
+real time.</sub>
 
 ## Contents
 
@@ -391,7 +392,8 @@ Ctrl+Shift+F searches everything that can be scrolled back to. Enter goes to old
 
 ffs records itself, no screen recorder needed. Every frame comes straight from the GPU with all effects, and other
 windows, notifications and the desktop are never in the picture. Web pages in a preview are not either, because the
-system draws those. The demo at the top was made this way.
+system draws those. The demo at the top was made this way, apart from the part with
+Claude Code, which shows web pages.
 
 1. Give the window the size the video should have. A recording ends when the size changes.
 2. Press Ctrl+Shift+M, or choose "Start or stop recording" in the command palette. A red sign at the top shows the
