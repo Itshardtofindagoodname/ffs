@@ -29,18 +29,24 @@ const control = (c) => {
 };
 
 let shown;
+export function retitle(sessions) {
+  const now = sessions.find((one) => one.id === shown?.id);
+  if (now) shown.retitle(now);
+}
+
 export function openTerminal({ id, name, folder }) {
   // One at a time: each of them sets the size of its session.
   if (shown) shown.leave();
   const place = h('div', { class: 'console' });
   const keys = h('div', { class: 'keys' });
+  const title = h('b', { class: 'cut' }, name);
+  const under = h('span', { class: 'cut small dim', style: 'display:block' }, short(folder));
   const screen = h('div', { class: 'screen' },
-    h('div', { class: 'bar' }, tool('back', 'Back to all sessions', () => close()),
-      h('span', { class: 'grow' }, h('b', { class: 'cut' }, name), h('span', { class: 'cut small dim', style: 'display:block' }, short(folder)))),
+    h('div', { class: 'bar' }, tool('back', 'Back to all sessions', () => close()), h('span', { class: 'grow' }, title, under)),
     place, keys);
 
   const term = new Terminal({
-    allowProposedApi: true, theme: theme(), fontFamily: 'Mono, Boxes, Symbols, monospace', fontWeightBold: '600',
+    allowProposedApi: true, theme: theme(), fontFamily: 'Mono, Boxes, Signs, Symbols, monospace', fontWeightBold: '600',
     fontSize: Number(localStorage.size) || 13, lineHeight: 1.15, scrollback: 10000, cursorBlink: false,
     minimumContrastRatio: 1, screenReaderMode: false,
   });
@@ -311,6 +317,11 @@ export function openTerminal({ id, name, folder }) {
   };
   const alive = setInterval(() => say({}), 8000);
   const self = {
+    id,
+    retitle(now) {
+      title.textContent = now.name;
+      under.textContent = short(now.folder);
+    },
     leave() {
       if (gone) return;
       gone = true;
@@ -334,7 +345,7 @@ export function openTerminal({ id, name, folder }) {
   dark.addEventListener('change', recolor);
   document.addEventListener('visibilitychange', visible);
   // Its letters are measured, so the font has to be there.
-  Promise.all(['400 13px Mono', '600 13px Mono', '13px Symbols', '13px Boxes'].map((font) => document.fonts.load(font, '│W\ue0b0'))).finally(() => {
+  Promise.all(['400 13px Mono', '600 13px Mono', '13px Symbols', '13px Boxes', '13px Signs'].map((font) => document.fonts.load(font, '│W⏵\ue0b0'))).finally(() => {
     if (gone) return;
     term.open(place);
     term.textarea.setAttribute('autocomplete', 'off');

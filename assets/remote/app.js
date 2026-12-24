@@ -1,7 +1,7 @@
 // Sessions, files and pages of a computer with ffs. Names, contents and output are from anywhere, so they only ever
 // become text here. The one exception is Markdown, which ffs has turned into harmless HTML.
 
-import { openTerminal } from '/terminal.js';
+import { openTerminal, retitle } from '/terminal.js';
 
 export const $ = (id) => document.getElementById(id);
 
@@ -141,6 +141,7 @@ async function refresh() {
   try {
     known = await ask('/api/sessions');
     home = known.home || '';
+    retitle(known.sessions);
     if (tab === 'sessions' && drawn !== JSON.stringify(known)) drawSessions();
   } catch { /* `lost` says it, and the next round tries again */ }
 }

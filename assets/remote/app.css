@@ -20,6 +20,8 @@
 @font-face { font-family: Mono; font-weight: 600; src: url(/fonts/mono-bold.ttf); }
 /* Lines and blocks, tall enough to touch those of the next row. */
 @font-face { font-family: Boxes; src: url(/fonts/boxes.ttf); unicode-range: U+2500-259F; }
+/* ⏵ ⏸ ⏺, made of JetBrains Mono. Android has emoji for them, or nothing. */
+@font-face { font-family: Signs; src: url(/fonts/signs.ttf); }
 @font-face { font-family: Symbols; src: url(/fonts/symbols.ttf); }
 
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }

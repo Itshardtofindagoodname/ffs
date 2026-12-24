@@ -58,6 +58,7 @@ const FILES: &[(&str, &str, &[u8])] = ours![
     "/fonts/mono.ttf" "font/ttf" "fonts/SplineSansMono-Regular.ttf",
     "/fonts/mono-bold.ttf" "font/ttf" "fonts/SplineSansMono-SemiBold.ttf",
     "/fonts/boxes.ttf" "font/ttf" "fonts/more/JetBrainsMono-Regular.ttf",
+    "/fonts/signs.ttf" "font/ttf" "remote/vendor/signs.ttf",
     "/fonts/symbols.ttf" "font/ttf" "fonts/SymbolsNerdFontMono-Regular.ttf",
 ];
 

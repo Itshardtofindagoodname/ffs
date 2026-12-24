@@ -145,8 +145,9 @@ object Link {
     private val ours by lazy {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (!store.containsAlias("ffs")) {
-            val digests = arrayOf(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
-            val about = KeyGenParameterSpec.Builder("ffs", KeyProperties.PURPOSE_SIGN).setDigests(*digests).build()
+            val about = KeyGenParameterSpec.Builder("ffs", KeyProperties.PURPOSE_SIGN)
+                .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                .build()
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply { initialize(about) }.generateKeyPair()
         }
         store.getKey("ffs", null) as PrivateKey to store.getCertificate("ffs") as X509Certificate

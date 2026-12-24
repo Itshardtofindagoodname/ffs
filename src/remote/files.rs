@@ -133,7 +133,7 @@ pub fn text(path: &str) -> Result<Value, String> {
     Ok(json!({ "text": text, "cut": cut }))
 }
 
-/// Raw HTML stays text, addresses are only ones that are safe, and pictures from the web are left out: a document
+/// Of raw HTML only the words are left, addresses are only ones that are safe, and pictures from the web are left out: a document
 /// cannot run anything, and cannot tell anyone that it was read.
 fn markdown(source: &str, folder: &Path) -> String {
     let local = |url: &str| -> Option<PathBuf> {
@@ -152,7 +152,7 @@ fn markdown(source: &str, folder: &Path) -> String {
     };
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let events = Parser::new_ext(source, options).map(|event| match event {
-        Event::Html(text) | Event::InlineHtml(text) => Event::Text(text),
+        Event::Html(text) | Event::InlineHtml(text) => Event::Text(without_tags(&text).into()),
         Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
             Event::Start(Tag::Link { link_type, dest_url: link(dest_url).into(), title, id })
         }
@@ -166,6 +166,11 @@ fn markdown(source: &str, folder: &Path) -> String {
     let mut out = String::new();
     html::push_html(&mut out, events);
     out
+}
+
+fn without_tags(html: &str) -> String {
+    let parts = html.split('<').enumerate();
+    parts.filter_map(|(i, part)| if i == 0 { Some(part) } else { part.split_once('>').map(|p| p.1) }).collect()
 }
 
 pub fn encode(text: &str) -> String {
@@ -223,6 +228,7 @@ mod tests {
              ![q](my%20cat.png) [f](//evil/share)\n\n```html\n<b>\n```\n",
             &folder,
         );
+        assert_eq!(without_tags("<p a=\"b\">Hi</p> there<br"), "Hi there");
         for bad in ["<script", "<img src=x", "href=\"javascript", "href=\"JaVa", "href=\"data", "spy.png", "\"onclick"]
         {
             assert!(!html.contains(bad), "{bad} in {html}");
