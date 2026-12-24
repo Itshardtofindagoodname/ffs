@@ -360,7 +360,9 @@ fn sessions(remote: &Remote) -> Result<Value, String> {
     Ok(json!({
         "name": crate::platform::computer_name(),
         "home": dirs::home_dir().as_deref().map(show),
-        "pins": config.pins,
+        "pins": config.pins.iter().map(|pin| {
+            json!({ "folder": pin.folder, "icon": pin.icon.as_deref().and_then(crate::ui::pin_icon) })
+        }).collect::<Vec<_>>(),
         "sessions": all.collect::<Vec<_>>(),
     }))
 }

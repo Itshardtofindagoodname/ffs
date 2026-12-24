@@ -186,6 +186,9 @@ pub struct Cell {
 pub enum UiFont {
     Medium,
     SemiBold,
+    /// The font of the terminal.
+    Mono,
+    MonoBold,
     Icons,
     /// From `Fonts::sample`.
     Sample(u16),
@@ -292,6 +295,8 @@ impl Fonts {
         match font {
             UiFont::Medium => &self.ui[0],
             UiFont::SemiBold => &self.ui[1],
+            UiFont::Mono => &self.faces[0],
+            UiFont::MonoBold => &self.faces[1],
             UiFont::Icons => &self.ui[2],
             UiFont::Sample(i) => self.samples.get(i as usize).and_then(|s| s.1.as_ref()).unwrap_or(&self.ui[0]),
         }

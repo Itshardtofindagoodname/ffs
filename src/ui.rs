@@ -1,6 +1,6 @@
 use crate::complete::{Item, Kind};
 use crate::config::{PINS, TabPlace, TabPlaces, TabStyle, TabWidth, Tabs};
-use crate::font::UiFont::{Medium, SemiBold};
+use crate::font::UiFont::{Medium, Mono, MonoBold, SemiBold};
 use crate::fx::{ease_in_out, ease_out};
 use crate::gpu::{Frame, Rect};
 use crate::motion::Id;
@@ -137,9 +137,58 @@ pub struct Tab {
     pub pinned: bool,
 }
 
+/// What a pin can show instead of its first letter, from Material Design Icons in the bundled Nerd Fonts symbols.
+pub const PIN_ICONS: [(&str, char); 35] = [
+    ("folder", '\u{f024b}'),
+    ("home", '\u{f02dc}'),
+    ("code", '\u{f0169}'),
+    ("console", '\u{f07b7}'),
+    ("git", '\u{f02a2}'),
+    ("branch", '\u{f062c}'),
+    ("bug", '\u{f00e4}'),
+    ("rocket", '\u{f14de}'),
+    ("flask", '\u{f0093}'),
+    ("cube", '\u{f01a6}'),
+    ("database", '\u{f01bc}'),
+    ("server", '\u{f048b}'),
+    ("cloud", '\u{f015f}'),
+    ("web", '\u{f059f}'),
+    ("robot", '\u{f06a9}'),
+    ("brain", '\u{f09d1}'),
+    ("cog", '\u{f0493}'),
+    ("wrench", '\u{f05b7}'),
+    ("book", '\u{f14f7}'),
+    ("document", '\u{f0219}'),
+    ("notebook", '\u{f082e}'),
+    ("school", '\u{f0474}'),
+    ("briefcase", '\u{f00d6}'),
+    ("chart", '\u{f0128}'),
+    ("image", '\u{f02e9}'),
+    ("music", '\u{f075a}'),
+    ("movie", '\u{f0fce}'),
+    ("game", '\u{f0297}'),
+    ("palette", '\u{f03d8}'),
+    ("heart", '\u{f02d1}'),
+    ("star", '\u{f04ce}'),
+    ("flash", '\u{f0241}'),
+    ("fire", '\u{f0238}'),
+    ("coffee", '\u{f0176}'),
+    ("leaf", '\u{f032a}'),
+];
+
+pub fn pin_icon(name: &str) -> Option<char> {
+    PIN_ICONS.iter().find(|i| i.0 == name).map(|i| i.1)
+}
+
+pub fn first_letter(name: &str) -> String {
+    name.chars().find(|c| c.is_alphanumeric()).unwrap_or('/').to_uppercase().to_string()
+}
+
 /// A folder that keeps its place above the tabs.
 pub struct Pin {
     pub name: String,
+    /// Without one it is the first letter.
+    pub icon: Option<char>,
     pub color: Rgb,
     /// Its tab, if it is open.
     pub tab: Option<usize>,
@@ -739,7 +788,7 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
     button(frame, icon::DOWN, 16.0, other, Action::OtherShell, view.mouse, look, hits);
 }
 
-/// The first letter of a folder in its color, on a tile that rises while its tab is in use.
+/// The icon or the first letter of a folder, on a tile that rises while its tab is in use.
 fn pin_tile(
     frame: &mut Frame,
     view: &View,
@@ -765,20 +814,14 @@ fn pin_tile(
         frame.pad(rect, radius, 0.0, mix(ui.tab, pin.color, 0.1), on);
         frame.outline(rect, radius, (1.5 * s).round().max(1.0), mix(ui.tab, strong, 0.25 + 0.45 * on));
     }
-    let letter = pin.name.chars().find(|c| c.is_alphanumeric()).unwrap_or('/').to_uppercase().to_string();
     let color = mix(mix(strong, ui.muted, 0.15), strong, over.max(on));
-    let px = if small { 13.0 } else { 18.0 } * s;
-    let letter_at = |frame: &Frame| x + (w - frame.label_width(&letter, SemiBold, px)) / 2.0;
-    if small {
-        let at = (letter_at(frame), y + h / 2.0);
-        frame.label(&letter, at, SemiBold, px, color, f32::MAX);
-    } else {
-        let at = (letter_at(frame), y + u(21.0));
-        frame.label(&letter, at, SemiBold, px, color, f32::MAX);
-        let room = w - u(10.0);
-        let name_w = frame.label_width(&pin.name, Medium, 10.5 * s).min(room);
+    let (px, mid) = if small { (13.0 * s, y + h / 2.0) } else { (18.0 * s, y + u(21.0)) };
+    pin_sign(frame, pin.icon, &pin.name, (x + w / 2.0, mid), px, color);
+    if !small {
+        let room = w - u(6.0);
+        let name_w = frame.label_width(&pin.name, Mono, 10.0 * s).min(room);
         let ink = mix(ui.muted, theme.fg, over.max(on));
-        frame.label(&pin.name, (x + (w - name_w) / 2.0, y + h - u(13.0)), Medium, 10.5 * s, ink, room + 1.0);
+        frame.label(&pin.name, (x + (w - name_w) / 2.0, y + h - u(13.0)), Mono, 10.0 * s, ink, room + 1.0);
     }
     if let Some(tab) = pin.tab.and_then(|tab| view.tabs.get(tab)) {
         // It is open, or wants something.
@@ -788,6 +831,16 @@ fn pin_tile(
         frame.fill([x + w - inset - size, y + inset, size, size], size / 2.0, dot);
     }
     hits.push((rect, Action::Pin(i)));
+}
+
+/// The icon of a pin or the first letter of its name, in the font of the terminal.
+pub fn pin_sign(frame: &mut Frame, icon: Option<char>, name: &str, (x, y): (f32, f32), px: f32, color: Rgb) {
+    if let Some(icon) = icon {
+        return frame.icon(icon, x, y, px * 1.1, color);
+    }
+    let letter = first_letter(name);
+    let at = x - frame.label_width(&letter, MonoBold, px) / 2.0;
+    frame.label(&letter, (at, y), MonoBold, px, color, f32::MAX);
 }
 
 /// Asks whether a new phone may connect. Nothing else can be clicked until then.

@@ -400,8 +400,9 @@ share the left side, C has the right one.
 
 Folders you go to often can stay above the tabs, up to six of them, three in a row. A click goes to the tab of that
 folder, or opens one. Pin the folder of a tab with the pin that appears when the mouse is over it, with Ctrl+Shift+I
-or from the command palette. The Tabs page of the settings shows all six places: click a place to choose its folder,
-the x takes it away. In `ffs.toml` they are `pins`.
+or from the command palette. The Tabs page of the settings shows all six places: click an empty one to choose a
+folder, the x takes a pin away. Click a pin there to show an icon instead of its first letter, or to change its
+folder. In `ffs.toml` they are `pins`.
 
 ### ffs remote, your sessions on an Android phone
 
@@ -592,7 +593,7 @@ notifications = true
 updates = true
 remote = false           # let paired phones connect
 sign_in = false          # start in the background when you sign in
-pins = []                # up to 6 folders above the tabs, like ["~/code/ffs", "~/Documents"]
+pins = []                # up to 6 folders above the tabs, like ["C:/code/ffs", { folder = "C:/code/app", icon = "rocket" }]
 shell_integration = true
 suggestions = "ghost"    # keycap, off
 cursor_blink = true
@@ -734,6 +735,8 @@ Corrections are welcome as issues.
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Themes come from [aniterm](https://github.com/Itshardtofindagoodname/aniterm) and belong to their
 authors. Font licenses are in `assets/fonts`.
+The icons of pins are [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache-2.0), from the symbols of
+[Nerd Fonts](https://www.nerdfonts.com).
 The phone's pages use [xterm.js](https://github.com/xtermjs/xterm.js) (MIT) and [pdf.js](https://github.com/mozilla/pdf.js)
 (Apache-2.0), with their licenses in `assets/remote/vendor`. The app uses
 [ZXing](https://github.com/zxing/zxing) and its [Android library](https://github.com/journeyapps/zxing-android-embedded)

@@ -20,7 +20,7 @@ use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, Wind
 use crate::blocks::Row;
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
-use crate::config::{Config, PINS, Shell, TabLabel, TabPlace};
+use crate::config::{Config, PINS, Pin, Shell, TabLabel, TabPlace};
 use crate::cursor::{Blink, Motion, Moves};
 use crate::font::{Cell, Fonts};
 use crate::fx::{Effects, Pressed};
@@ -834,9 +834,10 @@ impl Win {
         let scale = self.scale();
         let cursor_alpha = if self.blinking(config) { config.cursor.alpha(self.typed.elapsed()) } else { 1.0 };
         let in_use = self.focused && self.palette.is_none() && !self.panel.as_ref().is_some_and(|p| p.focused);
-        let pins = config.pins.iter().enumerate().map(|(i, folder)| {
-            let tab = self.tabs.iter().position(|t| t.pin.as_ref() == Some(folder));
-            ui::Pin { name: pin_name(folder), color: pin_color(i, theme), tab }
+        let pins = config.pins.iter().enumerate().map(|(i, pin)| {
+            let tab = self.tabs.iter().position(|t| t.pin.as_ref() == Some(&pin.folder));
+            let icon = pin.icon.as_deref().and_then(ui::pin_icon);
+            ui::Pin { name: pin_name(&pin.folder), icon, color: pin_color(i, pin, theme), tab }
         });
         let pins = pins.collect();
         let mut view = ui::View {
@@ -1661,7 +1662,7 @@ impl App {
             self.notice = Some(format!("Could not change what starts when you sign in: {e}"));
         }
         for tab in self.windows.values_mut().flat_map(|w| &mut w.tabs) {
-            tab.pin = tab.pin.take().filter(|pin| self.config.pins.contains(pin));
+            tab.pin = tab.pin.take().filter(|tab| self.config.pins.iter().any(|pin| pin.folder == *tab));
         }
         let picture = |c: &Config| (c.wallpaper.image.clone(), c.wallpaper.style, c.wallpaper.blur, c.theme.clone());
         if picture(&old) != picture(&self.config) {
@@ -1803,7 +1804,11 @@ impl App {
 
     /// To the tab of a pin, which is opened if it is not there.
     fn open_pin(&mut self, id: WindowId, i: usize) {
-        let (Some(folder), Some(win)) = (self.config.pins.get(i).cloned(), self.windows.get_mut(&id)) else { return };
+        let (Some(folder), Some(win)) =
+            (self.config.pins.get(i).map(|pin| pin.folder.clone()), self.windows.get_mut(&id))
+        else {
+            return;
+        };
         if let Some(tab) = win.tabs.iter().position(|t| t.pin.as_ref() == Some(&folder)) {
             return win.select_tab(tab);
         }
@@ -1822,7 +1827,7 @@ impl App {
         let Some(tab) = self.windows.get_mut(&id).and_then(|w| w.tabs.get_mut(i)) else { return };
         let mut pins = self.config.pins.clone();
         if let Some(pin) = tab.pin.take() {
-            pins.retain(|p| *p != pin);
+            pins.retain(|p| p.folder != pin);
             return self.set_pins(&pins);
         }
         let Some(folder) = tab.panes.get(tab.focus).and_then(|p| p.session.folder.as_ref()) else {
@@ -1830,11 +1835,11 @@ impl App {
         };
         let folder = folder.to_string_lossy();
         let folder = if cfg!(windows) { folder.replace('/', "\\") } else { folder.into_owned() };
-        if !pins.contains(&folder) {
+        if !pins.iter().any(|p| p.folder == folder) {
             if pins.len() >= PINS {
                 return self.say(&format!("There is room for {PINS} pins. Take one away in the settings, under Tabs."));
             }
-            pins.push(folder.clone());
+            pins.push(Pin { folder: folder.clone(), icon: None });
         }
         let win = self.windows.get_mut(&id).expect("it was there");
         // Another tab may have this pin already.
@@ -1844,7 +1849,7 @@ impl App {
         self.set_pins(&pins);
     }
 
-    fn set_pins(&mut self, pins: &[String]) {
+    fn set_pins(&mut self, pins: &[Pin]) {
         let text = settings::file_text().and_then(|text| settings::write_pins(&text, pins));
         self.change(text, true);
         self.redraw_all();
@@ -1852,8 +1857,8 @@ impl App {
 
     fn choose_pin(&self, i: usize) {
         let mut dialog = rfd::AsyncFileDialog::new().set_title("Choose a folder to pin");
-        if let Some(folder) = self.config.pins.get(i) {
-            dialog = dialog.set_directory(folder);
+        if let Some(pin) = self.config.pins.get(i) {
+            dialog = dialog.set_directory(&pin.folder);
         }
         let (dialog, proxy) = (dialog.pick_folder(), self.proxy.clone());
         std::thread::spawn(move || {
@@ -2495,13 +2500,29 @@ impl App {
                 let k = choice.unwrap_or(panel.column);
                 panel.column = k % PINS;
                 if k < PINS {
-                    return self.choose_pin(k);
+                    if k >= self.config.pins.len() {
+                        return self.choose_pin(k);
+                    }
+                    panel.pin = if panel.pin == Some(k) { None } else { Some(k) };
+                    return;
                 }
+                panel.pin = None;
                 let mut pins = self.config.pins.clone();
                 if k - PINS < pins.len() {
                     pins.remove(k - PINS);
                     self.set_pins(&pins);
                 }
+            }
+            Some(&SettingRow::PinLook(k, _)) => {
+                let i = choice.unwrap_or(panel.column);
+                panel.column = i;
+                if i > ui::PIN_ICONS.len() {
+                    return self.choose_pin(k);
+                }
+                let mut pins = self.config.pins.clone();
+                // The first choice is the letter.
+                pins[k].icon = i.checked_sub(1).map(|i| ui::PIN_ICONS[i].0.into());
+                self.set_pins(&pins);
             }
             Some(SettingRow::Pair(..)) => {
                 if let Some(Err(e)) = remote::get().map(|remote| remote.new_code()) {
@@ -2816,7 +2837,7 @@ impl App {
                 (Some(Action::Tab(i)), MouseButton::Middle) => return self.close_tab(event_loop, id, i),
                 (Some(Action::Pin(i)), MouseButton::Middle) => {
                     let pin = self.config.pins.get(i);
-                    let tab = pin.and_then(|pin| win.tabs.iter().position(|t| t.pin.as_ref() == Some(pin)));
+                    let tab = pin.and_then(|pin| win.tabs.iter().position(|t| t.pin.as_ref() == Some(&pin.folder)));
                     return tab.map_or((), |tab| self.close_tab(event_loop, id, tab));
                 }
                 (Some(action), MouseButton::Left) => return self.click(event_loop, id, action, clicks == 2),
@@ -3153,9 +3174,9 @@ pub fn pin_name(folder: &str) -> String {
     name.unwrap_or(folder.trim_end_matches(['/', '\\']).to_owned())
 }
 
-/// The colors of the theme in turn, so neighbors differ.
-pub fn pin_color(i: usize, theme: &Theme) -> Rgb {
-    theme.ansi[[4, 3, 5, 2, 6, 1][i % PINS]]
+/// For letters the colors of the theme in turn, so neighbors differ. Icons have that of the text.
+pub fn pin_color(i: usize, pin: &Pin, theme: &Theme) -> Rgb {
+    if pin.icon.is_some() { theme.fg } else { theme.ansi[[4, 3, 5, 2, 6, 1][i % PINS]] }
 }
 
 const NO_ROOM: &str = "There is no room for another pane.";
@@ -3364,12 +3385,12 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Remote(ask) => self.remote(event_loop, ask),
             UserEvent::Pinned(i, folder) => {
                 let (folder, mut pins) = (folder.to_string_lossy().into_owned(), self.config.pins.clone());
-                if pins.contains(&folder) {
+                if pins.iter().any(|pin| pin.folder == folder) {
                     return self.say("This folder is pinned already.");
                 }
                 match pins.get_mut(i) {
-                    Some(pin) => *pin = folder,
-                    None => pins.push(folder),
+                    Some(pin) => pin.folder = folder,
+                    None => pins.push(Pin { folder, icon: None }),
                 }
                 self.set_pins(&pins);
             }

@@ -7,9 +7,9 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 
 use crate::app::{pin_color, pin_name};
 use crate::command::{self, Keys};
-use crate::config::{Config, PINS, Shell};
+use crate::config::{Config, PINS, Pin, Shell};
 use crate::cursor::{self, Motion, Moves};
-use crate::font::UiFont::{Medium, SemiBold};
+use crate::font::UiFont::{Medium, MonoBold, SemiBold};
 use crate::font::{PLAIN, Variant};
 use crate::fx::{self, Effects, Style};
 use crate::gpu::{Frame, Rect};
@@ -18,7 +18,7 @@ use crate::packs;
 use crate::remote::Status;
 use crate::shell::{self, Found};
 use crate::theme::{THEMES, Theme, mix};
-use crate::ui::{self, Action, contains, icon};
+use crate::ui::{self, Action, PIN_ICONS, contains, icon};
 use crate::update::{self, State};
 
 pub enum Kind {
@@ -215,8 +215,12 @@ pub fn write_shell(text: &str, shell: Option<&Shell>) -> Result<String, String> 
     Ok(doc.to_string())
 }
 
-pub fn write_pins(text: &str, pins: &[String]) -> Result<String, String> {
-    edit(text, &["pins"], Value::from_iter(pins.iter().map(String::as_str)))
+pub fn write_pins(text: &str, pins: &[Pin]) -> Result<String, String> {
+    let value = |pin: &Pin| match &pin.icon {
+        Some(icon) => Value::from_iter([("folder", pin.folder.as_str()), ("icon", icon)]),
+        None => Value::from(pin.folder.as_str()),
+    };
+    edit(text, &["pins"], Value::from_iter(pins.iter().map(value)))
 }
 
 fn shell_command(values: &[&str]) -> Result<String, String> {
@@ -341,6 +345,7 @@ pub const PHONE: usize = 8;
 pub const GENERAL: usize = 9;
 /// Pins in a row.
 const PINS_ACROSS: usize = 3;
+const ICONS_ACROSS: usize = 12;
 
 const WIDTH: f32 = 700.0;
 const NAV: f32 = 172.0;
@@ -353,7 +358,9 @@ pub enum Row {
     Setting(&'static Setting, String),
     Themes(Vec<(&'static Theme, bool)>),
     /// All places for pins, with the folders in some of them.
-    Pins(Vec<String>),
+    Pins(Vec<Pin>),
+    /// How the pin at this place looks: a letter or an icon.
+    PinLook(usize, Pin),
     /// The code for a phone and how long it works, and where this computer is.
     Pair(Option<(Rc<Status>, Duration)>, String),
     /// A paired phone, and when it was there.
@@ -383,6 +390,8 @@ pub struct Panel {
     pub selected: usize,
     /// In a row of themes.
     pub column: usize,
+    /// The pin whose look is being chosen.
+    pub pin: Option<usize>,
     /// The selection moved, and has to be seen.
     reveal: bool,
     pub focused: bool,
@@ -405,6 +414,7 @@ impl Panel {
             visible: 1,
             selected: 1,
             column: 0,
+            pin: None,
             reveal: false,
             focused: true,
             sliding: None,
@@ -421,7 +431,7 @@ impl Panel {
     /// Every page starts with a title, so the second row is the first to choose.
     pub fn show(&mut self, page: usize) {
         (self.page, self.first, self.selected, self.column) = (page % PAGES.len(), 0, 1, 0);
-        (self.capturing, self.demo_round) = (None, None);
+        (self.pin, self.capturing, self.demo_round) = (None, None, None);
     }
 
     pub fn forget_phones(&mut self) {
@@ -478,9 +488,11 @@ impl Panel {
                 glass.chain(section("Space", named(&["padding"]))).collect()
             }
             2 => {
+                let mut pins = vec![Row::Pins(config.pins.clone())];
+                pins.extend(self.pin.and_then(|k| Some(Row::PinLook(k, config.pins.get(k)?.clone()))));
                 let place = section("Layout", named(&["tabs", "sidebar", "tab-style"]));
                 place
-                    .chain(section("Pinned folders", vec![Row::Pins(config.pins.clone())]))
+                    .chain(section("Pinned folders", pins))
                     .chain(section("Names", named(&["tab-label", "tab-width"])))
                     .collect()
             }
@@ -583,6 +595,8 @@ impl Panel {
         let last = match rows.get(self.selected) {
             Some(Row::Themes(tiles)) => tiles.len() - 1,
             Some(Row::Pins(_)) => PINS - 1,
+            // The letter, the icons and the button.
+            Some(Row::PinLook(..)) => PIN_ICONS.len() + 1,
             _ => return false,
         };
         self.column = if right { (self.column + 1).min(last) } else { self.column.min(last).saturating_sub(1) };
@@ -675,7 +689,8 @@ impl Panel {
                 Some(*y - h)
             })
             .collect();
-        let in_card = |i: usize| i < last && !matches!(rows[i], Row::Head(_) | Row::Themes(_) | Row::Pins(_));
+        let in_card =
+            |i: usize| i < last && !matches!(rows[i], Row::Head(_) | Row::Themes(_) | Row::Pins(_) | Row::PinLook(..));
         for i in self.first..last {
             let (row, y, h) = (&rows[i], tops[i - self.first], heights[i]);
             if in_card(i) && (i == self.first || !in_card(i - 1)) {
@@ -739,6 +754,7 @@ impl Panel {
                 }
             }
             Row::Pins(pins) => self.draw_pins(frame, theme, i, pins, space, hits),
+            Row::PinLook(_, pin) => self.draw_pin_look(frame, theme, i, pin, space, hits),
             Row::Pair(code, place) => draw_code(frame, theme, i, (code.as_ref(), place), space, hits),
             Row::Phone(name, how) => {
                 let w = frame.label_width("Remove", SemiBold, 12.0 * s).ceil() + u(24.0);
@@ -826,7 +842,7 @@ impl Panel {
         frame: &mut Frame,
         theme: &Theme,
         i: usize,
-        pins: &[String],
+        pins: &[Pin],
         space: &Space,
         hits: &mut Vec<(Rect, Action)>,
     ) {
@@ -845,7 +861,7 @@ impl Panel {
             let over = ui::hover(frame, Action::Row(i, k), tile, mouse);
             let near = if chosen { 1.0 } else { over };
             hits.push((tile, Action::Row(i, k)));
-            let Some(folder) = pins.get(k) else {
+            let Some(pin) = pins.get(k) else {
                 let edge = s.round().max(1.0);
                 frame.fill(tile, 12.0 * s, mix(ui.line, theme.accent, 0.6 * near));
                 let inner = [x + edge, y + edge, w - 2.0 * edge, h - 2.0 * edge];
@@ -857,24 +873,75 @@ impl Panel {
                 frame.label("Pin a folder", (at + u(20.0), mid), Medium, 12.0 * s, color, f32::MAX);
                 continue;
             };
-            let (name, color) = (pin_name(folder), pin_color(k, theme));
-            frame.veil(tile, 12.0 * s, theme.fg, 0.045 + 0.03 * over);
+            let (name, color) = (pin_name(&pin.folder), pin_color(k, pin, theme));
+            let open = if self.pin == Some(k) { 0.05 } else { 0.0 };
+            frame.veil(tile, 12.0 * s, theme.fg, 0.045 + 0.03 * over + open);
             if chosen {
                 frame.fill([x + u(5.0), y + u(18.0), u(3.0), h - u(36.0)], 1.5 * s, theme.accent);
             }
             let badge = [x + u(12.0), mid - u(18.0), u(36.0), u(36.0)];
-            frame.veil(badge, 10.0 * s, color, 0.2);
-            let letter = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('/').to_uppercase().to_string();
+            frame.veil(badge, 10.0 * s, color, if pin.icon.is_some() { 0.09 } else { 0.2 });
             let ink = if theme.is_light() { mix(color, theme.fg, 0.15) } else { color };
-            let letter_w = frame.label_width(&letter, SemiBold, 17.0 * s);
-            frame.label(&letter, (badge[0] + (badge[2] - letter_w) / 2.0, mid), SemiBold, 17.0 * s, ink, f32::MAX);
+            let icon = pin.icon.as_deref().and_then(ui::pin_icon);
+            ui::pin_sign(frame, icon, &name, (badge[0] + badge[2] / 2.0, mid), 17.0 * s, ink);
             let (at, room) = (x + u(58.0), w - u(64.0) - if near > 0.5 { u(20.0) } else { 0.0 });
-            frame.label(&name, (at, mid - u(8.0)), SemiBold, 13.0 * s, theme.fg, room);
-            frame.label(folder, (at, mid + u(10.0)), Medium, 11.0 * s, ui.muted, room);
+            frame.label(&name, (at, mid - u(8.0)), MonoBold, 12.5 * s, theme.fg, room);
+            frame.label(&pin.folder, (at, mid + u(10.0)), Medium, 11.0 * s, ui.muted, room);
             if near > 0.5 {
                 let close = [x + w - u(26.0), y + u(6.0), u(20.0), u(20.0)];
                 ui::button(frame, icon::CLOSE, 13.0, close, Action::Row(i, k + PINS), mouse, (theme, &ui, s), hits);
             }
+        }
+    }
+
+    /// The first letter and all icons, and a button for another folder.
+    fn draw_pin_look(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        i: usize,
+        pin: &Pin,
+        space: &Space,
+        hits: &mut Vec<(Rect, Action)>,
+    ) {
+        let ui = theme.ui();
+        let Space { left, right, from, to, y, h, s, mouse } = *space;
+        let u = |v: f32| (v * s).round();
+        let y = y + u(10.0);
+        frame.veil([left, y, right - left, h - u(10.0)], 12.0 * s, theme.fg, 0.04);
+        let name = pin_name(&pin.folder);
+        let chosen = |at: usize| self.focused && self.selected == i && self.column.min(PIN_ICONS.len() + 1) == at;
+
+        let other = PIN_ICONS.len() + 1;
+        let text = "Change folder";
+        let wide = frame.label_width(text, Medium, 12.0 * s) + u(24.0);
+        let button = [to - wide, y + u(11.0), wide, u(28.0)];
+        let over = ui::hover(frame, Action::Row(i, other), button, mouse).max(chosen(other) as u8 as f32);
+        frame.veil(button, 8.0 * s, theme.fg, 0.07 + 0.06 * over);
+        frame.label(text, (button[0] + u(12.0), y + u(25.0)), Medium, 12.0 * s, theme.fg, f32::MAX);
+        hits.push((button, Action::Row(i, other)));
+        let end = frame.label(&name, (from, y + u(25.0)), MonoBold, 12.5 * s, theme.fg, (to - from) * 0.4);
+        frame.label("A letter or an icon", (end + u(10.0), y + u(25.0)), Medium, 12.0 * s, ui.muted, f32::MAX);
+
+        let step = (to - from) / ICONS_ACROSS as f32;
+        for at in 0..=PIN_ICONS.len() {
+            let icon = at.checked_sub(1).map(|at| PIN_ICONS[at]);
+            let cell = [
+                (from + (at % ICONS_ACROSS) as f32 * step).round(),
+                y + u(50.0) + (at / ICONS_ACROSS) as f32 * u(36.0),
+                step.floor() - u(2.0),
+                u(34.0),
+            ];
+            let used = icon.map(|i| i.0) == pin.icon.as_deref();
+            let over = ui::hover(frame, Action::Row(i, at), cell, mouse);
+            frame.veil(cell, 9.0 * s, theme.fg, if used { 0.13 } else { 0.07 * over });
+            if chosen(at) {
+                frame.outline(cell, 9.0 * s, (1.5 * s).round().max(1.0), theme.accent);
+            }
+            let color = mix(ui.muted, theme.fg, if used { 1.0 } else { 0.25 + 0.75 * over });
+            let middle = (cell[0] + cell[2] / 2.0, cell[1] + cell[3] / 2.0);
+            ui::pin_sign(frame, icon.map(|i| i.1), &name, middle, 16.0 * s, color);
+            hits.push((cell, Action::Row(i, at)));
         }
     }
 
@@ -1206,6 +1273,7 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
         }
         Row::Themes(_) => (whole * 0.175).round().max(u(76.0)) + u(12.0),
         Row::Pins(_) => u(2.0 * 64.0 + 2.0 * 10.0),
+        Row::PinLook(..) => u(60.0) + (PIN_ICONS.len() / ICONS_ACROSS + 1) as f32 * u(36.0) + u(8.0),
         Row::Pair(code, _) => u(if code.is_some() { 224.0 } else { 54.0 }),
         Row::Phone(..) => u(46.0),
         Row::Font(..) | Row::AddFont | Row::Shell(..) => u(42.0),
@@ -1415,7 +1483,8 @@ mod tests {
 
     #[test]
     fn pins_are_saved() {
-        let pins = [r"D:\code\ffs".to_owned(), "/home/a b".into()];
+        let pin = |folder: &str, icon: Option<&str>| Pin { folder: folder.into(), icon: icon.map(Into::into) };
+        let pins = [pin(r"D:\code\ffs", None), pin("/home/a b", Some("rocket"))];
         let text = write_pins("# mine\nremote = true\n[font]\nsize = 12.0\n", &pins).unwrap();
         let config = Config::parse(&text).unwrap();
         assert!(text.starts_with("# mine") && config.remote && config.pins == pins, "{text}");

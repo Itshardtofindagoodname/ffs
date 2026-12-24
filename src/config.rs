@@ -110,6 +110,39 @@ impl Tabs {
 /// Two rows of three.
 pub const PINS: usize = 6;
 
+/// In the file it is the folder alone, or `{ folder = "~/code", icon = "rocket" }`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(from = "PinText", into = "PinText")]
+pub struct Pin {
+    pub folder: String,
+    pub icon: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum PinText {
+    Folder(String),
+    Icon { folder: String, icon: String },
+}
+
+impl From<PinText> for Pin {
+    fn from(text: PinText) -> Self {
+        match text {
+            PinText::Folder(folder) => Self { folder, icon: None },
+            PinText::Icon { folder, icon } => Self { folder, icon: Some(icon) },
+        }
+    }
+}
+
+impl From<Pin> for PinText {
+    fn from(Pin { folder, icon }: Pin) -> Self {
+        match icon {
+            Some(icon) => Self::Icon { folder, icon },
+            None => Self::Folder(folder),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -130,7 +163,7 @@ pub struct Config {
     pub blur: bool,
     pub suggestions: Suggestions,
     /// Folders with a tab that is always there.
-    pub pins: Vec<String>,
+    pub pins: Vec<Pin>,
     pub cursor: Cursor,
     pub tabs: Tabs,
     pub recording: Recording,
@@ -266,6 +299,11 @@ impl Config {
         if config.pins.len() > PINS {
             return Err(format!("ffs.toml: there is room for {PINS} pins, not {}", config.pins.len()));
         }
+        let unknown = |icon: &&String| crate::ui::pin_icon(icon).is_none();
+        if let Some(icon) = config.pins.iter().filter_map(|pin| pin.icon.as_ref()).find(unknown) {
+            let names = crate::ui::PIN_ICONS.map(|i| i.0).join(", ");
+            return Err(format!("ffs.toml: there is no icon \"{icon}\" for a pin. Choose one of: {names}"));
+        }
         let moves = &config.animations;
         for (name, style, allowed) in [
             ("typing", moves.typing, fx::TYPING),
@@ -357,6 +395,7 @@ mod tests {
             ("theme = ", "line 1"),
             ("opacity = 5", "opacity"),
             ("pins = [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\"]", "room for 6"),
+            ("pins = [{ folder = \"a\", icon = \"nope\" }]", "no icon"),
             ("[animations]\ntyping = \"wipe\"", "animations.typing must be one of glitch, blink"),
             ("[animations]\ntyping = \"nope\"", "line 2"),
             ("[wallpaper]\nstyle = \"ascii-art\"", "line 2"),
