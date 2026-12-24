@@ -27,6 +27,7 @@ mod platform;
 mod preview;
 mod pty;
 mod record;
+mod remote;
 mod resident;
 mod search;
 mod session;
@@ -69,6 +70,9 @@ pub enum UserEvent {
     PageTitle(u64, String),
     /// A page wants to open another one in a new window.
     PageOpens(u64, String),
+    /// A folder for one of the pins.
+    Pinned(usize, PathBuf),
+    Remote(remote::Ask),
     #[cfg(windows)]
     Guest(handoff::Guest),
 }
@@ -94,6 +98,12 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs show --close
   ffs agents on                tell Claude Code, Codex, Gemini CLI and opencode
   ffs default-terminal on      open programs and scripts in ffs (Windows 11)
+
+  ffs remote on                use your sessions from your phone, in the same network
+  ffs remote                   whether it is on, and the paired phones
+  ffs remote pair              a code for one more phone
+  ffs remote remove <phone>    disconnect a phone for good
+  ffs remote off
 
   ffs settings               every setting and its value
   ffs theme dracula          change one, in all open windows too
@@ -156,6 +166,14 @@ fn main() -> ExitCode {
         }
         // Windows starts us like this when a program needs a terminal.
         ["-Embedding"] => return open(None, None),
+        ["--background"] if resident::running() => return ExitCode::SUCCESS,
+        ["--background"] => return open(None, None),
+        ["--sign-in"] => {
+            if !config::Config::load().is_ok_and(|config| config.sign_in) {
+                return say_result(platform::start_at_sign_in(false).map(|()| "ffs does not start at sign-in.".into()));
+            }
+            return if resident::running() { ExitCode::SUCCESS } else { open(None, None) };
+        }
         ["--help" | "-h"] => return say(HELP, true),
         ["--version" | "-V"] => return say(concat!("ffs ", env!("CARGO_PKG_VERSION")), true),
         ["update"] => return say_result(update()),
@@ -205,9 +223,12 @@ fn open(dir: Option<PathBuf>, request: Option<resident::Request>) -> ExitCode {
         Err(e) => return say(&format!("ffs cannot open windows here: {e}"), false),
     };
     let proxy = event_loop.create_proxy();
-    let resident = resident::serve(move |request| {
-        let _ = proxy.send_event(UserEvent::Request(request));
-    });
+    let ask = event_loop.create_proxy();
+    remote::start(move |question| drop(ask.send_event(UserEvent::Remote(question))));
+    let resident = resident::serve(
+        move |request| drop(proxy.send_event(UserEvent::Request(request))),
+        |words| remote::get().map_or("no\nThere is no folder for settings.".into(), |remote| remote.command(words)),
+    );
     if let Err(e) = &resident {
         eprintln!("ffs: later windows will open on their own: {e}");
     }

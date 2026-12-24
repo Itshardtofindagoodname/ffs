@@ -1,5 +1,5 @@
 use crate::complete::{Item, Kind};
-use crate::config::{TabPlace, TabPlaces, TabStyle, TabWidth, Tabs};
+use crate::config::{PINS, TabPlace, TabPlaces, TabStyle, TabWidth, Tabs};
 use crate::font::UiFont::{Medium, SemiBold};
 use crate::fx::{ease_in_out, ease_out};
 use crate::gpu::{Frame, Rect};
@@ -12,6 +12,7 @@ pub const HEADER: f32 = 46.0;
 /// The height of tabs at the bottom, and the width of those at the side.
 const TAB_ROW: f32 = 44.0;
 const TAB_SIDE: f32 = 212.0;
+const PIN_TILE: f32 = 54.0;
 /// Below this width there is no sidebar.
 pub const NARROW: f32 = 680.0;
 /// Around all panes, and around each of them.
@@ -52,6 +53,8 @@ pub mod icon {
     pub const BRANCH: char = '\u{f062c}';
     pub const SHELL: char = '\u{f07b7}';
     pub const PAGE: char = '\u{f09ee}';
+    pub const PIN: char = '\u{f0403}';
+    pub const PHONE: char = '\u{f011c}';
     /// Of the logo, see `font`.
     pub const SMILE: char = '\u{f8fe}';
     pub const OS: char = if cfg!(windows) {
@@ -67,6 +70,11 @@ pub mod icon {
 pub enum Action {
     Tab(usize),
     CloseTab(usize),
+    /// The tab of a pin.
+    Pin(usize),
+    PinTab(usize),
+    /// Whether a new phone may connect.
+    Newcomer(bool),
     NewTab,
     OtherShell,
     Update,
@@ -125,6 +133,16 @@ pub struct Tab {
     pub about: String,
     pub icon: char,
     pub dot: Option<Rgb>,
+    /// Then its pin is shown instead.
+    pub pinned: bool,
+}
+
+/// A folder that keeps its place above the tabs.
+pub struct Pin {
+    pub name: String,
+    pub color: Rgb,
+    /// Its tab, if it is open.
+    pub tab: Option<usize>,
 }
 
 pub struct PaneHead {
@@ -140,6 +158,8 @@ pub struct PaneHead {
     pub alert: bool,
     /// Its output, while there is none.
     pub empty: Option<Rect>,
+    /// The phone that sets its size.
+    pub phone: Option<String>,
 }
 
 pub struct Palette {
@@ -161,6 +181,9 @@ pub struct View {
     /// Address of the link under the mouse.
     pub link: Option<String>,
     pub tabs: Vec<Tab>,
+    pub pins: Vec<Pin>,
+    /// A phone that wants in, and the digits it shows.
+    pub newcomer: Option<(String, String)>,
     pub tabs_at: TabPlace,
     pub look: Tabs,
     pub active: usize,
@@ -368,7 +391,15 @@ fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui:
         button(frame, icon::CLOSE, 14.0, close, Action::ClosePane(pane.index), view.mouse, (theme, ui, s), hits);
         end -= u(8.0);
     }
-    if let Some(branch) = &pane.branch {
+    if let Some(phone) = &pane.phone {
+        let text = format!("On {phone}, type here to take it back");
+        let w = (frame.label_width(&text, Medium, 11.5 * s).ceil() + u(34.0)).min(end - pane.left - u(60.0));
+        end -= w;
+        frame.veil([end, mid - u(12.0), w, u(24.0)], 12.0 * s, theme.accent, 0.1);
+        frame.icon(icon::PHONE, end + u(14.0), mid, 13.0 * s, theme.fg);
+        frame.label(&text, (end + u(24.0), mid), Medium, 11.5 * s, theme.fg, w - u(32.0));
+        end -= u(12.0);
+    } else if let Some(branch) = &pane.branch {
         end -= frame.label_width(branch, Medium, 12.0 * s).min(u(160.0)).ceil();
         frame.label(branch, (end, mid), Medium, 12.0 * s, ui.muted, u(161.0));
         end -= u(11.0);
@@ -625,7 +656,12 @@ fn tab_end(
     let mid = y + h / 2.0;
     hits.push(([x, y, w, h], Action::Tab(i)));
     let close = [x + w - u(26.0), mid - u(10.0), u(20.0), u(20.0)];
-    if over > 0.5 || i == view.active && !view.tabs_at.is_side() {
+    let side = view.tabs_at.is_side();
+    if side && over > 0.5 && view.pins.len() < PINS {
+        let pin = [close[0] - u(22.0), close[1], u(20.0), u(20.0)];
+        button(frame, icon::PIN, 13.0, pin, Action::PinTab(i), view.mouse, look, hits);
+    }
+    if over > 0.5 || i == view.active && !side {
         button(frame, icon::CLOSE, 13.0, close, Action::CloseTab(i), view.mouse, look, hits);
     } else if let Some(dot) = view.tabs[i].dot {
         frame.fill([x + w - u(20.0), mid - 3.5 * s, 7.0 * s, 7.0 * s], 3.5 * s, dot);
@@ -652,17 +688,28 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
     }
     bottom -= u(8.0);
 
-    // The one in use is always shown.
-    let top = area[1] + u(4.0);
-    let fit = (((bottom - top - row - u(4.0)) / step) as usize).max(1);
-    let first = (view.active + 1).saturating_sub(fit);
-    let place = |i: usize| [x, top + (i - first) as f32 * step, w, tall];
-    if (first..first + fit).contains(&view.active) && view.active < view.tabs.len() {
-        mark_tab(frame, view, place(view.active), theme, ui);
+    let mut top = area[1] + u(4.0);
+    if !view.pins.is_empty() {
+        let (gap, high) = (u(6.0), u(PIN_TILE));
+        let wide = ((w - gap * 2.0) / 3.0).floor();
+        for (i, pin) in view.pins.iter().enumerate() {
+            let rect = [x + (i % 3) as f32 * (wide + gap), top + (i / 3) as f32 * (high + gap), wide, high];
+            pin_tile(frame, view, i, pin, rect, look, hits);
+        }
+        top += view.pins.len().div_ceil(3) as f32 * (high + gap) + u(6.0);
     }
-    let shown = view.tabs.len().min(first + fit) - first;
-    for (i, tab) in view.tabs.iter().enumerate().skip(first).take(shown) {
-        let rect = place(i);
+    // The one in use is always shown.
+    let listed: Vec<usize> = (0..view.tabs.len()).filter(|&i| !view.tabs[i].pinned).collect();
+    let current = listed.iter().position(|&i| i == view.active);
+    let fit = (((bottom - top - row - u(4.0)) / step) as usize).max(1);
+    let first = current.map_or(0, |at| (at + 1).saturating_sub(fit));
+    let place = |i: usize| [x, top + (i - first) as f32 * step, w, tall];
+    if let Some(at) = current {
+        mark_tab(frame, view, place(at), theme, ui);
+    }
+    let shown = listed.len().min(first + fit) - first;
+    for (at, &i) in listed.iter().enumerate().skip(first).take(shown) {
+        let (tab, rect) = (&view.tabs[i], place(at));
         let [x, y, w, h] = rect;
         let active = i == view.active;
         let over = hover(frame, Action::Tab(i), rect, view.mouse);
@@ -674,7 +721,8 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
         }
         let on = if active { 1.0 } else { over };
         frame.icon(tab.icon, x + u(20.0), y + h / 2.0, 17.0 * s, mix(ui.muted, theme.fg, on));
-        let (left, room) = (x + u(38.0), w - u(38.0) - u(28.0));
+        let tools = if over > 0.5 { 50.0 } else { 28.0 };
+        let (left, room) = (x + u(38.0), w - u(38.0) - u(tools));
         let font = if active { SemiBold } else { Medium };
         let color = mix(ui.muted, theme.fg, on);
         if tab.about.is_empty() {
@@ -689,6 +737,108 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
     side_row(frame, view, icon::ADD, "New tab", new, Action::NewTab, look, hits);
     let other = [x + w - u(32.0), new[1] + u(4.0), u(26.0), u(26.0)];
     button(frame, icon::DOWN, 16.0, other, Action::OtherShell, view.mouse, look, hits);
+}
+
+/// The first letter of a folder in its color, on a tile that rises while its tab is in use.
+fn pin_tile(
+    frame: &mut Frame,
+    view: &View,
+    i: usize,
+    pin: &Pin,
+    rect: Rect,
+    look: (&Theme, &Ui, f32),
+    hits: &mut Vec<(Rect, Action)>,
+) {
+    let (theme, ui, s) = look;
+    let u = |v: f32| (v * s).round();
+    let [x, y, w, h] = rect;
+    let small = h < u(PIN_TILE);
+    let radius = if small { 8.0 * s } else { 11.0 * s };
+    let over = hover(frame, Action::Pin(i), rect, view.mouse);
+    let active = pin.tab == Some(view.active);
+    let on = frame.motion.to(Id::Part("pin", i), active as u8 as f32, SMOOTH);
+    let strong = if theme.is_light() { mix(pin.color, theme.fg, 0.15) } else { pin.color };
+    frame.veil(rect, radius, theme.fg, (0.055 + 0.05 * over) * (1.0 - on));
+    if on > 0.01 {
+        frame.pad([x, y + 2.0 * s, w, h], radius, 5.0 * s, [0; 3], 0.1 * on);
+        frame.pad([x, y + s, w, h], radius, 1.5 * s, [0; 3], 0.1 * on);
+        frame.pad(rect, radius, 0.0, mix(ui.tab, pin.color, 0.1), on);
+        frame.outline(rect, radius, (1.5 * s).round().max(1.0), mix(ui.tab, strong, 0.25 + 0.45 * on));
+    }
+    let letter = pin.name.chars().find(|c| c.is_alphanumeric()).unwrap_or('/').to_uppercase().to_string();
+    let color = mix(mix(strong, ui.muted, 0.15), strong, over.max(on));
+    let px = if small { 13.0 } else { 18.0 } * s;
+    let letter_at = |frame: &Frame| x + (w - frame.label_width(&letter, SemiBold, px)) / 2.0;
+    if small {
+        let at = (letter_at(frame), y + h / 2.0);
+        frame.label(&letter, at, SemiBold, px, color, f32::MAX);
+    } else {
+        let at = (letter_at(frame), y + u(21.0));
+        frame.label(&letter, at, SemiBold, px, color, f32::MAX);
+        let room = w - u(10.0);
+        let name_w = frame.label_width(&pin.name, Medium, 10.5 * s).min(room);
+        let ink = mix(ui.muted, theme.fg, over.max(on));
+        frame.label(&pin.name, (x + (w - name_w) / 2.0, y + h - u(13.0)), Medium, 10.5 * s, ink, room + 1.0);
+    }
+    if let Some(tab) = pin.tab.and_then(|tab| view.tabs.get(tab)) {
+        // It is open, or wants something.
+        let size = if small { 5.0 } else { 6.0 } * s;
+        let inset = if small { 3.0 } else { 7.0 } * s;
+        let dot = tab.dot.unwrap_or(mix(ui.back, theme.dim, 0.6));
+        frame.fill([x + w - inset - size, y + inset, size, size], size / 2.0, dot);
+    }
+    hits.push((rect, Action::Pin(i)));
+}
+
+/// Asks whether a new phone may connect. Nothing else can be clicked until then.
+pub fn newcomer(
+    frame: &mut Frame,
+    view: &View,
+    (name, check): (&str, &str),
+    mouse: (f32, f32),
+    theme: &Theme,
+    hits: &mut Vec<(Rect, Action)>,
+) {
+    let ui = &theme.ui();
+    let s = view.scale;
+    let u = |v: f32| (v * s).round();
+    let (width, height) = frame.size;
+    let part = ease_out(frame.motion.arrive(Id::Part("newcomer", 0), 0.22));
+    frame.veil([0.0, 0.0, width, height], 0.0, mix(theme.fg, [0; 3], 0.6), 0.32 * part);
+    hits.push(([0.0, 0.0, width, height], Action::Nothing));
+    let from = frame.above();
+    let (w, h) = (u(400.0).min(width - u(24.0)), u(340.0));
+    let (x, y) = (((width - w) / 2.0).round(), ((height - h) * 0.42).max(0.0).round());
+    frame.float([x, y, w, h], 18.0 * s, ui.field, ui.line, 44.0 * s);
+    let room = w - u(48.0);
+    let middle = |frame: &mut Frame, text: &str, at: f32, font, px: f32, color| {
+        let text_w = frame.label_width(text, font, px * s).min(room);
+        frame.label(text, (x + (w - text_w) / 2.0, y + u(at)), font, px * s, color, room + 1.0);
+    };
+    frame.veil([x + w / 2.0 - u(24.0), y + u(24.0), u(48.0), u(48.0)], 14.0 * s, theme.accent, 0.1);
+    frame.icon(icon::PHONE, x + w / 2.0, y + u(48.0), 24.0 * s, theme.fg);
+    middle(frame, &format!("Let {name} connect?"), 98.0, SemiBold, 17.0, theme.fg);
+    middle(frame, "Only if it shows the same number:", 124.0, Medium, 12.5, ui.muted);
+    frame.veil([x + u(24.0), y + u(144.0), room, u(62.0)], 12.0 * s, theme.fg, 0.05);
+    middle(frame, check, 175.0, SemiBold, 30.0, theme.fg);
+    middle(frame, "It can then type in your shells, run programs", 230.0, Medium, 12.5, ui.muted);
+    middle(frame, "and read your files, just like you.", 248.0, Medium, 12.5, ui.muted);
+    let half = ((room - u(8.0)) / 2.0).round();
+    for (i, (text, allow)) in [("Don't allow", false), ("Allow", true)].into_iter().enumerate() {
+        let rect = [x + u(24.0) + i as f32 * (half + u(8.0)), y + h - u(64.0), half, u(40.0)];
+        let over = hover(frame, Action::Newcomer(allow), rect, mouse);
+        if allow {
+            frame.fill(rect, 10.0 * s, mix(theme.accent, ui.field, 0.14 * over));
+        } else {
+            frame.veil(rect, 10.0 * s, theme.fg, 0.07 + 0.05 * over);
+        }
+        let color = if allow { ui.on_accent } else { theme.fg };
+        let text_w = frame.label_width(text, SemiBold, 13.0 * s);
+        let at = (rect[0] + (half - text_w) / 2.0, rect[1] + rect[3] / 2.0);
+        frame.label(text, at, SemiBold, 13.0 * s, color, f32::MAX);
+        hits.push((rect, Action::Newcomer(allow)));
+    }
+    frame.arrive(from, part, (0.0, 16.0 * s));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -718,14 +868,23 @@ fn row_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, 
     let look = (theme, ui, s);
     let mid = area[1] + (area[3] / 2.0).round();
     let (extra, tall) = (u(42.0), u(30.0));
-    let count = view.tabs.len().max(1) as f32;
-    let room = ((area[2] - u(60.0) - count * (extra + u(2.0))) / count).clamp(0.0, 200.0 * s);
+    let mut x = area[0];
+    for (i, pin) in view.pins.iter().enumerate() {
+        pin_tile(frame, view, i, pin, [x, mid - u(15.0), tall, tall], look, hits);
+        x += tall + u(4.0);
+    }
+    if !view.pins.is_empty() {
+        frame.veil([x + u(3.0), mid - u(8.0), s.round().max(1.0), u(16.0)], 0.0, theme.fg, 0.15);
+        x += u(10.0);
+    }
+    let listed: Vec<usize> = (0..view.tabs.len()).filter(|&i| !view.tabs[i].pinned).collect();
+    let count = listed.len().max(1) as f32;
+    let room = ((area[0] + area[2] - x - u(60.0) - count * (extra + u(2.0))) / count).clamp(0.0, 200.0 * s);
     let text = |t: &Tab| frame.label_width(&t.label, SemiBold, 12.5 * s).ceil().min(room);
-    let mut widths: Vec<f32> = view.tabs.iter().map(text).collect();
+    let mut widths: Vec<f32> = listed.iter().map(|&i| text(&view.tabs[i])).collect();
     if view.look.width == TabWidth::Equal {
         widths.fill(room.min(u(120.0)));
     }
-    let mut x = area[0];
     let rects: Vec<Rect> = widths
         .iter()
         .map(|w| {
@@ -733,10 +892,11 @@ fn row_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, 
             [x - w - extra - u(2.0), mid - u(15.0), w + extra, tall]
         })
         .collect();
-    if let Some(rect) = rects.get(view.active) {
+    if let Some(rect) = listed.iter().position(|&i| i == view.active).map(|at| &rects[at]) {
         mark_tab(frame, view, *rect, theme, ui);
     }
-    for (i, (tab, rect)) in view.tabs.iter().zip(rects).enumerate() {
+    for (&i, rect) in listed.iter().zip(rects) {
+        let tab = &view.tabs[i];
         let active = i == view.active;
         let over = hover(frame, Action::Tab(i), rect, view.mouse);
         if view.look.style == TabStyle::Block && !active {

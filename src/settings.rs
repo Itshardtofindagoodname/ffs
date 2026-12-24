@@ -1,9 +1,13 @@
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use toml_edit::{DocumentMut, Item, Table, Value};
 
+use crate::app::{pin_color, pin_name};
 use crate::command::{self, Keys};
-use crate::config::{Config, Shell};
+use crate::config::{Config, PINS, Shell};
 use crate::cursor::{self, Motion, Moves};
 use crate::font::UiFont::{Medium, SemiBold};
 use crate::font::{PLAIN, Variant};
@@ -11,6 +15,7 @@ use crate::fx::{self, Effects, Style};
 use crate::gpu::{Frame, Rect};
 use crate::motion::Id;
 use crate::packs;
+use crate::remote::Status;
 use crate::shell::{self, Found};
 use crate::theme::{THEMES, Theme, mix};
 use crate::ui::{self, Action, contains, icon};
@@ -39,7 +44,7 @@ const fn setting(name: &'static str, path: &'static [&'static str], label: &'sta
 
 use Kind::*;
 
-static SETTINGS: [Setting; 39] = [
+static SETTINGS: [Setting; 41] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("opacity", &["opacity"], "Opacity", Number(10.0, 100.0, 5.0, "%")),
@@ -79,6 +84,8 @@ static SETTINGS: [Setting; 39] = [
     setting("prewarm", &["prewarm"], "Keep a shell ready for the next tab", Switch),
     setting("notifications", &["notifications"], "Notifications", Switch),
     setting("updates", &["updates"], "Look for new versions", Switch),
+    setting("remote", &["remote"], "Let phones connect", Switch),
+    setting("sign-in", &["sign_in"], "Start when you sign in", Switch),
 ];
 
 fn themes() -> impl Iterator<Item = &'static Theme> {
@@ -208,6 +215,10 @@ pub fn write_shell(text: &str, shell: Option<&Shell>) -> Result<String, String> 
     Ok(doc.to_string())
 }
 
+pub fn write_pins(text: &str, pins: &[String]) -> Result<String, String> {
+    edit(text, &["pins"], Value::from_iter(pins.iter().map(String::as_str)))
+}
+
 fn shell_command(values: &[&str]) -> Result<String, String> {
     let config = Config::load()?;
     let all = shell::all(&config);
@@ -259,6 +270,9 @@ pub fn command_line(args: &[&str]) -> Option<Result<String, String>> {
     if first == "shell" {
         return Some(shell_command(values));
     }
+    if first == "remote" {
+        return Some(crate::remote::command_line(values));
+    }
     let setting = find(first)?;
     packs::load();
     Some(change(setting, values))
@@ -308,7 +322,7 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
 }
 
 /// The name of a page and what it is for.
-const PAGES: [(&str, &str, char); 10] = [
+const PAGES: [(&str, &str, char); 11] = [
     ("Themes", "Colors for the text and everything around it", '\u{f0e0c}'),
     ("Window", "How much shows through, and how much space there is", '\u{f0614}'),
     ("Tabs", "Where the tabs are and what they look like", icon::SIDEBAR),
@@ -317,12 +331,16 @@ const PAGES: [(&str, &str, char); 10] = [
     ("Background", "A picture behind the text", '\u{f0976}'),
     ("Motion", "What happens when text comes and goes", '\u{f0a8f}'),
     ("Shell", "What new tabs start", icon::SHELL),
+    ("Phone", "Your sessions and files on a phone in the same network", icon::PHONE),
     ("General", "Updates and how ffs behaves", '\u{f08bb}'),
     ("Keyboard", "Every shortcut, and how to change it", '\u{f097b}'),
 ];
 const CURSOR: usize = 4;
 const MOTION: usize = 6;
-pub const GENERAL: usize = 8;
+pub const PHONE: usize = 8;
+pub const GENERAL: usize = 9;
+/// Pins in a row.
+const PINS_ACROSS: usize = 3;
 
 const WIDTH: f32 = 700.0;
 const NAV: f32 = 172.0;
@@ -334,6 +352,12 @@ pub enum Row {
     Head(&'static str),
     Setting(&'static Setting, String),
     Themes(Vec<(&'static Theme, bool)>),
+    /// All places for pins, with the folders in some of them.
+    Pins(Vec<String>),
+    /// The code for a phone and how long it works, and where this computer is.
+    Pair(Option<(Rc<Status>, Duration)>, String),
+    /// A paired phone, and when it was there.
+    Phone(String, String),
     Font(String, bool),
     /// To choose font files.
     AddFont,
@@ -369,6 +393,8 @@ pub struct Panel {
     moves: Moves,
     opened: std::time::Instant,
     pub families: Vec<String>,
+    /// What is known about phones, and since when.
+    phones: RefCell<Option<(Instant, Rc<Status>)>>,
 }
 
 impl Panel {
@@ -388,6 +414,7 @@ impl Panel {
             moves: Moves::default(),
             opened: std::time::Instant::now(),
             families: crate::font::families(),
+            phones: RefCell::default(),
         }
     }
 
@@ -395,6 +422,25 @@ impl Panel {
     pub fn show(&mut self, page: usize) {
         (self.page, self.first, self.selected, self.column) = (page % PAGES.len(), 0, 1, 0);
         (self.capturing, self.demo_round) = (None, None);
+    }
+
+    pub fn forget_phones(&mut self) {
+        self.phones.take();
+    }
+
+    /// Whether the time that a code has left is shown.
+    pub fn counts(&self) -> bool {
+        self.page == PHONE && self.phones().1.code.is_some()
+    }
+
+    /// Asking for the addresses of the computer takes a moment, so not for every frame.
+    fn phones(&self) -> (Instant, Rc<Status>) {
+        let mut known = self.phones.borrow_mut();
+        if known.as_ref().is_none_or(|(since, _)| since.elapsed() > Duration::from_secs(5)) {
+            let status = crate::remote::get().map(|remote| remote.status()).unwrap_or_default();
+            *known = Some((Instant::now(), Rc::new(status)));
+        }
+        known.clone().expect("it was just set")
     }
 
     pub fn pages(&self) -> usize {
@@ -433,7 +479,10 @@ impl Panel {
             }
             2 => {
                 let place = section("Layout", named(&["tabs", "sidebar", "tab-style"]));
-                place.chain(section("Names", named(&["tab-label", "tab-width"]))).collect()
+                place
+                    .chain(section("Pinned folders", vec![Row::Pins(config.pins.clone())]))
+                    .chain(section("Names", named(&["tab-label", "tab-width"])))
+                    .collect()
             }
             3 => {
                 let ours = crate::font::ours().map(|f| {
@@ -474,6 +523,29 @@ impl Panel {
                 rows.push(Row::Note("Add your own under [[shells]] in ffs.toml, see the README."));
                 rows
             }
+            PHONE => {
+                let mut rows: Vec<Row> = section("Access", named(&["remote", "sign-in"])).collect();
+                let (since, status) = self.phones();
+                if !status.on {
+                    rows.push(Row::Note("Install the app ffs remote on your phone, then turn this on to pair it."));
+                    return rows;
+                }
+                let left = status.code.as_ref().and_then(|code| code.1.checked_sub(since.elapsed()));
+                let code = left.map(|left| (status.clone(), left));
+                rows.extend(section("Pair a phone", vec![Row::Pair(code, status.place.clone())]));
+                let phones = status.phones.iter().map(|(name, how)| Row::Phone(name.clone(), how.clone())).collect();
+                rows.extend(section("Paired phones", phones));
+                if status.phones.is_empty() {
+                    rows.push(Row::Note("None yet."));
+                }
+                rows.push(Row::Head("If a phone cannot connect"));
+                rows.push(Row::Note("Both have to be in the same network. Guest networks keep devices apart."));
+                if cfg!(windows) {
+                    rows.push(Row::Note("Windows Security, Firewall, Allow an app: ffs has to be allowed there."));
+                }
+                rows.push(Row::Note("ffs keeps this computer awake, but not with its lid closed."));
+                rows
+            }
             GENERAL => {
                 let mut updates = vec![update_row()];
                 updates.extend(named(&["updates"]));
@@ -508,8 +580,11 @@ impl Panel {
 
     /// To the next theme in the row. Returns false if this row is something else.
     pub fn step(&mut self, right: bool, rows: &[Row]) -> bool {
-        let Some(Row::Themes(tiles)) = rows.get(self.selected) else { return false };
-        let last = tiles.len() - 1;
+        let last = match rows.get(self.selected) {
+            Some(Row::Themes(tiles)) => tiles.len() - 1,
+            Some(Row::Pins(_)) => PINS - 1,
+            _ => return false,
+        };
         self.column = if right { (self.column + 1).min(last) } else { self.column.min(last).saturating_sub(1) };
         true
     }
@@ -600,7 +675,7 @@ impl Panel {
                 Some(*y - h)
             })
             .collect();
-        let in_card = |i: usize| i < last && !matches!(rows[i], Row::Head(_) | Row::Themes(_));
+        let in_card = |i: usize| i < last && !matches!(rows[i], Row::Head(_) | Row::Themes(_) | Row::Pins(_));
         for i in self.first..last {
             let (row, y, h) = (&rows[i], tops[i - self.first], heights[i]);
             if in_card(i) && (i == self.first || !in_card(i - 1)) {
@@ -662,6 +737,21 @@ impl Panel {
                     self.draw_theme(frame, theme, other, *on, if chosen { 1.0 } else { over }, tile, s);
                     hits.push((tile, Action::Row(i, k)));
                 }
+            }
+            Row::Pins(pins) => self.draw_pins(frame, theme, i, pins, space, hits),
+            Row::Pair(code, place) => draw_code(frame, theme, i, (code.as_ref(), place), space, hits),
+            Row::Phone(name, how) => {
+                let w = frame.label_width("Remove", SemiBold, 12.0 * s).ceil() + u(24.0);
+                let area = [to - w, mid - u(14.0), w, u(28.0)];
+                let over = ui::hover(frame, Action::Row(i, 0), area, mouse);
+                frame.veil(area, 8.0 * s, mix(theme.fg, ui.danger, over), 0.07 + 0.08 * over);
+                let color = mix(theme.fg, ui.danger, over);
+                frame.label("Remove", (to - w + u(12.0), mid), SemiBold, 12.0 * s, color, f32::MAX);
+                hits.push((area, Action::Row(i, 0)));
+                frame.icon(icon::PHONE, from + u(8.0), mid, 17.0 * s, ui.muted);
+                let room = to - w - from - u(34.0);
+                let end = frame.label(name, (from + u(24.0), mid), Medium, 13.0 * s, theme.fg, room * 0.6);
+                frame.label(how, (end + u(10.0), mid), Medium, 12.0 * s, ui.muted, to - w - end - u(16.0));
             }
             Row::Font(family, on) => {
                 let name = if family == "default" { "Spline Sans Mono" } else { family };
@@ -726,6 +816,64 @@ impl Panel {
             Row::Sample => self.draw_sample(frame, config, space),
             Row::Note(text) => {
                 frame.label(text, (from, mid), Medium, 12.0 * s, ui.muted, to - from);
+            }
+        }
+    }
+
+    /// The places for pins, like they are above the tabs. A click chooses the folder.
+    fn draw_pins(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        i: usize,
+        pins: &[String],
+        space: &Space,
+        hits: &mut Vec<(Rect, Action)>,
+    ) {
+        let ui = theme.ui();
+        let Space { left, right, y, h, s, mouse, .. } = *space;
+        let u = |v: f32| (v * s).round();
+        let gap = u(10.0);
+        let w = ((right - left - gap * 2.0) / 3.0).floor();
+        let tall = (h - gap * 2.0) / 2.0;
+        for k in 0..PINS {
+            let (column, line) = ((k % PINS_ACROSS) as f32, (k / PINS_ACROSS) as f32);
+            let tile = [left + column * (w + gap), y + line * (tall + gap), w, tall];
+            let [x, y, w, h] = tile;
+            let mid = y + h / 2.0;
+            let chosen = self.focused && self.selected == i && self.column.min(PINS - 1) == k;
+            let over = ui::hover(frame, Action::Row(i, k), tile, mouse);
+            let near = if chosen { 1.0 } else { over };
+            hits.push((tile, Action::Row(i, k)));
+            let Some(folder) = pins.get(k) else {
+                let edge = s.round().max(1.0);
+                frame.fill(tile, 12.0 * s, mix(ui.line, theme.accent, 0.6 * near));
+                let inner = [x + edge, y + edge, w - 2.0 * edge, h - 2.0 * edge];
+                frame.fill(inner, 12.0 * s - edge, theme.bg);
+                let color = mix(ui.muted, theme.fg, near);
+                let text_w = frame.label_width("Pin a folder", Medium, 12.0 * s) + u(20.0);
+                let at = x + (w - text_w) / 2.0;
+                frame.icon(icon::ADD, at + u(6.0), mid, 16.0 * s, color);
+                frame.label("Pin a folder", (at + u(20.0), mid), Medium, 12.0 * s, color, f32::MAX);
+                continue;
+            };
+            let (name, color) = (pin_name(folder), pin_color(k, theme));
+            frame.veil(tile, 12.0 * s, theme.fg, 0.045 + 0.03 * over);
+            if chosen {
+                frame.fill([x + u(5.0), y + u(18.0), u(3.0), h - u(36.0)], 1.5 * s, theme.accent);
+            }
+            let badge = [x + u(12.0), mid - u(18.0), u(36.0), u(36.0)];
+            frame.veil(badge, 10.0 * s, color, 0.2);
+            let letter = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('/').to_uppercase().to_string();
+            let ink = if theme.is_light() { mix(color, theme.fg, 0.15) } else { color };
+            let letter_w = frame.label_width(&letter, SemiBold, 17.0 * s);
+            frame.label(&letter, (badge[0] + (badge[2] - letter_w) / 2.0, mid), SemiBold, 17.0 * s, ink, f32::MAX);
+            let (at, room) = (x + u(58.0), w - u(64.0) - if near > 0.5 { u(20.0) } else { 0.0 });
+            frame.label(&name, (at, mid - u(8.0)), SemiBold, 13.0 * s, theme.fg, room);
+            frame.label(folder, (at, mid + u(10.0)), Medium, 11.0 * s, ui.muted, room);
+            if near > 0.5 {
+                let close = [x + w - u(26.0), y + u(6.0), u(20.0), u(20.0)];
+                ui::button(frame, icon::CLOSE, 13.0, close, Action::Row(i, k + PINS), mouse, (theme, &ui, s), hits);
             }
         }
     }
@@ -949,6 +1097,74 @@ impl Panel {
     }
 }
 
+/// The QR code, or only a button that makes one.
+fn draw_code(
+    frame: &mut Frame,
+    theme: &Theme,
+    i: usize,
+    (code, place): (Option<&(Rc<Status>, Duration)>, &str),
+    space: &Space,
+    hits: &mut Vec<(Rect, Action)>,
+) {
+    let ui = theme.ui();
+    let Space { from, to, y, h, s, mouse, .. } = *space;
+    let u = |v: f32| (v * s).round();
+    let found = code.and_then(|(status, left)| status.code.as_ref().map(|(qr, _)| (qr, left)));
+    let button = |frame: &mut Frame, text: &str, x: f32, mid: f32, hits: &mut Vec<(Rect, Action)>| {
+        let area = [x, mid - u(15.0), frame.label_width(text, SemiBold, 12.0 * s).ceil() + u(28.0), u(30.0)];
+        let over = ui::hover(frame, Action::Row(i, 0), area, mouse);
+        frame.fill(area, 8.0 * s, mix(ui.raised, ui.hover, over));
+        frame.label(text, (x + u(14.0), mid), SemiBold, 12.0 * s, theme.fg, f32::MAX);
+        hits.push((area, Action::Row(i, 0)));
+    };
+    let Some((qr, left)) = found else {
+        let w = frame.label_width("Show a code", SemiBold, 12.0 * s).ceil() + u(28.0);
+        frame.label("A code pairs one phone.", (from, y + h / 2.0), Medium, 13.0 * s, theme.fg, to - from - w);
+        return button(frame, "Show a code", to - w, y + h / 2.0, hits);
+    };
+    // Always dark on white, and every module on whole pixels.
+    let side = h - u(28.0);
+    let module = (side / (qr.size() + 6) as f32).floor().max(1.0);
+    let inset = ((side - module * qr.size() as f32) / 2.0).round();
+    let (left_at, top) = (from, y + u(14.0));
+    frame.fill([left_at, top, side, side], 12.0 * s, [255; 3]);
+    // Across and down, because edges are soft and a line would stay between modules that touch.
+    for down in [false, true] {
+        let dark = |line, at| if down { qr.get_module(line, at) } else { qr.get_module(at, line) };
+        for line in 0..qr.size() {
+            let mut at = 0;
+            while at < qr.size() {
+                let long = (at..qr.size()).take_while(|&at| dark(line, at)).count() as i32;
+                let (start, across, long_px) = (at as f32 * module, line as f32 * module, long as f32 * module);
+                let (x, y) = (left_at + inset, top + inset);
+                let run = if down {
+                    [x + across, y + start, module, long_px]
+                } else {
+                    [x + start, y + across, long_px, module]
+                };
+                if long > 0 {
+                    frame.fill(run, 0.0, [0; 3]);
+                }
+                at += long.max(1);
+            }
+        }
+    }
+    let x = left_at + side + u(22.0);
+    let seconds = left.as_secs();
+    let lines = [
+        ("Scan this with the app ffs remote".to_owned(), SemiBold, 14.0, theme.fg),
+        ("Then allow the phone here.".into(), Medium, 12.5, ui.muted),
+        (format!("Works once, for {}:{:02}", seconds / 60, seconds % 60), Medium, 12.5, ui.muted),
+        (place.to_owned(), Medium, 12.5, ui.muted),
+    ];
+    let mut mid = y + u(44.0);
+    for (text, font, px, color) in lines {
+        frame.label(&text, (x, mid), font, px * s, color, to - x);
+        mid += u(23.0);
+    }
+    button(frame, "New code", x, mid + u(18.0), hits);
+}
+
 fn update_row() -> Row {
     let install = if update::can_install() { "Update and restart" } else { "Download" };
     let (text, button) = match update::state() {
@@ -989,6 +1205,9 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
             }
         }
         Row::Themes(_) => (whole * 0.175).round().max(u(76.0)) + u(12.0),
+        Row::Pins(_) => u(2.0 * 64.0 + 2.0 * 10.0),
+        Row::Pair(code, _) => u(if code.is_some() { 224.0 } else { 54.0 }),
+        Row::Phone(..) => u(46.0),
         Row::Font(..) | Row::AddFont | Row::Shell(..) => u(42.0),
         Row::Key(..) | Row::Note(_) => u(40.0),
         Row::Update(..) => u(54.0),
@@ -1030,6 +1249,8 @@ fn hint(name: &str) -> &'static str {
         "wallpaper-fit" => "Fill cuts off the edges, whole shows all of it",
         "animations" => "Off means that text simply appears",
         "power" => "Little lights where you type and where the cursor goes",
+        "remote" => "In the same network. A paired phone can do anything here that you can",
+        "sign-in" => "Without a window, so phones find it",
         "updates" => "Asks GitHub once a day",
         "background" => "Windows open at once, even after you closed the last one",
         "prewarm" => "New tabs do not have to wait for their prompt",
@@ -1190,6 +1411,15 @@ mod tests {
         assert!(shown >= THEMES.len());
         let rows = panel.rows(&config);
         assert!(panel.step(true, &rows) && panel.column == 1);
+    }
+
+    #[test]
+    fn pins_are_saved() {
+        let pins = [r"D:\code\ffs".to_owned(), "/home/a b".into()];
+        let text = write_pins("# mine\nremote = true\n[font]\nsize = 12.0\n", &pins).unwrap();
+        let config = Config::parse(&text).unwrap();
+        assert!(text.starts_with("# mine") && config.remote && config.pins == pins, "{text}");
+        assert!(Config::parse(&write_pins(&text, &[]).unwrap()).unwrap().pins.is_empty());
     }
 
     #[test]

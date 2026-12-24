@@ -127,6 +127,205 @@ pub fn open(target: &crate::links::Target) {
     });
 }
 
+/// The name that the user knows this computer by.
+pub fn computer_name() -> String {
+    static NAME: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let name = if cfg!(windows) {
+            std::env::var("COMPUTERNAME").ok()
+        } else {
+            let said = std::process::Command::new("hostname").output().ok();
+            said.map(|said| String::from_utf8_lossy(&said.stdout).trim().trim_end_matches(".local").to_owned())
+        };
+        name.filter(|name| !name.is_empty()).unwrap_or("Computer".into())
+    });
+    NAME.clone()
+}
+
+/// Writes a file that only this user can read.
+#[cfg(unix)]
+pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    forget(path)?;
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(bytes)
+}
+
+#[cfg(windows)]
+pub fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{Error, Write};
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    forget(path)?;
+    let done = |ok: i32| if ok == 0 { Err(Error::last_os_error()) } else { Ok(()) };
+    // SAFETY: every pointer is to something that lives until the call returns, and what Windows allocates is freed.
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        done(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token))?;
+        // Room for the user and the longest id there is, aligned like the pointer in it.
+        let (mut user, mut size) = ([0u64; 16], 0);
+        let read = done(GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), 128, &mut size));
+        CloseHandle(token);
+        read?;
+        let mut id = std::ptr::null_mut();
+        done(ConvertSidToStringSidW((*user.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut id))?;
+        let len = (0..).take_while(|&i| *id.add(i) != 0).count();
+        let name = String::from_utf16_lossy(std::slice::from_raw_parts(id, len));
+        LocalFree(id.cast());
+        // Only this user, and nothing from the folder.
+        let rule: Vec<u16> = format!("D:P(A;;FA;;;{name})").encode_utf16().chain([0]).collect();
+        let mut descriptor = std::ptr::null_mut();
+        let none = std::ptr::null_mut();
+        done(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            rule.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            none,
+        ))?;
+        let rules = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let none = std::ptr::null_mut();
+        let file = CreateFileW(wide.as_ptr(), GENERIC_WRITE, 0, &rules, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, none);
+        let failed = (file == INVALID_HANDLE_VALUE).then(Error::last_os_error);
+        LocalFree(descriptor);
+        match failed {
+            Some(e) => Err(e),
+            None => std::fs::File::from_raw_handle(file).write_all(bytes),
+        }
+    }
+}
+
+fn forget(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Keeps the computer from falling asleep on its own. The screen may still turn off.
+pub struct Awake {
+    #[cfg(windows)]
+    _end: std::sync::mpsc::Sender<()>,
+    #[cfg(not(windows))]
+    helper: Option<std::process::Child>,
+}
+
+impl Awake {
+    #[cfg(windows)]
+    pub fn new() -> Self {
+        use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        // It counts for as long as the thread that asked is there.
+        std::thread::spawn(move || {
+            unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+            let _ = ended.recv();
+            unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+        });
+        Self { _end: end }
+    }
+
+    #[cfg(not(windows))]
+    pub fn new() -> Self {
+        // Both end by themselves when we do.
+        let us = std::process::id().to_string();
+        let mut command;
+        if cfg!(target_os = "macos") {
+            command = std::process::Command::new("caffeinate");
+            command.args(["-i", "-w", &us]);
+        } else {
+            command = std::process::Command::new("systemd-inhibit");
+            let wait = ["tail", "--pid", &us, "-f", "/dev/null"];
+            command.args(["--what=idle:sleep", "--who=ffs", "--why=Phones may connect", "--mode=block"]).args(wait);
+        }
+        let none = std::process::Stdio::null;
+        let helper = command.stdin(none()).stdout(none()).stderr(none()).spawn();
+        Self { helper: helper.inspect_err(|e| eprintln!("ffs: the computer may fall asleep: {e}")).ok() }
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for Awake {
+    fn drop(&mut self) {
+        if let Some(mut helper) = self.helper.take() {
+            let _ = helper.kill();
+            let _ = helper.wait();
+        }
+    }
+}
+
+/// Starts ffs without a window.
+pub fn start_in_background() -> std::io::Result<()> {
+    let mut ffs = std::process::Command::new(std::env::current_exe()?);
+    let none = std::process::Stdio::null;
+    ffs.arg("--background").stdin(none()).stdout(none()).stderr(none()).spawn().map(drop)
+}
+
+/// Whether ffs starts when the user signs in.
+pub fn start_at_sign_in(on: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = exe.to_string_lossy();
+    // Another ffs, for a test, does not touch the usual one.
+    let name = format!("ffs{}", std::env::var("FFS_INSTANCE").unwrap_or_default());
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (key, name) = (wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), wide(&name));
+        // SAFETY: the strings end with a zero and live until the calls return.
+        let done = unsafe {
+            if on {
+                let command = wide(&format!("\"{exe}\" --sign-in"));
+                let size = size_of_val(&command[..]) as u32;
+                RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, command.as_ptr().cast(), size)
+            } else {
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr())
+            }
+        };
+        match done {
+            ERROR_SUCCESS => Ok(()),
+            ERROR_FILE_NOT_FOUND if !on => Ok(()),
+            code => Err(std::io::Error::from_raw_os_error(code as i32).to_string()),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let (folder, text) = if cfg!(target_os = "macos") {
+            let exe = exe.replace('&', "&amp;").replace('<', "&lt;");
+            let text = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Label</key>\
+                 <string>{name}</string><key>ProgramArguments</key><array><string>{exe}</string>\
+                 <string>--sign-in</string></array><key>RunAtLoad</key><true/></dict></plist>\n"
+            );
+            (dirs::home_dir().map(|home| home.join("Library/LaunchAgents").join(format!("{name}.plist"))), text)
+        } else {
+            let text = format!("[Desktop Entry]\nType=Application\nName=ffs\nExec=\"{exe}\" --sign-in\n");
+            (dirs::config_dir().map(|config| config.join("autostart").join(format!("{name}.desktop"))), text)
+        };
+        let file = folder.ok_or("There is no folder for that.")?;
+        let write = || {
+            if !on {
+                return forget(&file);
+            }
+            std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
+            std::fs::write(&file, text)
+        };
+        write().map_err(|e| format!("{}: {e}", file.display()))
+    }
+}
+
 // Hiding a visible window blocks for 1s on Windows 11, minimizing it first does not.
 pub fn hide(window: &winit::window::Window) {
     #[cfg(windows)]
@@ -197,5 +396,19 @@ mod tests {
     fn env_has_path() {
         let env = super::current_env();
         assert!(env.iter().any(|(k, v)| k.eq_ignore_ascii_case("path") && v.contains('\\')));
+    }
+
+    #[test]
+    fn a_private_file_has_one_reader() {
+        let file = std::env::temp_dir().join(format!("ffs-private-{}", std::process::id()));
+        for text in ["first", "second"] {
+            super::write_private(&file, text.as_bytes()).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+        let rules = std::process::Command::new("icacls").arg(&file).output().unwrap();
+        let rules = String::from_utf8_lossy(&rules.stdout).into_owned();
+        assert_eq!(rules.matches(":(").count(), 1, "{rules}");
+        assert!(rules.contains(&std::env::var("USERNAME").unwrap()) && rules.contains(":(F)"), "{rules}");
+        std::fs::remove_file(file).unwrap();
     }
 }

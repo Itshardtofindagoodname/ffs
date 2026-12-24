@@ -107,6 +107,9 @@ impl Tabs {
     }
 }
 
+/// Two rows of three.
+pub const PINS: usize = 6;
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -118,11 +121,16 @@ pub struct Config {
     pub prewarm: bool,
     pub notifications: bool,
     pub updates: bool,
+    /// Phones may connect.
+    pub remote: bool,
+    pub sign_in: bool,
     pub shell_integration: bool,
     pub cursor_blink: bool,
     pub opacity: u8,
     pub blur: bool,
     pub suggestions: Suggestions,
+    /// Folders with a tab that is always there.
+    pub pins: Vec<String>,
     pub cursor: Cursor,
     pub tabs: Tabs,
     pub recording: Recording,
@@ -171,11 +179,14 @@ impl Default for Config {
             prewarm: true,
             notifications: true,
             updates: true,
+            remote: false,
+            sign_in: false,
             shell_integration: true,
             cursor_blink: true,
             opacity: 100,
             blur: false,
             suggestions: Suggestions::Ghost,
+            pins: Vec::new(),
             cursor: Cursor::default(),
             tabs: Tabs::default(),
             recording: Recording::default(),
@@ -251,6 +262,9 @@ impl Config {
             if !(min..=max).contains(&value) {
                 return Err(format!("ffs.toml: {name} must be from {min} to {max}"));
             }
+        }
+        if config.pins.len() > PINS {
+            return Err(format!("ffs.toml: there is room for {PINS} pins, not {}", config.pins.len()));
         }
         let moves = &config.animations;
         for (name, style, allowed) in [
@@ -342,6 +356,7 @@ mod tests {
             ("[font]\nsize = nan", "font.size"),
             ("theme = ", "line 1"),
             ("opacity = 5", "opacity"),
+            ("pins = [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\"]", "room for 6"),
             ("[animations]\ntyping = \"wipe\"", "animations.typing must be one of glitch, blink"),
             ("[animations]\ntyping = \"nope\"", "line 2"),
             ("[wallpaper]\nstyle = \"ascii-art\"", "line 2"),

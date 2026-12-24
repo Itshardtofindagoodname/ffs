@@ -16,6 +16,8 @@ pub enum Request {
     /// Close the preview next to this shell.
     Hide(u64),
     Update(String),
+    /// What comes after `ffs remote`. It is answered with text.
+    Remote(String),
     Quit,
 }
 
@@ -29,6 +31,7 @@ impl Request {
             }
             Request::Hide(session) => format!("hide {session}\n"),
             Request::Update(version) => format!("update {version}\n"),
+            Request::Remote(words) => format!("remote {}\n", Some(words).filter(|w| !w.contains('\n'))?),
             Request::Quit => "quit\n".into(),
         })
     }
@@ -44,6 +47,7 @@ impl Request {
             }
             Some(("hide", session)) => Some(Request::Hide(session.parse().ok()?)),
             Some(("update", version)) => Some(Request::Update(version.into())),
+            Some(("remote", words)) => Some(Request::Remote(words.into())),
             _ => (line == "quit").then_some(Request::Quit),
         }
     }
@@ -79,7 +83,30 @@ pub fn send(request: &Request) -> bool {
     deliver().unwrap_or(false)
 }
 
-pub fn serve(on_request: impl Fn(Request) + Send + 'static) -> io::Result<()> {
+pub fn running() -> bool {
+    ask(&Request::Remote(String::new())).is_some()
+}
+
+/// Sends a request that has an answer. None if ffs is not running.
+pub fn ask(request: &Request) -> Option<String> {
+    let line = request.to_line()?;
+    let deliver = || -> io::Result<String> {
+        let mut stream = Stream::connect(address()?.to_fs_name::<GenericFilePath>()?)?;
+        stream.write_all(line.as_bytes())?;
+        let mut answer = String::new();
+        match stream.read_to_string(&mut answer) {
+            // Windows says it like this when the other side has closed the pipe.
+            Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e),
+            _ => Ok(answer),
+        }
+    };
+    deliver().ok()
+}
+
+pub fn serve(
+    on_request: impl Fn(Request) + Send + 'static,
+    answer: impl Fn(&str) -> String + Send + 'static,
+) -> io::Result<()> {
     let address = address()?;
     #[cfg(unix)]
     let _ = std::fs::remove_file(&address);
@@ -91,7 +118,12 @@ pub fn serve(on_request: impl Fn(Request) + Send + 'static) -> io::Result<()> {
             if reader.read_line(&mut line).is_ok()
                 && let Some(request) = Request::parse(&line)
             {
-                let _ = reader.into_inner().into_inner().write_all(b"ok\n");
+                let mut stream = reader.into_inner().into_inner();
+                if let Request::Remote(words) = &request {
+                    let _ = stream.write_all(answer(words).as_bytes());
+                    continue;
+                }
+                let _ = stream.write_all(b"ok\n");
                 on_request(request);
             }
         }
@@ -110,6 +142,7 @@ mod tests {
             Request::Show { session: 7, tab: true, target: "C:/my notes/a b.md:12".into() },
             Request::Hide(3),
             Request::Update("1.2.3".into()),
+            Request::Remote("remove My phone".into()),
             Request::Quit,
         ] {
             assert_eq!(Request::parse(&r.to_line().unwrap()), Some(r));

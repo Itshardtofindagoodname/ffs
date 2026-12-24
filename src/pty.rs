@@ -14,6 +14,7 @@ use alacritty_terminal::vte::ansi::Processor;
 use polling::{Event as PollEvent, Events, PollMode, Poller};
 
 use crate::marks::{Mark, Piece, Scanner};
+use crate::remote::stream::Tap;
 
 const TURN: usize = 64 * 1024;
 
@@ -37,6 +38,7 @@ pub struct Pipes {
     pub signal: std::fs::File,
 }
 
+#[derive(Clone)]
 pub struct Handle {
     tx: Sender<Msg>,
     poller: Arc<Poller>,
@@ -52,6 +54,7 @@ impl Handle {
 pub fn spawn<T: EventListener + Send + 'static>(
     source: Source,
     term: Arc<FairMutex<Term<T>>>,
+    tap: Arc<Tap>,
     listener: T,
     on_mark: impl FnMut(Mark, &mut Term<T>) + Send + 'static,
     after_turn: impl FnMut() + Send + 'static,
@@ -64,11 +67,11 @@ pub fn spawn<T: EventListener + Send + 'static>(
         Source::Shell(pty) => pty,
         #[cfg(windows)]
         Source::Guest(pipes) => {
-            serve_guest(pipes, rx, term, listener, on_mark, after_turn)?;
+            serve_guest(pipes, rx, term, tap, listener, on_mark, after_turn)?;
             return Ok(handle);
         }
     };
-    let mut shell = Loop { pty, term, listener, poller, rx, unsent: VecDeque::new(), on_mark, after_turn };
+    let mut shell = Loop { pty, term, tap, listener, poller, rx, unsent: VecDeque::new(), on_mark, after_turn };
     std::thread::Builder::new().name("shell".into()).spawn(move || {
         if let Err(e) = shell.run() {
             eprintln!("ffs: lost a shell: {e}");
@@ -83,6 +86,7 @@ fn serve_guest<T: EventListener + Send + 'static>(
     mut pipes: Pipes,
     rx: Receiver<Msg>,
     term: Arc<FairMutex<Term<T>>>,
+    tap: Arc<Tap>,
     listener: T,
     mut on_mark: impl FnMut(Mark, &mut Term<T>) + Send + 'static,
     mut after_turn: impl FnMut() + Send + 'static,
@@ -94,7 +98,10 @@ fn serve_guest<T: EventListener + Send + 'static>(
         while let Ok(len @ 1..) = pipes.output.read(&mut buffer) {
             let mut term = term.lock();
             scanner.feed(&buffer[..len], |piece| match piece {
-                Piece::Text(text) => parser.advance(&mut *term, text),
+                Piece::Text(text) => {
+                    parser.advance(&mut *term, text);
+                    tap.text(text, parser.sync_timeout().sync_timeout().is_some());
+                }
                 Piece::Mark(mark) => on_mark(mark, &mut term),
             });
             drop(term);
@@ -128,6 +135,7 @@ fn resize_signal(size: WindowSize) -> Vec<u8> {
 struct Loop<T: EventListener, M, A> {
     pty: Pty,
     term: Arc<FairMutex<Term<T>>>,
+    tap: Arc<Tap>,
     listener: T,
     poller: Arc<Poller>,
     rx: Receiver<Msg>,
@@ -159,7 +167,10 @@ impl<T: EventListener, M: FnMut(Mark, &mut Term<T>), A: FnMut()> Loop<T, M, A> {
                 _ => {}
             }
             if held_until.is_some_and(|at| at <= Instant::now()) {
-                parser.stop_sync(&mut *self.term.lock());
+                let mut term = self.term.lock();
+                parser.stop_sync(&mut *term);
+                self.tap.released();
+                drop(term);
                 self.listener.send_event(Event::Wakeup);
             }
 
@@ -205,7 +216,10 @@ impl<T: EventListener, M: FnMut(Mark, &mut Term<T>), A: FnMut()> Loop<T, M, A> {
         }
         let mut term = self.term.lock();
         scanner.feed(&buffer[..len], |piece| match piece {
-            Piece::Text(text) => parser.advance(&mut *term, text),
+            Piece::Text(text) => {
+                parser.advance(&mut *term, text);
+                self.tap.text(text, parser.sync_timeout().sync_timeout().is_some());
+            }
             Piece::Mark(mark) => (self.on_mark)(mark, &mut term),
         });
         drop(term);
@@ -254,7 +268,7 @@ mod tests {
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
         let pty = tty::new(&options, window, 0).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
-        let handle = spawn(Source::Shell(pty), term.clone(), VoidListener, |_, _| {}, || {}).unwrap();
+        let handle = spawn(Source::Shell(pty), term.clone(), Arc::default(), VoidListener, |_, _| {}, || {}).unwrap();
 
         let screen = || term.lock().bounds_to_string(Point::new(Line(0), Column(0)), Point::new(Line(23), Column(79)));
         let start = Instant::now();

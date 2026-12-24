@@ -90,7 +90,7 @@ pub struct Preview {
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
-fn extension(path: &Path) -> String {
+pub fn extension(path: &Path) -> String {
     path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 

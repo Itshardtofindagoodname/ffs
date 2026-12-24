@@ -29,6 +29,8 @@ pub enum Command {
     Palette,
     Settings,
     Sidebar,
+    /// Pins the tab in use, or takes its pin away.
+    Pin,
     Suggest,
     Record,
     Copy,
@@ -54,7 +56,7 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 24] = [
+const LISTED: [Listed; 25] = [
     listed(icon::ADD, "New tab", "new-tab", "T", Command::NewTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
     listed(icon::WINDOW, "New window", "new-window", "N", Command::NewWindow),
@@ -68,6 +70,7 @@ const LISTED: [Listed; 24] = [
     listed(icon::CLOSE, "Close pane, preview or tab", "close", "W", Command::Close),
     listed(icon::SETTINGS, "Settings", "settings", ",", Command::Settings),
     listed(icon::SIDEBAR, "Open or close the sidebar", "sidebar", "B", Command::Sidebar),
+    listed(icon::PIN, "Pin this tab, or unpin it", "pin", "I", Command::Pin),
     listed(icon::SEARCH, "Suggest commands and files", "suggest", "Space", Command::Suggest),
     listed(icon::WINDOW, "Start or stop recording", "record", "M", Command::Record),
     listed(icon::COPY, "Copy output of command", "copy-output", "O", Command::CopyOutput),
@@ -236,7 +239,7 @@ mod tests {
             assert!(shortcut(&Key::Named(NamedKey::ArrowUp), ctrl_shift, &Keys::new()).is_none());
             assert!(matches!(shortcut(&key("="), ModifiersState::CONTROL, &Keys::new()), Some(Command::Zoom(1.0))));
         }
-        for c in ["c", "t", "w", "n", "r", "k", "d", "e", "o", "j", "s", "z", "f", "l", "p", "y", "b"] {
+        for c in ["c", "t", "w", "n", "r", "k", "d", "e", "o", "j", "s", "z", "f", "l", "p", "y", "b", "i"] {
             assert!(shortcut(&key(c), ModifiersState::CONTROL, &Keys::new()).is_none(), "Ctrl+{c}");
             assert!(shortcut(&key(c), ModifiersState::empty(), &Keys::new()).is_none(), "{c}");
         }

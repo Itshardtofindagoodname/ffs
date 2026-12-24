@@ -18,6 +18,7 @@ use crate::config::{Config, TabLabel};
 use crate::font::Cell;
 use crate::marks::Mark;
 use crate::pty::{self, Msg};
+use crate::remote::stream::Tap;
 use crate::shell::{self, Launch};
 
 #[derive(Debug)]
@@ -71,8 +72,10 @@ impl Dimensions for GridSize {
 pub struct Session {
     pub id: u64,
     pub term: Arc<FairMutex<Term<Listener>>>,
+    /// For phones that watch it.
+    pub tap: Arc<Tap>,
     blocks: Arc<Mutex<Blocks>>,
-    pty: pty::Handle,
+    pub pty: pty::Handle,
     pub shell: String,
     pub marked: bool,
     pub title: String,
@@ -196,11 +199,13 @@ impl Session {
                 send_prompt(ShellEvent::Prompt { folder, branch });
             }
         };
-        let pty = pty::spawn(source, term.clone(), listener, on_mark, after_turn)
+        let tap = Arc::new(Tap::default());
+        let pty = pty::spawn(source, term.clone(), tap.clone(), listener, on_mark, after_turn)
             .map_err(|e| format!("Could not read from {name}: {e}"))?;
         Ok(Self {
             id,
             term,
+            tap,
             blocks,
             pty,
             shell: name,
@@ -228,6 +233,7 @@ impl Session {
             term.resize(size);
         }
         self.blocks().keep(&mut term);
+        self.tap.resized();
         drop(term);
         self.pty.send(Msg::Resize(size.window_size(cell)));
     }
@@ -252,7 +258,7 @@ impl Session {
         }
     }
 
-    fn folder_name(&self) -> Option<String> {
+    pub fn folder_name(&self) -> Option<String> {
         let folder = self.folder.as_ref()?;
         let name = match folder.file_name() {
             _ if Some(folder) == dirs::home_dir().as_ref() => "~".into(),
@@ -285,6 +291,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.pty.send(Msg::Stop);
+        self.tap.close();
     }
 }
 
@@ -399,7 +406,7 @@ mod tests {
             lock(&marked).apply(&mark, term);
         };
         let source = pty::Source::Shell(tty::new(&options, cell(wide), 0).unwrap());
-        let shell = pty::spawn(source, term.clone(), VoidListener, on_mark, || {}).unwrap();
+        let shell = pty::spawn(source, term.clone(), Arc::default(), VoidListener, on_mark, || {}).unwrap();
         let wait = |what: &dyn Fn() -> bool| {
             let start = std::time::Instant::now();
             while !what() && start.elapsed() < Duration::from_secs(30) {
