@@ -51,6 +51,9 @@ What it does differently:
   in a box at the bottom, with suggestions from what you ran before.
 - **Previews next to the shell.** Ctrl+click a file or a web address in the output and it opens beside the shell:
   Markdown, source code, pictures, PDFs, web pages, folders.
+- **Your sessions on your phone.** With [ffs remote](#ffs-remote-your-sessions-on-an-android-phone), an Android phone
+  in the same Wi-Fi shows and controls the live sessions of your computer, its files and its localhost pages. No
+  account, no server in between.
 - **It records itself.** Ctrl+Shift+M makes a GIF or MP4 straight from the GPU, without a screen recorder, other
   windows or notifications.
 - **It starts fast.** On the computer it was built on, a cold start shows a window in about 270 ms and a new window
@@ -100,6 +103,7 @@ You can also download the files yourself from the
 | `ffs-<version>-linux-x86_64.deb` | Debian, Ubuntu and others with apt |
 | `ffs-<version>-linux-x86_64.AppImage` | any Linux, run it as it is |
 | `ffs-<version>-linux-x86_64.tar.gz` | any Linux: the program, its `.desktop` file and icon |
+| `ffs-remote-<version>.apk` | an Android phone, 10 or newer, see [ffs remote](#ffs-remote-your-sessions-on-an-android-phone) |
 | `SHA256SUMS` | the checksums of all of the above |
 
 They are not signed yet, so a browser download gets a warning. On Windows choose "More info", then "Run anyway". On
@@ -134,15 +138,25 @@ cargo test
 test/smoke.sh target/release/ffs     # opens a real window, waits for a prompt, changes a setting, quits
 ```
 
+The Android app is in `android/` and needs JDK 17 and the Android SDK. Its web pages are in `assets/remote`, inside
+of ffs itself:
+
+```
+cd android
+./gradlew assembleDebug              # app/build/outputs/apk/debug/app-debug.apk
+```
+
 The packages come from `packaging/windows/ffs.iss` (Inno Setup), `packaging/macos/package.sh` and
 `packaging/linux/package.sh`. A tag `v*` builds and tests all of them on GitHub Actions and makes a draft release.
+The app of a release is signed with the key in the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep that key: phones only take updates that are signed with it.
 
 `FFS_TRACE=1` prints timings, `FFS_INSTANCE=name` runs a second ffs next to yours, `FFS_CONFIG=path` uses another
 settings file.
 
 ## 3. What it installs
 
-Nothing runs at login, and nothing is installed for other users.
+Nothing runs at login unless you turn on `ffs sign-in`, and nothing is installed for other users.
 
 **Windows** (setup.exe)
 
@@ -200,6 +214,10 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs default-terminal on` | open console programs and scripts in ffs, Windows 11 |
 | `ffs add <url or zip>` | install a pack of themes and effects |
 | `ffs packs`, `ffs remove <pack>` | list and remove packs |
+| `ffs remote on`, `ffs remote off` | let phones connect, or stop it and disconnect them, see [ffs remote](#ffs-remote-your-sessions-on-an-android-phone) |
+| `ffs remote` | whether it is on, and the paired phones |
+| `ffs remote pair` | a new code to pair a phone with |
+| `ffs remote remove <phone>` | a phone that may no longer connect |
 | `ffs update` | install the newest ffs |
 | `ffs why-slow` | find the slow lines in your shell profile |
 
@@ -218,6 +236,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+T, Ctrl+Shift+N | new tab, new window |
 | Ctrl+Shift+Y, or the arrow next to + | new tab with another shell |
 | Ctrl+Tab, Ctrl+Shift+Tab | next tab, previous tab |
+| Ctrl+Shift+I | pin the folder of this tab, or unpin it |
 | Ctrl+Shift+W | close the pane, preview or tab |
 | Ctrl+Shift+D, Ctrl+Shift+S | split to the right, split down |
 | Ctrl+Shift+J, Ctrl+Shift+Z | next pane, show only this pane (and all again) |
@@ -377,6 +396,64 @@ mark shows where they will go, and Esc cancels.
 A tab brings all its panes with it and they stay a group. So put B below A, then drag C to the right edge: A and B
 share the left side, C has the right one.
 
+#### Pinned folders
+
+Folders you go to often can stay above the tabs, up to six of them, three in a row. A click goes to the tab of that
+folder, or opens one. Pin the folder of a tab with the pin that appears when the mouse is over it, with Ctrl+Shift+I
+or from the command palette. The Tabs page of the settings shows all six places: click a place to choose its folder,
+the x takes it away. In `ffs.toml` they are `pins`.
+
+### ffs remote, your sessions on an Android phone
+
+The app shows the live sessions of your computer on your phone, in the same Wi-Fi: watch an agent, answer it, start
+another one, browse folders, open photos, PDFs, videos and documents, and look at pages on `localhost`. There is no
+account and no server, the phone talks to your computer directly, also while the internet is down.
+
+1. Install `ffs-remote-<version>.apk` from the
+   [latest release](https://github.com/Itshardtofindagoodname/ffs/releases/latest) on the phone. Android asks whether
+   your browser may install apps.
+2. On the computer, run `ffs remote on`, or turn on "Let phones connect" in the settings, under Phone. If Windows
+   asks whether ffs may use the network, allow it.
+3. In the app, tap "Pair a computer" and scan the code. It works once and for five minutes.
+4. ffs asks whether the phone may connect. Compare the number with the one on the phone and choose Allow.
+
+After that the phone finds the computer by itself, also when its address changes.
+
+> **A paired phone can do anything on the computer that you can.** It types in your shells, starts programs and reads
+> your files. Only pair your own phone, and run `ffs remote remove <phone>` when you lose it.
+
+| | |
+|---|---|
+| Sessions | every tab and pane, with its folder and whether something runs. A pinned folder is one tap away in "New session" |
+| Terminal | Esc, Tab, Ctrl, arrows, Enter and paste above the keyboard. Drag to scroll, hold to select and copy, two fingers for the size of the text |
+| Files | photos, Markdown, text, source code, PDF, video and HTML. Word files and others go to an app on the phone |
+| Localhost | a port of the computer, opened on the phone at the same number, with live reload. Only the ports you open, until you close them. While one is open, other apps on the phone can reach it too |
+| `ffs show` | what an agent or a script shows in a session is offered on the phone as well, if that session is open there |
+
+A session has one size. While the phone uses it, it has the size of the phone; type at the computer and it is yours
+again. Leaving the app or losing the Wi-Fi never ends a session.
+
+**The computer has to be awake.** While remote access is on, ffs keeps it from falling asleep on its own and stays in
+the background when you close its windows. Closing the lid, choosing Sleep or shutting down still ends the
+connection. `ffs sign-in on` starts ffs in the background when you sign in, so the phone finds it after a restart.
+
+**If the phone does not find it:**
+
+- Both have to be in the same network. Guest networks and those of offices and hotels often keep devices apart; then
+  only another network helps, for example the hotspot of the phone.
+- Windows asks once whether ffs may use the network. If you said no, allow ffs in Windows Security, Firewall &
+  network protection, Allow an app through firewall.
+- Some networks block only the search. Tap the three dots next to the computer in the app and type its address, which
+  `ffs remote` shows.
+
+**How it works.** It is off by default, and then no port is open. When it is on, ffs listens on port 47333, or the
+next free one, and announces itself with mDNS. Every connection is TLS 1.3 with a certificate on both sides: the code
+you scan holds the fingerprint of the computer's certificate, and the phone keeps its own key in the Android Keystore.
+Neither side accepts any other, so an address or a name proves nothing. A phone that is not paired can only ask to be,
+with a code, and five wrong ones make the code useless. The key of the computer is in the `remote` folder next to
+`history.txt`, readable only by you. The app shows pages that ffs serves; the names, files and output in them are
+handled as text, and an HTML file runs in a sandbox of its own.
+
 ### Search
 
 ![A search for "iss" in the output of a server, three matches](docs/images/search.png)
@@ -513,6 +590,9 @@ background = true        # stay in the background for a fast next window
 prewarm = true           # keep a shell ready for the next tab
 notifications = true
 updates = true
+remote = false           # let paired phones connect
+sign_in = false          # start in the background when you sign in
+pins = []                # up to 6 folders above the tabs, like ["~/code/ffs", "~/Documents"]
 shell_integration = true
 suggestions = "ghost"    # keycap, off
 cursor_blink = true
@@ -653,4 +733,8 @@ Corrections are welcome as issues.
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Themes come from [aniterm](https://github.com/Itshardtofindagoodname/aniterm) and belong to their
-authors. Font licenses are in `assets/fonts`. `vendor/wgpu-hal` is wgpu-hal (MIT or Apache-2.0) with one line changed.
+authors. Font licenses are in `assets/fonts`.
+The phone's pages use [xterm.js](https://github.com/xtermjs/xterm.js) (MIT) and [pdf.js](https://github.com/mozilla/pdf.js)
+(Apache-2.0), with their licenses in `assets/remote/vendor`. The app uses
+[ZXing](https://github.com/zxing/zxing) and its [Android library](https://github.com/journeyapps/zxing-android-embedded)
+and AndroidX, all Apache-2.0. `vendor/wgpu-hal` is wgpu-hal (MIT or Apache-2.0) with one line changed.
