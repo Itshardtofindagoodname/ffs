@@ -1749,6 +1749,8 @@ impl App {
             }
             Ask::Approve(newcomer) => {
                 self.newcomers.push(newcomer);
+                // The code is used up.
+                self.windows.values_mut().filter_map(|w| w.panel.as_mut()).for_each(Panel::forget_phones);
                 if self.windows.is_empty() {
                     let home = dirs::home_dir().unwrap_or_default();
                     self.open_window(event_loop, &home, platform::current_env());

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The colors of ffs-light. -->
+<resources>
+    <color name="bg">#F8F7F4</color>
+    <color name="fg">#1F1E1C</color>
+    <color name="dim">#686660</color>
+    <color name="desk">#E7E5E0</color>
+    <color name="line">#DDDAD3</color>
+    <color name="field">#FFFFFF</color>
+    <color name="veil">#0E1F1E1C</color>
+    <color name="on">#F8F7F4</color>
+    <color name="green">#3C6E2F</color>
+    <color name="red">#B23428</color>
+    <color name="icon">#141413</color>
+</resources>

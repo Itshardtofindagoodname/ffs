@@ -57,6 +57,7 @@ const FILES: &[(&str, &str, &[u8])] = ours![
     "/fonts/semibold.ttf" "font/ttf" "fonts/InstrumentSans-SemiBold.ttf",
     "/fonts/mono.ttf" "font/ttf" "fonts/SplineSansMono-Regular.ttf",
     "/fonts/mono-bold.ttf" "font/ttf" "fonts/SplineSansMono-SemiBold.ttf",
+    "/fonts/boxes.ttf" "font/ttf" "fonts/more/JetBrainsMono-Regular.ttf",
     "/fonts/symbols.ttf" "font/ttf" "fonts/SymbolsNerdFontMono-Regular.ttf",
 ];
 
@@ -343,7 +344,11 @@ fn sessions(remote: &Remote) -> Result<Value, String> {
     let (reply, answer) = sync_channel(1);
     (remote.ask)(Ask::Sessions(reply));
     let all = answer.recv_timeout(ANSWER).map_err(|_| "ffs does not answer.")?;
-    let show = |path: &Path| path.to_string_lossy().into_owned();
+    // Shells do not agree on the slash.
+    let show = |path: &Path| match cfg!(windows) {
+        true => path.to_string_lossy().replace('/', "\\"),
+        false => path.to_string_lossy().into_owned(),
+    };
     let all = all.iter().map(|s| {
         json!({
             "id": s.id, "name": s.name, "shell": s.shell, "folder": s.folder.as_deref().map(show),

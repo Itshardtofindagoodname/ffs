@@ -506,3 +506,8 @@ fn a_phone_that_stops_reading_does_not_slow_the_shell() {
     // One that comes afterwards sees the end.
     Screen::open(&phone).until(&echo("watched").1);
 }
+
+#[test]
+fn both_sides_show_the_same_digits() {
+    assert_eq!(check(&[1; 32], &[2; 32]), "722 575");
+}
