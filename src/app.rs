@@ -31,6 +31,7 @@ use crate::motion::Motions;
 use crate::panes::{self, Bar, Spot, Tree};
 use crate::preview::{self, Preview};
 use crate::record::{self, Recorder};
+use crate::remote::peer::Peer;
 use crate::remote::{self, Ask, Info, Newcomer, Wire};
 use crate::resident::Request;
 use crate::search::Search;
@@ -137,6 +138,8 @@ struct Pane {
     grid: GridSize,
     /// The phone that uses it, and sets its size.
     phone: Option<Phone>,
+    /// Other computers that work in it too. The size has to fit all of them.
+    guests: Vec<Phone>,
     /// Output and input have frames of their own, unless a full-screen program runs.
     boxed: bool,
     /// Where the cursor was in the last frame.
@@ -165,6 +168,8 @@ struct Palette {
     links: Option<Vec<Target>>,
     /// Lists the shells.
     shells: bool,
+    /// Lists the sessions of another computer.
+    peers: Option<Vec<Peer>>,
 }
 
 struct Suggest {
@@ -340,7 +345,13 @@ impl Win {
             for (i, area) in tab.places(area).panes {
                 let pane = &mut tab.panes[i];
                 let (at, grid) = self.place(config, area, pane.boxed);
-                let grid = pane.phone.as_ref().map_or(grid, |phone| phone.size);
+                let grid = match &pane.phone {
+                    Some(phone) => phone.size,
+                    None => pane.guests.iter().fold(grid, |grid, guest| GridSize {
+                        cols: grid.cols.min(guest.size.cols),
+                        lines: grid.lines.min(guest.size.lines),
+                    }),
+                };
                 (pane.area, pane.at) = (area, at);
                 if changed || grid != pane.grid {
                     pane.grid = grid;
@@ -621,8 +632,9 @@ impl Win {
         let (x, y) = ((self.mouse.x as f32 - pane.at.0) / self.cell.w, self.mouse.y as f32 - pane.at.1);
         let row = *pane.rows.iter().rev().find(|r| r.y <= y).or(pane.rows.first())?;
         let x = (x - row.shift as f32).max(row.skip as f32);
-        let side = if x.fract() < 0.5 && (x as usize) < pane.grid.cols { Side::Left } else { Side::Right };
-        Some((row, (x as usize).min(pane.grid.cols - 1), side))
+        let cols = pane.session.grid().cols;
+        let side = if x.fract() < 0.5 && (x as usize) < cols { Side::Left } else { Side::Right };
+        Some((row, (x as usize).min(cols - 1), side))
     }
 
     fn link_at_mouse(&self) -> Option<Link> {
@@ -634,7 +646,9 @@ impl Win {
         if y < 0.0 || y >= self.cell.h {
             return None;
         }
-        links::at(&pane.session.term.lock(), Point::new(row.line, Column(column)), pane.session.folder.as_deref())
+        let at = Point::new(row.line, Column(column));
+        let link = links::at(&pane.session.term.lock(), at, pane.session.folder.as_deref());
+        link.filter(|link| !(pane.session.peer && matches!(link.target, Target::File(..))))
     }
 
     fn update_icon(&mut self) {
@@ -693,8 +707,9 @@ impl Win {
     fn mouse_cell(&self) -> Option<(usize, usize, Side)> {
         let (row, column, side) = self.mouse_row()?;
         let pane = self.pane()?;
-        let line = row.line.0 + pane.session.term.lock().grid().display_offset() as i32;
-        Some((column, (line.max(0) as usize).min(pane.grid.lines - 1), side))
+        let term = pane.session.term.lock();
+        let line = row.line.0 + term.grid().display_offset() as i32;
+        Some((column, (line.max(0) as usize).min(term.screen_lines() - 1), side))
     }
 
     fn mouse_point(&self) -> Option<(Point, Side)> {
@@ -929,7 +944,7 @@ impl Win {
                     pane.rows.iter_mut().enumerate().for_each(|(i, row)| row.y = i as f32 * self.cell.h);
                     None
                 };
-                if pane.phone.is_some() {
+                if pane.phone.is_some() || pane.session.peer {
                     // What does not fit here is above, like everything that was scrolled away.
                     let end = pane.area[1] + pane.area[3] - pane.at.1 - self.cell.h;
                     let below = pane.rows.last().map_or(0.0, |r| r.y - end).max(0.0);
@@ -1052,6 +1067,7 @@ impl Win {
                     alert: pane.alert,
                     empty: boxes.filter(|_| empty).map(|b| b[0]),
                     phone: pane.phone.as_ref().map(|phone| phone.name.clone()),
+                    guests: pane.guests.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "),
                 });
             }
         }
@@ -1109,6 +1125,14 @@ impl Win {
                     let note = if usual { "default" } else { "" };
                     (icon, name, note.to_owned(), Command::NewTabWith(i))
                 })
+                .filter(|(_, name, ..)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
+                .collect();
+        }
+        if let Some(peers) = &palette.peers {
+            let query = palette.query.to_lowercase();
+            let all = peers.iter().enumerate();
+            return all
+                .map(|(i, p)| (ui::icon::LAPTOP, p.name.clone(), p.computer.name.clone(), Command::Join(i)))
                 .filter(|(_, name, ..)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
                 .collect();
         }
@@ -1336,6 +1360,7 @@ impl App {
                 at,
                 grid,
                 phone: None,
+                guests: Vec::new(),
                 boxed,
                 cursor: at,
                 moves: Moves::default(),
@@ -1737,17 +1762,34 @@ impl App {
                 });
                 let _ = reply.try_send(wire);
             }
-            Ask::Size { session, viewer, phone, size } => {
+            Ask::Size { session, viewer, phone, size, shared } => {
                 let Some((id, i, j)) = self.find(session) else { return };
                 let Some(win) = self.windows.get_mut(&id) else { return };
                 let pane = &mut win.tabs[i].panes[j];
+                let guests = pane.guests.len();
+                pane.guests.retain(|guest| guest.viewer != viewer);
                 match size {
+                    Some(size) if shared => pane.guests.push(Phone { viewer, name: phone, size }),
                     Some(size) => pane.phone = Some(Phone { viewer, name: phone, size }),
                     None if pane.phone.as_ref().is_some_and(|p| p.viewer == viewer) => pane.phone = None,
+                    None if pane.guests.len() < guests => {}
                     None => return,
                 }
                 win.layout(&self.config, &self.fonts);
             }
+            Ask::Join(peer) => self.join(event_loop, peer),
+            Ask::Choose(mut peers) => {
+                if peers.len() < 2 {
+                    return match peers.pop() {
+                        Some(peer) => self.join(event_loop, peer),
+                        None => self.say("The other computer has no open session."),
+                    };
+                }
+                let Some(win) = self.windows.values_mut().max_by_key(|w| w.typed) else { return };
+                win.palette = Some(Palette { peers: Some(peers), ..Palette::default() });
+                win.window.request_redraw();
+            }
+            Ask::Say(text) => self.say(&text),
             Ask::Approve(newcomer) => {
                 self.newcomers.push(newcomer);
                 // The code is used up.
@@ -1758,7 +1800,7 @@ impl App {
                 }
                 self.show_newcomer();
                 if !self.windows.values().any(|w| w.focused) {
-                    platform::notify("A phone wants to connect", "Open ffs to allow it or to refuse.");
+                    platform::notify("A device wants to connect", "Open ffs to allow it or to refuse.");
                     let ask = Some(UserAttentionType::Critical);
                     self.windows.values().for_each(|w| w.window.request_user_attention(ask));
                 }
@@ -1782,6 +1824,21 @@ impl App {
                 win.panel = Some(panel);
                 win.window.request_redraw();
             }
+        }
+    }
+
+    /// Opens a session of another computer in a tab.
+    fn join(&mut self, event_loop: &ActiveEventLoop, peer: Peer) {
+        if self.windows.is_empty() {
+            self.open_window(event_loop, &dirs::home_dir().unwrap_or_default(), platform::current_env());
+        }
+        let Some((&id, win)) = self.windows.iter().max_by_key(|(_, w)| w.typed) else { return };
+        let (area, cell) = (win.area(), win.cell);
+        let grid = win.place(&self.config, area, false).1;
+        self.next_session += 1;
+        let session = Session::join(self.next_session, &self.config, grid, cell, self.proxy.clone(), peer);
+        if let Some(pane) = self.new_pane(id, area, false, session) {
+            self.add_tab(id, Tab::new(Some(pane), None));
         }
     }
 
@@ -2025,7 +2082,9 @@ impl App {
             Command::Links => {
                 let Some(pane) = win.pane() else { return };
                 let lines: Vec<i32> = pane.rows.iter().map(|r| r.line.0).collect();
-                let links = links::all(&pane.session.term.lock(), &lines, pane.session.folder.as_deref());
+                let mut links = links::all(&pane.session.term.lock(), &lines, pane.session.folder.as_deref());
+                // Files with these names here are other files.
+                links.retain(|link| !(pane.session.peer && matches!(link, Target::File(..))));
                 if links.is_empty() {
                     return self.say("There is no link and no file on the screen.");
                 }
@@ -2033,7 +2092,7 @@ impl App {
                 win.window.request_redraw();
             }
             // Only the palette knows which one, see `choose`.
-            Command::Link(_) => {}
+            Command::Link(_) | Command::Join(_) => {}
             Command::MovePreview => self.move_preview(id),
             Command::Palette => {
                 win.palette = match win.palette {
@@ -2525,6 +2584,15 @@ impl App {
                 self.set_pins(&pins);
             }
             Some(SettingRow::Pair(..)) => {
+                if choice == Some(1) {
+                    if let Some((link, _)) = remote::get().and_then(|remote| remote.link()) {
+                        self.copy(link);
+                        self.say(
+                            "Copied. On the other computer, choose \"Paste its code\" in the settings, under Devices.",
+                        );
+                    }
+                    return;
+                }
                 if let Some(Err(e)) = remote::get().map(|remote| remote.new_code()) {
                     self.complain(&e);
                 }
@@ -2532,11 +2600,40 @@ impl App {
                     panel.forget_phones();
                 }
             }
-            Some(SettingRow::Phone(name, _)) => match remote::get().map(|remote| remote.remove(name)) {
-                Some(Ok(done)) => self.say(&done),
-                Some(Err(e)) => self.complain(&e),
-                None => {}
-            },
+            Some(SettingRow::Phone(device)) => {
+                let Some(remote) = remote::get() else { return };
+                let done = match choice {
+                    Some(1) => remote.remove(&device.name),
+                    _ => remote.allow_files(&device.name, !device.files),
+                };
+                match done {
+                    Ok(done) => self.say(&done),
+                    Err(e) => self.complain(&e),
+                }
+            }
+            Some(SettingRow::Computer(name)) => {
+                let Some(remote) = remote::get() else { return };
+                if choice != Some(1) {
+                    win_close_panel(self.windows.get_mut(&id));
+                    self.say(&format!("Asking {name} for its sessions..."));
+                    return remote.choose_peer(name.clone());
+                }
+                match remote::peer::forget(remote.folder(), name) {
+                    Ok(done) => self.say(&done),
+                    Err(e) => self.complain(&e),
+                }
+                self.windows.values_mut().filter_map(|w| w.panel.as_mut()).for_each(Panel::forget_phones);
+            }
+            Some(SettingRow::Join) => {
+                let link = self.clipboard().and_then(|c| c.get_text().ok()).unwrap_or_default();
+                if !link.trim().starts_with(remote::peer::LINK) {
+                    return self.complain("First copy the code on the other computer, in its settings under Devices.");
+                }
+                self.say("Asking the other computer...");
+                if let Some(remote) = remote::get() {
+                    remote.join(link);
+                }
+            }
             Some(SettingRow::Font(name, _)) => self.set("font", name, true),
             Some(SettingRow::AddFont) => self.choose_fonts(),
             Some(SettingRow::Shell(found, _)) => {
@@ -2666,6 +2763,11 @@ impl App {
                 let k = panel.column + PINS;
                 self.choose_setting(id, selected, Some(k));
             }
+            Key::Named(NamedKey::Delete)
+                if matches!(rows.get(selected), Some(SettingRow::Phone(_) | SettingRow::Computer(_))) =>
+            {
+                self.choose_setting(id, selected, Some(1));
+            }
             _ => {}
         }
     }
@@ -2679,6 +2781,11 @@ impl App {
             Some(&(.., Command::Link(n))) => {
                 if let Some(target) = palette.links.and_then(|mut links| links.drain(..).nth(n)) {
                     self.look_at(id, tab, target, false);
+                }
+            }
+            Some(&(.., Command::Join(n))) => {
+                if let Some(peer) = palette.peers.and_then(|mut peers| peers.drain(..).nth(n)) {
+                    self.join(event_loop, peer);
                 }
             }
             Some(&(.., command)) => self.run(event_loop, id, command),
@@ -2849,6 +2956,10 @@ impl App {
         let (mods, reported) = (win.mods, win.reported);
         let Some(pane) = win.pane_mut() else { return };
         let mut term = pane.session.term.lock();
+        // Another computer may have changed the size since.
+        if point.column >= term.columns() || point.line.0 >= term.screen_lines() as i32 {
+            return;
+        }
         let mode = *term.mode();
         // Shift selects text even when the program uses the mouse.
         let report =
@@ -3033,6 +3144,11 @@ impl App {
     }
 
     fn answer(session: &Session, size: WindowSize, config: &Config, event: TermEvent) -> Option<TermEvent> {
+        let asks =
+            matches!(event, TermEvent::PtyWrite(_) | TermEvent::ColorRequest(..) | TermEvent::TextAreaSizeRequest(_));
+        if session.peer && asks {
+            return None;
+        }
         let reply = match event {
             TermEvent::PtyWrite(text) => text,
             TermEvent::ColorRequest(index, reply) => {
@@ -3177,6 +3293,13 @@ pub fn pin_name(folder: &str) -> String {
 /// For letters the colors of the theme in turn, so neighbors differ. Icons have that of the text.
 pub fn pin_color(i: usize, pin: &Pin, theme: &Theme) -> Rgb {
     if pin.icon.is_some() { theme.fg } else { theme.ansi[[4, 3, 5, 2, 6, 1][i % PINS]] }
+}
+
+/// So that the list of sessions is not behind it.
+fn win_close_panel(win: Option<&mut Win>) {
+    if let Some(win) = win {
+        win.panel = None;
+    }
 }
 
 const NO_ROOM: &str = "There is no room for another pane.";

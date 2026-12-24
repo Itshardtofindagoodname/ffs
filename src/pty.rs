@@ -14,9 +14,12 @@ use alacritty_terminal::vte::ansi::Processor;
 use polling::{Event as PollEvent, Events, PollMode, Poller};
 
 use crate::marks::{Mark, Piece, Scanner};
+use crate::remote::peer::Peer;
 use crate::remote::stream::Tap;
 
 const TURN: usize = 64 * 1024;
+/// The Escape key in the encoding of Windows, down and up.
+const ESCAPE: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 
 pub enum Msg {
     Input(Vec<u8>),
@@ -28,6 +31,8 @@ pub enum Source {
     Shell(Pty),
     #[cfg(windows)]
     Guest(Pipes),
+    /// A session of another computer.
+    Peer(Box<Peer>),
 }
 
 /// The ends of a console that another process runs.
@@ -62,16 +67,20 @@ pub fn spawn<T: EventListener + Send + 'static>(
     let (tx, rx) = channel();
     let poller = Arc::new(Poller::new()?);
     let handle = Handle { tx, poller: poller.clone() };
-    #[cfg_attr(not(windows), allow(clippy::infallible_destructuring_match))]
     let pty = match source {
         Source::Shell(pty) => pty,
+        Source::Peer(peer) => {
+            peer.serve(rx, term, tap, listener)?;
+            return Ok(handle);
+        }
         #[cfg(windows)]
         Source::Guest(pipes) => {
             serve_guest(pipes, rx, term, tap, listener, on_mark, after_turn)?;
             return Ok(handle);
         }
     };
-    let mut shell = Loop { pty, term, tap, listener, poller, rx, unsent: VecDeque::new(), on_mark, after_turn };
+    let mut shell =
+        Loop { pty, term, tap, listener, poller, rx, unsent: VecDeque::new(), encoded: false, on_mark, after_turn };
     std::thread::Builder::new().name("shell".into()).spawn(move || {
         if let Err(e) = shell.run() {
             eprintln!("ffs: lost a shell: {e}");
@@ -140,6 +149,8 @@ struct Loop<T: EventListener, M, A> {
     poller: Arc<Poller>,
     rx: Receiver<Msg>,
     unsent: VecDeque<u8>,
+    /// A key went out in the encoding of Windows. From then on ConPTY waits for more after a lone escape.
+    encoded: bool,
     on_mark: M,
     after_turn: A,
 }
@@ -176,7 +187,10 @@ impl<T: EventListener, M: FnMut(Mark, &mut Term<T>), A: FnMut()> Loop<T, M, A> {
 
             loop {
                 match self.rx.try_recv() {
-                    Ok(Msg::Input(bytes)) => self.unsent.extend(bytes),
+                    Ok(Msg::Input(bytes)) => {
+                        self.encoded |= cfg!(windows) && bytes.starts_with(b"\x1b[") && bytes.ends_with(b"_");
+                        self.unsent.extend(if self.encoded && bytes == b"\x1b" { ESCAPE } else { &bytes });
+                    }
                     Ok(Msg::Resize(size)) => self.pty.on_resize(size),
                     Ok(Msg::Stop) | Err(TryRecvError::Disconnected) => return Ok(()),
                     Err(TryRecvError::Empty) => break,
@@ -279,5 +293,35 @@ mod tests {
         handle.send(Msg::Stop);
         let _ = std::fs::remove_file(file);
         assert!(last.contains("the end"), "output stopped early:\n{last}");
+    }
+
+    /// The key that sends a spare shell to its folder is written in the encoding of Windows. After one of those, ConPTY
+    /// takes a lone escape for the start of something longer.
+    #[test]
+    fn escape_works_after_a_key_in_the_encoding_of_windows() {
+        let size = GridSize { cols: 80, lines: 24 };
+        let window = WindowSize { num_cols: 80, num_lines: 24, cell_width: 10, cell_height: 20 };
+        let keys = "'ready'; while (1) { 'got ' + [Console]::ReadKey($true).Key }";
+        let shell = tty::Shell::new("powershell".into(), ["-NoProfile", "-Command", keys].map(str::to_owned).to_vec());
+        let options = tty::Options { shell: Some(shell), escape_args: true, ..Default::default() };
+        let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
+        let source = Source::Shell(tty::new(&options, window, 0).unwrap());
+        let handle = spawn(source, term.clone(), Arc::default(), VoidListener, |_, _| {}, || {}).unwrap();
+        let screen = || term.lock().bounds_to_string(Point::new(Line(0), Column(0)), Point::new(Line(23), Column(79)));
+        let shows = |wanted: &str| {
+            let start = Instant::now();
+            while !screen().contains(wanted) {
+                assert!(start.elapsed() < Duration::from_secs(20), "no {wanted} in:\n{}", screen());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        shows("ready");
+        handle.send(Msg::Input(b"\x1b[131;0;0;1;0;1_\x1b[131;0;0;0;0;1_".to_vec()));
+        shows("got F20");
+        handle.send(Msg::Input(b"\x1b".to_vec()));
+        shows("got Escape");
+        handle.send(Msg::Input(b"\x1b[A".to_vec()));
+        shows("got UpArrow");
+        handle.send(Msg::Stop);
     }
 }

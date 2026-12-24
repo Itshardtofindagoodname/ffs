@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
 use alacritty_terminal::event::{VoidListener, WindowSize};
+use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term;
 use alacritty_terminal::tty;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -171,13 +172,27 @@ impl Pc {
                 assert_eq!(newcomer.check.len(), 7);
                 newcomer.reply.send(says.load(Ordering::SeqCst)).unwrap();
             }
-            Ask::Sessions(reply) => reply.send(Vec::new()).unwrap(),
+            Ask::Sessions(reply) => {
+                let one = Info {
+                    id: 1,
+                    name: "shell".into(),
+                    shell: "sh".into(),
+                    folder: None,
+                    branch: None,
+                    running: Some("make".into()),
+                    alert: false,
+                };
+                reply.send(vec![one]).unwrap();
+            }
             Ask::Attach(_, reply) => {
                 let shell = lock(&shell);
                 let wire = shell.as_ref().map(|s| Wire::new(s.term.clone(), s.tap.clone(), s.pty.clone()));
                 reply.send(wire).unwrap();
             }
-            Ask::Size { size: grid, .. } => drop(lock(&size).send(grid)),
+            Ask::Size { size: grid, shared, .. } => {
+                let _ = lock(&size).send(grid);
+                assert!(!shared || grid.is_some());
+            }
             _ => {}
         });
         remote.open().unwrap();
@@ -252,7 +267,7 @@ fn a_code_pairs_one_phone_and_only_for_a_while() {
     // The two phones that are paired after each other have different names.
     pc.allow.store(true, Ordering::SeqCst);
     assert!(second.pair(&pc.code()).contains("\"name\""));
-    let names: Vec<String> = pc.remote.status().phones.into_iter().map(|p| p.0).collect();
+    let names: Vec<String> = pc.remote.status().phones.into_iter().map(|p| p.name).collect();
     assert_eq!(names, ["Pocket", "Pocket 2"]);
 }
 
@@ -267,7 +282,7 @@ fn a_removed_phone_is_cut_off_at_once() {
     open.read_exact(&mut start).unwrap();
     assert_eq!(&start, b"HTTP/1.1 200 OK");
 
-    assert!(pc.remote.command("remove nobody").starts_with("no\nThere is no phone named nobody. Paired: Pocket"));
+    assert!(pc.remote.command("remove nobody").starts_with("no\nThere is no device named nobody. Paired: Pocket"));
     assert!(pc.remote.command("remove pocket").starts_with("ok\n"));
     let since = Instant::now();
     let _ = open.read_to_end(&mut Vec::new());
@@ -317,6 +332,7 @@ fn other_apps_and_pages_are_kept_out() {
 fn files_come_in_parts_and_pages_are_isolated() {
     let pc = Pc::new();
     let phone = pc.paired();
+    pc.remote.allow_files("Pocket", true).unwrap();
     std::fs::write(pc.folder.join("film.mp4"), "0123456789").unwrap();
     std::fs::write(pc.folder.join("page.html"), "<script src=a.js></script>").unwrap();
     std::fs::write(pc.folder.join("a.js"), "1").unwrap();
@@ -345,6 +361,147 @@ fn files_come_in_parts_and_pages_are_isolated() {
     assert!(view(&url.replace("page.html", "a.js")).ends_with("\r\n\r\n1"));
     assert!(view(&url.replace("page.html", "../phones.json")).starts_with("HTTP/1.1 404"));
     assert!(view("/view/guess/page.html").starts_with("HTTP/1.1 404"));
+}
+
+#[test]
+fn files_are_closed_until_they_are_allowed_and_again_when_that_ends() {
+    let pc = Pc::new();
+    let phone = pc.paired();
+    let file = pc.folder.join("notes.md");
+    std::fs::write(&file, "# secret").unwrap();
+    let path = files::encode(&file.to_string_lossy());
+    let post = |phone: &Pocket| {
+        let body = serde_json::json!({ "path": file }).to_string();
+        phone.request(&format!(
+            "POST /api/view HTTP/1.1\r\nHost: 127.0.0.1:5000\r\nOrigin: http://127.0.0.1:5000\r\nCookie: ffs={SECRET}\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        ))
+    };
+    let closed = || {
+        for way in
+            ["files?path=", &format!("files?path={path}"), &format!("text?path={path}"), &format!("file?path={path}")]
+        {
+            let answer = phone.get(&format!("/api/{way}"), "");
+            assert!(answer.starts_with("HTTP/1.1 400") && answer.contains("may not open files"), "{way}: {answer}");
+        }
+        assert!(post(&phone).starts_with("HTTP/1.1 400"));
+        assert!(phone.ask(&format!("file {}", file.display())).starts_with("no This device may not"));
+        assert!(phone.get("/api/sessions", "").contains("\"files\":false"), "the terminal stays");
+    };
+    closed();
+    assert!(pc.remote.command("files on pocket").starts_with("ok\n"));
+    assert!(phone.get(&format!("/api/text?path={path}"), "").contains("secret"));
+    let made = post(&phone);
+    let made: serde_json::Value = serde_json::from_str(made.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let view = format!("GET {} HTTP/1.1\r\nHost: 127.0.0.1:5000\r\n\r\n", made["url"].as_str().unwrap());
+    assert!(phone.request(&view).ends_with("# secret"));
+    let mut open = phone.connect(&format!("web {SECRET}")).unwrap();
+    let request = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:1\r\nCookie: ffs={SECRET}\r\n\r\n");
+    open.write_all(request.as_bytes()).unwrap();
+    open.read_exact(&mut [0; 15]).unwrap();
+
+    assert!(pc.remote.command("files off pocket").starts_with("ok\n"));
+    closed();
+    assert!(phone.request(&view).starts_with("HTTP/1.1 404"), "a page that was open is closed too");
+    let since = Instant::now();
+    let _ = open.read_to_end(&mut Vec::new());
+    assert!(since.elapsed() < Duration::from_secs(2), "an old connection went on");
+    // Nor after a restart.
+    pc.remote.close();
+    pc.remote.open().unwrap();
+    assert!(!pc.remote.status().phones[0].files);
+}
+
+#[test]
+fn phones_from_before_keep_their_files() {
+    let old = r#"[{ "id": "ab", "name": "Pixel", "seen": 5 }]"#;
+    let phones: Vec<Phone> = serde_json::from_str(old).unwrap();
+    assert!(phones[0].files && !phones[0].computer);
+}
+
+#[test]
+fn another_ffs_works_in_the_same_shell() {
+    let pc = Pc::new();
+    let there = pc.folder.join("other");
+    pc.remote.new_code().unwrap();
+    // Not over the network of the computer that runs the tests.
+    let (link, _) = pc.remote.link().unwrap();
+    let link = format!("{}:127.0.0.1", link.rsplit_once(':').unwrap().0);
+    let digits = std::cell::RefCell::new(String::new());
+    let computer = peer::join(&there, &link, |check| *digits.borrow_mut() = check.into()).unwrap();
+    assert_eq!(*digits.borrow(), check(&pc.print(), &Identity::load(&there).unwrap().print));
+    assert_eq!(peer::known(&there).unwrap(), std::slice::from_ref(&computer));
+    assert!(peer::join(&there, "ffs-remote:1:nonsense", |_| {}).is_err());
+    let listed = pc.remote.status().phones.remove(0);
+    assert!(listed.computer && !listed.files);
+
+    let mut found = peer::sessions(&there, &computer).unwrap();
+    let one = found.pop().unwrap();
+    assert_eq!((one.session, one.name.as_str()), (1, "shell  make"));
+
+    // A server there, reached from a port here.
+    let server = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = server.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut socket, _) = server.accept().unwrap();
+        let mut word = String::new();
+        socket.read_to_string(&mut word).unwrap();
+        socket.write_all(word.to_uppercase().as_bytes()).unwrap();
+    });
+    let here = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut browser = TcpStream::connect(here.local_addr().unwrap()).unwrap();
+    let (folder, other, socket) = (there.clone(), computer.clone(), here.accept().unwrap().0);
+    let tunnel = std::thread::spawn(move || peer::tunnel(&folder, &other, port, &socket));
+    browser.write_all(b"ping").unwrap();
+    browser.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    browser.read_to_string(&mut answer).unwrap();
+    assert_eq!(answer, "PING");
+    tunnel.join().unwrap().unwrap();
+
+    *lock(&pc.session) = Some(Shell::start());
+    let size = GridSize { cols: 90, lines: 20 };
+    let term = Arc::new(FairMutex::new(Term::new(term::Config::default(), &size, VoidListener)));
+    let source = pty::Source::Peer(Box::new(one));
+    let keys = pty::spawn(source, term.clone(), Arc::default(), VoidListener, |_, _| {}, || {}).unwrap();
+    keys.send(Msg::Resize(WindowSize { num_cols: 90, num_lines: 20, cell_width: 10, cell_height: 20 }));
+    let shows = |term: &FairMutex<Term<VoidListener>>, wanted: &str| {
+        let since = Instant::now();
+        loop {
+            let text: String = term.lock().grid().display_iter().map(|cell| cell.c).collect();
+            if text.contains(wanted) {
+                return;
+            }
+            assert!(since.elapsed() < Duration::from_secs(20), "no {wanted} in {text}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let wanted = pc.sizes.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    assert_eq!((wanted.cols, wanted.lines), (90, 20));
+    // What either side types, both see.
+    let ((mine, first), (theirs, second)) = (echo("mine"), echo("theirs"));
+    let (host, host_keys) = lock(&pc.session).as_ref().map(|s| (s.term.clone(), s.pty.clone())).unwrap();
+    shows(&term, if cfg!(windows) { ">" } else { "$" });
+    keys.send(Msg::Input(theirs));
+    shows(&host, &second);
+    shows(&term, &second);
+    host_keys.send(Msg::Input(mine));
+    shows(&term, &first);
+    // The picture has the size of the shell, not the one of this terminal.
+    assert_eq!(term.lock().columns(), 120);
+
+    // Taking files back cuts the line for a moment, the terminal finds its way back.
+    pc.remote.allow_files(&listed.name, false).unwrap();
+    shows(&term, "Looking for");
+    let (typed, third) = echo("again");
+    host_keys.send(Msg::Input(typed));
+    shows(&term, &third);
+
+    // Removed, it is over.
+    pc.remote.remove(&listed.name).unwrap();
+    assert!(peer::sessions(&there, &computer).unwrap_err().contains("no longer knows"));
+    keys.send(Msg::Stop);
 }
 
 #[test]

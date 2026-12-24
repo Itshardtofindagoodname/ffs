@@ -1,6 +1,7 @@
-// Lets paired phones in the same network use the sessions of this ffs. Off by default, and then no port is open.
+// Lets paired phones and computers in the same network use the sessions of this ffs. Off by default, and then no port is open.
 
 mod files;
+pub mod peer;
 mod server;
 pub mod stream;
 #[cfg(test)]
@@ -33,9 +34,10 @@ const CODE_LASTS: Duration = Duration::from_secs(5 * 60);
 const TRIES: u8 = 5;
 const DECIDE: Duration = Duration::from_secs(2 * 60);
 
-pub const WARNING: &str = "A paired phone can do anything on this computer that you can: type in your shells, run \
-programs and read your files. Pair only phones that are yours.";
-const HELP: &str = "If a phone cannot connect:
+pub const WARNING: &str = "A paired device can type in your shells and run programs, just like you. Browsing and \
+getting files is off until you turn it on for that device, but what it types in a shell can still read them. Pair \
+only devices of people you trust.";
+const HELP: &str = "If a device cannot connect:
   - Both have to be in the same network. Guest networks often keep devices apart.
   - Windows asks once whether ffs may use the network. If you said no, allow ffs in
     Windows Security, Firewall & network protection, Allow an app through firewall.
@@ -54,7 +56,15 @@ pub enum Ask {
         viewer: u64,
         phone: String,
         size: Option<GridSize>,
+        /// It works here together with whoever sits at this computer, so the size has to fit both.
+        shared: bool,
     },
+    /// A session of another computer, as a tab here.
+    Join(peer::Peer),
+    /// The sessions of another computer, to choose one.
+    Choose(Vec<peer::Peer>),
+    /// Something to tell the user.
+    Say(String),
     Approve(Newcomer),
     /// Something that is shown has changed.
     Changed,
@@ -108,6 +118,32 @@ struct Phone {
     name: String,
     /// In seconds since 1970.
     seen: u64,
+    /// It may look at files and get them. Phones that were paired before this could be chosen were allowed to.
+    #[serde(default = "yes")]
+    files: bool,
+    /// Another ffs, not a phone.
+    #[serde(default)]
+    computer: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A paired device, for the settings panel.
+#[derive(Clone)]
+pub struct Device {
+    pub name: String,
+    /// Whether it is connected, or when it was.
+    pub how: String,
+    pub files: bool,
+    pub computer: bool,
+}
+
+impl Device {
+    pub fn access(&self) -> &'static str {
+        if self.files { "Terminal, servers, files" } else { "Terminal, servers" }
+    }
 }
 
 struct Code {
@@ -144,8 +180,9 @@ pub struct Status {
     pub on: bool,
     pub place: String,
     pub code: Option<(QrCode, Duration)>,
-    /// The name, and whether it is connected or when it was.
-    pub phones: Vec<(String, String)>,
+    pub phones: Vec<Device>,
+    /// The names of computers that this one can join.
+    pub computers: Vec<String>,
 }
 
 static REMOTE: OnceLock<Arc<Remote>> = OnceLock::new();
@@ -241,7 +278,7 @@ impl Remote {
     }
 
     /// What the QR code says.
-    fn link(&self) -> Option<(String, Duration)> {
+    pub fn link(&self) -> Option<(String, Duration)> {
         let state = lock(&self.state);
         let (open, code) = (state.open.as_ref()?, state.code.as_ref()?);
         let left = code.until.checked_duration_since(Instant::now())?;
@@ -261,27 +298,59 @@ impl Remote {
             |phone: &Phone| state.live.iter().any(|(print, conn)| hex(print) == phone.id && conn.strong_count() > 0);
         let phones = state.phones.iter().map(|phone| {
             let how = if connected(phone) { "connected".into() } else { ago(phone.seen) };
-            (phone.name.clone(), how)
+            Device { name: phone.name.clone(), how, files: phone.files, computer: phone.computer }
         });
         let place = state.open.as_ref().map_or(String::new(), |open| {
             let ip =
                 transport::addresses().first().map_or("no network".into(), |ip| format!("{ip}:{}", open.port.number));
             format!("{}, {ip}", platform::computer_name())
         });
-        Status { on: state.open.is_some(), place, code, phones: phones.collect() }
+        let computers = peer::known(&self.folder).unwrap_or_default().into_iter().map(|c| c.name).collect();
+        Status { on: state.open.is_some(), place, code, phones: phones.collect(), computers }
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Where a device with this name is. Without an open port, the list is read first.
+    fn device(&self, state: &mut State, name: &str) -> Result<usize, String> {
+        if state.open.is_none() {
+            state.phones = read_phones(&self.folder)?;
+        }
+        state.phones.iter().position(|p| p.name.eq_ignore_ascii_case(name)).ok_or_else(|| {
+            let names: Vec<&str> = state.phones.iter().map(|p| p.name.as_str()).collect();
+            let known =
+                if names.is_empty() { "No device is paired.".into() } else { format!("Paired: {}", names.join(", ")) };
+            format!("There is no device named {name}. {known}")
+        })
+    }
+
+    /// Lets a device look at files, or takes that back.
+    pub fn allow_files(&self, name: &str, allow: bool) -> Result<String, String> {
+        let mut state = lock(&self.state);
+        let i = self.device(&mut state, name)?;
+        let mut phones = state.phones.clone();
+        phones[i].files = allow;
+        write_phones(&self.folder, &phones)?;
+        let (id, name) = (phones[i].id.clone(), phones[i].name.clone());
+        state.phones = phones;
+        // What it is getting right now ends too. It comes back by itself for the rest.
+        let live: Vec<_> = state.live.iter().filter(|(print, _)| !allow && hex(print) == id).cloned().collect();
+        drop(state);
+        live.iter().filter_map(|(_, conn)| conn.upgrade()).for_each(|conn| conn.close());
+        (self.ask)(Ask::Changed);
+        Ok(if allow { format!("{name} can open files now.") } else { format!("{name} can no longer open files.") })
+    }
+
+    fn may_open_files(&self, print: &Print) -> bool {
+        let id = hex(print);
+        lock(&self.state).phones.iter().any(|p| p.id == id && p.files)
     }
 
     pub fn remove(&self, name: &str) -> Result<String, String> {
         let mut state = lock(&self.state);
-        if state.open.is_none() {
-            state.phones = read_phones(&self.folder)?;
-        }
-        let Some(i) = state.phones.iter().position(|p| p.name.eq_ignore_ascii_case(name)) else {
-            let names: Vec<&str> = state.phones.iter().map(|p| p.name.as_str()).collect();
-            let known =
-                if names.is_empty() { "No phone is paired.".into() } else { format!("Paired: {}", names.join(", ")) };
-            return Err(format!("There is no phone named {name}. {known}"));
-        };
+        let i = self.device(&mut state, name)?;
         let mut rest = state.phones.clone();
         let gone = rest.remove(i);
         write_phones(&self.folder, &rest)?;
@@ -319,7 +388,7 @@ impl Remote {
     }
 
     /// Asks the user. The code is used up, whatever they say.
-    fn pair(&self, conn: &Conn, code: &str, name: &str, waiting: impl FnOnce()) -> Result<(), String> {
+    fn pair(&self, conn: &Conn, code: &str, name: &str, computer: bool, waiting: impl FnOnce()) -> Result<(), String> {
         const OLD: &str = "This code no longer works. Show a new one on the computer.";
         let id = hex(&conn.phone);
         let mut state = lock(&self.state);
@@ -339,7 +408,7 @@ impl Remote {
         state.code = None;
         drop(state);
         let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
-        let name = if name.trim().is_empty() { "Phone".to_owned() } else { name.trim().to_owned() };
+        let name = if name.trim().is_empty() { "Device".to_owned() } else { name.trim().to_owned() };
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
         let request =
             Newcomer { name: name.clone(), check: check(&pc, &conn.phone), reply, until: Instant::now() + DECIDE };
@@ -348,13 +417,13 @@ impl Remote {
         let allowed = answer.recv_timeout(DECIDE).unwrap_or(false);
         let mut state = lock(&self.state);
         if !allowed || state.open.is_none() {
-            return Err("The computer did not allow this phone.".into());
+            return Err("The computer did not allow this device.".into());
         }
         let taken = |name: &str| state.phones.iter().any(|p| p.name.eq_ignore_ascii_case(name));
         let free = (2..).map(|n| format!("{name} {n}")).find(|n| !taken(n)).expect("there are enough numbers");
         let name = if taken(&name) { free } else { name };
         let mut phones = state.phones.clone();
-        phones.push(Phone { id, name, seen: now() });
+        phones.push(Phone { id, name, seen: now(), files: false, computer });
         write_phones(&self.folder, &phones)?;
         state.phones = phones;
         drop(state);
@@ -383,15 +452,56 @@ impl Remote {
             ("pair", _) => self.show_code(),
             ("off", _) => {
                 self.close();
-                Ok("Remote access is off, and all phones are disconnected.".into())
+                Ok("Remote access is off, and all devices are disconnected.".into())
             }
             ("remove", name) => self.remove(name),
+            ("files", rest) => match rest.split_once(' ') {
+                Some((on, name)) => self.allow_files(name, on == "on"),
+                None => Ok(self.describe()),
+            },
+            ("tab", rest) => self.open_peer(rest),
             _ => Ok(self.describe()),
         };
         match done {
             Ok(text) => format!("ok\n{text}"),
             Err(e) => format!("no\n{e}"),
         }
+    }
+
+    /// The number of a session, and the name of its computer.
+    fn open_peer(&self, words: &str) -> Result<String, String> {
+        let (session, name) = words.split_once(' ').ok_or("Which computer?")?;
+        let peer = peer::Peer {
+            folder: self.folder.clone(),
+            computer: peer::named(&self.folder, name)?,
+            session: session.parse().map_err(|_| format!("{session} is not the number of a session."))?,
+            name: String::new(),
+        };
+        let name = peer.computer.name.clone();
+        (self.ask)(Ask::Join(peer));
+        Ok(format!("A session of {name} is open in a tab."))
+    }
+
+    /// Asks another computer for its sessions, for the settings panel.
+    pub fn choose_peer(self: &Arc<Self>, name: String) {
+        let remote = self.clone();
+        std::thread::spawn(move || {
+            let found = peer::named(&remote.folder, &name).and_then(|c| peer::sessions(&remote.folder, &c));
+            (remote.ask)(found.map_or_else(Ask::Failed, Ask::Choose));
+        });
+    }
+
+    /// Pairs with the computer that this code is from, for the settings panel.
+    pub fn join(self: &Arc<Self>, link: String) {
+        let remote = self.clone();
+        std::thread::spawn(move || {
+            let tell =
+                |check: &str| (remote.ask)(Ask::Say(format!("Allow it on the other computer if it shows {check}")));
+            let joined = peer::join(&remote.folder, &link, tell);
+            let found = joined.and_then(|computer| peer::sessions(&remote.folder, &computer));
+            (remote.ask)(Ask::Changed);
+            (remote.ask)(found.map_or_else(Ask::Failed, Ask::Choose));
+        });
     }
 
     fn show_code(&self) -> Result<String, String> {
@@ -402,7 +512,8 @@ impl Remote {
         let minutes = CODE_LASTS.as_secs() / 60;
         Ok(format!(
             "{}\nScan this with the app ffs remote. The settings of ffs show the same code. It works once, for \
-             {minutes} minutes.\nWithout a camera, paste this into the app:\n{link}\n\n{WARNING}\n\n{HELP}",
+             {minutes} minutes.\nWithout a camera, paste this into the app:\n{link}\nOn another computer with ffs: ffs \
+             remote join <that text>\n\n{WARNING}\n\n{HELP}",
             draw(&code)
         ))
     }
@@ -414,13 +525,13 @@ impl Remote {
         }
         let mut text = format!("Remote access is on: {}\n", status.place);
         if !lock(&self.state).open.as_ref().is_some_and(|open| open.port.announced()) {
-            text += "This network does not let ffs announce itself, so phones may need the address.\n";
+            text += "This network does not let ffs announce itself, so devices may need the address.\n";
         }
         if status.phones.is_empty() {
-            text += "No phone is paired. Show a code with: ffs remote pair\n";
+            text += "No device is paired. Show a code with: ffs remote pair\n";
         }
-        for (name, how) in status.phones {
-            text += &format!("  {name:<24} {how}\n");
+        for device in status.phones {
+            text += &format!("  {:<24} {:<26} {}\n", device.name, device.access(), device.how);
         }
         text + "\n" + HELP
     }
@@ -458,7 +569,7 @@ fn write_phones(folder: &Path, phones: &[Phone]) -> Result<(), String> {
         platform::write_private(&next, &serde_json::to_vec_pretty(phones)?)?;
         std::fs::rename(&next, folder.join("phones.json"))
     };
-    write().map_err(|e: std::io::Error| format!("Could not save the phones: {e}"))
+    write().map_err(|e: std::io::Error| format!("Could not save the devices: {e}"))
 }
 
 /// `ffs remote ...` in a shell.
@@ -473,6 +584,7 @@ pub fn command_line(words: &[&str]) -> Result<String, String> {
         })
     };
     const CLOSED: &str = "ffs is not running.";
+    let folder = || Ok::<_, String>(Config::data_dir().ok_or("There is no folder for settings.")?.join("remote"));
     match words {
         ["on"] => {
             save("on")?;
@@ -500,16 +612,70 @@ pub fn command_line(words: &[&str]) -> Result<String, String> {
         ["pair"] => ask("pair".into()).unwrap_or(Err(CLOSED.into())),
         ["remove", name @ ..] if !name.is_empty() => {
             let name = name.join(" ");
-            ask(format!("remove {name}")).unwrap_or_else(|| {
-                let folder = Config::data_dir().ok_or("There is no folder for settings.")?.join("remote");
-                Remote::new(folder, |_| {}).remove(&name)
-            })
+            ask(format!("remove {name}")).unwrap_or_else(|| Remote::new(folder()?, |_| {}).remove(&name))
         }
-        _ => Err("ffs remote            whether it is on, and the paired phones
-ffs remote on         let phones in, and show a code to pair one
-ffs remote off        disconnect all phones and close the port
+        ["files", on @ ("on" | "off"), name @ ..] if !name.is_empty() => {
+            let name = name.join(" ");
+            ask(format!("files {on} {name}"))
+                .unwrap_or_else(|| Remote::new(folder()?, |_| {}).allow_files(&name, *on == "on"))
+        }
+        ["join", rest @ ..] => join_command(rest, ask),
+        ["leave", name @ ..] if !name.is_empty() => peer::forget(&folder()?, &name.join(" ")),
+        ["get", computer, file] => peer::get(&folder()?, &peer::named(&folder()?, computer)?, file),
+        ["port", computer, port] => {
+            let port = port.parse().ok().filter(|p| *p > 0).ok_or("A port is a number up to 65535.")?;
+            peer::forward(&folder()?, &peer::named(&folder()?, computer)?, port)
+        }
+        _ => Err("ffs remote            whether it is on, and what each paired device may do
+ffs remote on         let phones and other ffs terminals in, and show a code to pair one
+ffs remote off        disconnect all devices and close the port
 ffs remote pair       show a new code
-ffs remote remove <phone>"
+ffs remote files on <device>    let it look at your files, off takes that back
+ffs remote remove <device>
+
+ffs remote join <code>          pair with another computer, and work in its terminal
+ffs remote join <computer>      its sessions, or the only one in a tab
+ffs remote get <computer> <file>     a copy of a file, if you may open its files
+ffs remote port <computer> <port>    its localhost:<port> here, until Ctrl+C
+ffs remote leave <computer>     forget it"
             .into()),
+    }
+}
+
+/// `ffs remote join ...`: a code, or a computer and maybe the number of one of its sessions.
+fn join_command(words: &[&str], ask: impl Fn(String) -> Option<Result<String, String>>) -> Result<String, String> {
+    let folder = Config::data_dir().ok_or("There is no folder for settings.")?.join("remote");
+    let (computer, session) = match words {
+        [] => {
+            let names: Vec<String> = peer::known(&folder)?.into_iter().map(|c| format!("  {}", c.name)).collect();
+            let none = "No computer yet. Run ffs remote on there, then here: ffs remote join <its code>";
+            return Ok(if names.is_empty() { none.into() } else { names.join("\n") });
+        }
+        [link] if link.starts_with(peer::LINK) => {
+            platform::attach_console();
+            let tell = |check: &str| println!("Allow it on the other computer if it shows {check}");
+            (peer::join(&folder, link, tell)?, None)
+        }
+        [name @ .., number]
+            if !name.is_empty() && number.parse::<u64>().is_ok() && {
+                // A name may end with a number too.
+                peer::named(&folder, &words.join(" ")).is_err()
+            } =>
+        {
+            (peer::named(&folder, &name.join(" "))?, number.parse().ok())
+        }
+        name => (peer::named(&folder, &name.join(" "))?, None),
+    };
+    let all = if session.is_some() { Vec::new() } else { peer::sessions(&folder, &computer)? };
+    let name = &computer.name;
+    match (session, &all[..]) {
+        (Some(id), _) | (None, &[peer::Peer { session: id, .. }]) => {
+            ask(format!("tab {id} {name}")).unwrap_or(Err("Open ffs first, then try again.".into()))
+        }
+        (None, []) => Ok(format!("{name} has no open session.")),
+        (None, all) => {
+            let lines: Vec<String> = all.iter().map(|p| format!("  {:<5} {}", p.session, p.name)).collect();
+            Ok(format!("{}\nOpen one with: ffs remote join {name} <number>", lines.join("\n")))
+        }
     }
 }

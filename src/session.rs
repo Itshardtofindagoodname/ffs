@@ -82,6 +82,8 @@ pub struct Session {
     pub folder: Option<PathBuf>,
     pub branch: Option<String>,
     pub took: Option<Duration>,
+    /// It runs on another computer, which has the size and answers what programs ask.
+    pub peer: bool,
 }
 
 impl Session {
@@ -158,6 +160,30 @@ impl Session {
         Ok(session)
     }
 
+    /// A session of another computer.
+    pub fn join(
+        id: u64,
+        config: &Config,
+        size: GridSize,
+        cell: Cell,
+        proxy: EventLoopProxy<UserEvent>,
+        peer: crate::remote::peer::Peer,
+    ) -> Result<Self, String> {
+        let listener = Listener { id, proxy: proxy.clone() };
+        let term = Arc::new(FairMutex::new(Term::new(term_config(config), &size, listener)));
+        let (computer, title) = (peer.computer.name.clone(), peer.name.clone());
+        let mut session = Self::attach(id, computer, false, term, proxy, pty::Source::Peer(Box::new(peer)))?;
+        (session.peer, session.title) = (true, title);
+        session.pty.send(Msg::Resize(size.window_size(cell)));
+        Ok(session)
+    }
+
+    /// The other computer may have made it smaller than its place here.
+    pub fn grid(&self) -> GridSize {
+        let term = self.term.lock();
+        GridSize { cols: term.columns(), lines: term.screen_lines() }
+    }
+
     fn attach(
         id: u64,
         name: String,
@@ -214,6 +240,7 @@ impl Session {
             folder: None,
             branch: None,
             took: None,
+            peer: false,
         })
     }
 
@@ -226,6 +253,9 @@ impl Session {
     }
 
     pub fn resize(&self, size: GridSize, cell: Cell) {
+        if self.peer {
+            return self.pty.send(Msg::Resize(size.window_size(cell)));
+        }
         let mut term = self.term.lock();
         if cfg!(windows) && !term.mode().contains(TermMode::ALT_SCREEN) {
             resize_like_conpty(&mut term, size);
@@ -248,6 +278,9 @@ impl Session {
 
     pub fn name(&self, what: TabLabel) -> String {
         let titled = !self.title.is_empty() && self.title != self.shell;
+        if self.peer && titled {
+            return format!("{} · {}", self.title, self.shell);
+        }
         if titled && (self.folder.is_none() || self.blocks().running()) {
             return self.title.clone();
         }

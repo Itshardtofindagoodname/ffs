@@ -100,11 +100,13 @@ function sheet(title, ...inside) {
 const TABS = { sessions: ['terminal', 'Sessions'], files: ['folder', 'Files'], localhost: ['globe', 'Localhost'] };
 let tab = '';
 let known = { pins: [], name: '' };
+// An ffs from before 3.1 does not say, and always gives them.
+const files = () => known.files !== false;
 
 function show(name) {
   const fresh = tab !== name;
   tab = name;
-  $('tabs').replaceChildren(...Object.entries(TABS).map(([id, [image, label]]) =>
+  $('tabs').replaceChildren(...Object.entries(TABS).filter(([id]) => id !== 'files' || files()).map(([id, [image, label]]) =>
     h('button', { 'aria-current': id === tab && 'page', onclick: () => show(id) }, icon(image), label)));
   if (name === 'sessions') drawSessions();
   if (name === 'files') showFolder(folder, !fresh);
@@ -139,8 +141,10 @@ function drawSessions() {
 async function refresh() {
   if (document.hidden) return;
   try {
+    const before = files();
     known = await ask('/api/sessions');
     home = known.home || '';
+    if (before !== files()) show(tab === 'files' ? 'sessions' : tab);
     retitle(known.sessions);
     if (tab === 'sessions' && drawn !== JSON.stringify(known)) drawSessions();
   } catch { /* `lost` says it, and the next round tries again */ }
@@ -169,7 +173,7 @@ function newSession() {
     h('h2', {}, 'Folders'),
     h('div', { class: 'card list' },
       recent.slice(0, 5).map((path) => row('folder', nameOf(path), short(path), () => start(path), 'folder')),
-      row('next', 'Browse for a folder', 'Then choose New session there', () => { close(); show('files'); })));
+      files() && row('next', 'Browse for a folder', 'Then choose New session there', () => { close(); show('files'); })));
 }
 
 const row = (image, name, about, onclick, look = '') =>

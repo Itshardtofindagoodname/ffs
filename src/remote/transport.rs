@@ -1,19 +1,22 @@
-// How phones reach this computer: TLS over the local network, and the announcement that lets them find it. Nothing
+// How devices reach this computer, and how it reaches others: TLS over the local network, and the announcement that lets them find it. Nothing
 // else in ffs knows about addresses, so another way in only has to be added here.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mdns_sd::{ServiceDaemon, ServiceInfo};
-use rustls::client::danger::HandshakeSignatureValid;
+use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, ring as crypto, verify_tls13_signature};
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, UnixTime};
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::{DigitallySignedStruct, DistinguishedName, ServerConfig, ServerConnection, SignatureScheme};
+use rustls::{
+    ClientConfig, ClientConnection, Connection, DigitallySignedStruct, DistinguishedName, ServerConfig,
+    ServerConnection, SignatureScheme,
+};
 
 use crate::platform;
 use crate::session::lock;
@@ -37,6 +40,9 @@ pub fn print_of(certificate: &[u8]) -> Print {
 pub struct Identity {
     pub print: Print,
     config: Arc<ServerConfig>,
+    /// To show the same certificate to another computer.
+    key: Vec<u8>,
+    certificate: Vec<u8>,
 }
 
 impl Identity {
@@ -74,10 +80,72 @@ impl Identity {
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map(|config| config.with_client_cert_verifier(Arc::new(AnyPhone(provider))))
             .and_then(|config| {
-                config.with_single_cert(vec![CertificateDer::from(certificate)], PrivatePkcs8KeyDer::from(key).into())
+                let key = PrivatePkcs8KeyDer::from(key.clone());
+                config.with_single_cert(vec![CertificateDer::from(certificate.clone())], key.into())
             })
             .map_err(|e| format!("The certificate in {} does not work: {e}", folder.display()))?;
-        Ok(Self { print, config: Arc::new(config) })
+        Ok(Self { print, config: Arc::new(config), key, certificate })
+    }
+
+    /// Connects to the computer with this certificate, and to no other.
+    pub fn connect(&self, address: SocketAddr, computer: Print, wait: Duration) -> io::Result<Conn> {
+        #[expect(deprecated)]
+        let provider = Arc::new(crypto::default_provider());
+        let config = ClientConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(io::Error::other)?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Pinned(computer, provider)))
+            .with_client_auth_cert(
+                vec![CertificateDer::from(self.certificate.clone())],
+                PrivatePkcs8KeyDer::from(self.key.clone()).into(),
+            )
+            .map_err(io::Error::other)?;
+        let name = ServerName::try_from("ffs").expect("a name");
+        let tls = ClientConnection::new(Arc::new(config), name).map_err(io::Error::other)?;
+        Conn::greet(TcpStream::connect_timeout(&address, wait)?, tls.into())
+    }
+}
+
+/// Only the computer with this certificate.
+#[derive(Debug)]
+struct Pinned(Print, Arc<CryptoProvider>);
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(
+        &self,
+        certificate: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        match print_of(certificate) == self.0 {
+            true => Ok(ServerCertVerified::assertion()),
+            false => Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure)),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("only TLS 1.3".into()))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(message, certificate, signed, &self.1.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.1.signature_verification_algorithms.supported_schemes()
     }
 }
 
@@ -123,23 +191,27 @@ impl ClientCertVerifier for AnyPhone {
     }
 }
 
-/// A connection to a phone. One thread can read while another writes.
+/// A connection to a phone or another computer. One thread can read while another writes.
 pub struct Conn {
+    /// Of the other side.
     pub phone: Print,
     socket: TcpStream,
-    tls: Mutex<ServerConnection>,
+    tls: Mutex<Connection>,
     /// Keeps what is encrypted in order on its way out.
     out: Mutex<()>,
 }
 
 impl Conn {
     fn accept(socket: TcpStream, config: Arc<ServerConfig>) -> io::Result<Self> {
+        Self::greet(socket, ServerConnection::new(config).map_err(io::Error::other)?.into())
+    }
+
+    fn greet(socket: TcpStream, mut tls: Connection) -> io::Result<Self> {
         socket.set_nodelay(true)?;
         socket.set_read_timeout(Some(GREETING))?;
         socket.set_write_timeout(Some(STALLED))?;
         let alive = socket2::TcpKeepalive::new().with_time(GREETING).with_interval(GREETING);
         socket2::SockRef::from(&socket).set_tcp_keepalive(&alive)?;
-        let mut tls = ServerConnection::new(config).map_err(io::Error::other)?;
         let started = std::time::Instant::now();
         while tls.is_handshaking() {
             tls.complete_io(&mut &socket)?;
@@ -325,6 +397,25 @@ fn announce(identity: &Identity, name: &str, port: u16) -> Result<ServiceDaemon,
     let mdns = ServiceDaemon::new()?;
     mdns.register(about)?;
     Ok(mdns)
+}
+
+/// Where a computer says it is now, after its address has changed.
+pub fn find(computer: &Print, wait: Duration) -> Option<SocketAddr> {
+    let mdns = ServiceDaemon::new().ok()?;
+    let (found, until) = (mdns.browse(SERVICE).ok()?, std::time::Instant::now() + wait);
+    let id = hex(computer);
+    let mut place = None;
+    while let Ok(event) = found.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+        if let ServiceEvent::ServiceResolved(about) = event
+            && about.get_property_val_str("id") == Some(&id)
+            && let Some(ip) = about.get_addresses_v4().into_iter().next()
+        {
+            place = Some((ip, about.get_port()).into());
+            break;
+        }
+    }
+    let _ = mdns.shutdown();
+    place
 }
 
 pub fn hex(bytes: &[u8]) -> String {

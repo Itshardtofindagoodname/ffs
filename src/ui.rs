@@ -55,6 +55,8 @@ pub mod icon {
     pub const PAGE: char = '\u{f09ee}';
     pub const PIN: char = '\u{f0403}';
     pub const PHONE: char = '\u{f011c}';
+    pub const LAPTOP: char = '\u{f0322}';
+    pub const FILE: char = '\u{f0214}';
     /// Of the logo, see `font`.
     pub const SMILE: char = '\u{f8fe}';
     pub const OS: char = if cfg!(windows) {
@@ -209,6 +211,8 @@ pub struct PaneHead {
     pub empty: Option<Rect>,
     /// The phone that sets its size.
     pub phone: Option<String>,
+    /// The computers that work in it too.
+    pub guests: String,
 }
 
 pub struct Palette {
@@ -446,6 +450,14 @@ fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui:
         end -= w;
         frame.veil([end, mid - u(12.0), w, u(24.0)], 12.0 * s, theme.accent, 0.1);
         frame.icon(icon::PHONE, end + u(14.0), mid, 13.0 * s, theme.fg);
+        frame.label(&text, (end + u(24.0), mid), Medium, 11.5 * s, theme.fg, w - u(32.0));
+        end -= u(12.0);
+    } else if !pane.guests.is_empty() {
+        let text = format!("With {}", pane.guests);
+        let w = (frame.label_width(&text, Medium, 11.5 * s).ceil() + u(34.0)).min(end - pane.left - u(60.0));
+        end -= w;
+        frame.veil([end, mid - u(12.0), w, u(24.0)], 12.0 * s, theme.accent, 0.1);
+        frame.icon(icon::LAPTOP, end + u(14.0), mid, 13.0 * s, theme.fg);
         frame.label(&text, (end + u(24.0), mid), Medium, 11.5 * s, theme.fg, w - u(32.0));
         end -= u(12.0);
     } else if let Some(branch) = &pane.branch {
@@ -874,8 +886,8 @@ pub fn newcomer(
     middle(frame, "Only if it shows the same number:", 124.0, Medium, 12.5, ui.muted);
     frame.veil([x + u(24.0), y + u(144.0), room, u(62.0)], 12.0 * s, theme.fg, 0.05);
     middle(frame, check, 175.0, SemiBold, 30.0, theme.fg);
-    middle(frame, "It can then type in your shells, run programs", 230.0, Medium, 12.5, ui.muted);
-    middle(frame, "and read your files, just like you.", 248.0, Medium, 12.5, ui.muted);
+    middle(frame, "It can then type in your shells and run programs,", 230.0, Medium, 12.5, ui.muted);
+    middle(frame, "like you. Browsing files stays off until you turn it on.", 248.0, Medium, 12.5, ui.muted);
     let half = ((room - u(8.0)) / 2.0).round();
     for (i, (text, allow)) in [("Don't allow", false), ("Allow", true)].into_iter().enumerate() {
         let rect = [x + u(24.0) + i as f32 * (half + u(8.0)), y + h - u(64.0), half, u(40.0)];

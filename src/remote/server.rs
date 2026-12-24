@@ -71,15 +71,17 @@ const INERT: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img
 /// For HTML files: scripts run, but as a stranger to the app.
 const ISOLATED: &str = "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'";
 
+const NO_FILES: &str = "This device may not open files. Allow it on the computer, in the settings under Devices.";
+
 /// Reads from a phone, and keeps what came too early.
-struct Input<'a> {
-    conn: &'a Conn,
-    early: Vec<u8>,
+pub(super) struct Input<'a> {
+    pub conn: &'a Conn,
+    pub early: Vec<u8>,
 }
 
 impl Input<'_> {
     /// Up to and with this ending.
-    fn until(&mut self, end: &[u8], most: usize) -> io::Result<Vec<u8>> {
+    pub fn until(&mut self, end: &[u8], most: usize) -> io::Result<Vec<u8>> {
         let mut looked = 0;
         loop {
             if let Some(at) = self.early[looked..].windows(end.len()).position(|w| w == end) {
@@ -94,7 +96,7 @@ impl Input<'_> {
         }
     }
 
-    fn exactly(&mut self, len: usize) -> io::Result<Vec<u8>> {
+    pub fn exactly(&mut self, len: usize) -> io::Result<Vec<u8>> {
         while self.early.len() < len {
             self.more()?;
         }
@@ -113,7 +115,7 @@ impl Input<'_> {
         }
     }
 
-    fn line(&mut self) -> io::Result<String> {
+    pub fn line(&mut self) -> io::Result<String> {
         let line = self.until(b"\n", 4096)?;
         String::from_utf8(line).map(|l| l.trim_end().to_owned()).map_err(io::Error::other)
     }
@@ -132,7 +134,8 @@ fn answer(remote: &Remote, conn: &Arc<Conn>) -> io::Result<()> {
     if what == "pair" {
         let asked: Value = serde_json::from_str(&input.line()?)?;
         let word = |name: &str| asked[name].as_str().unwrap_or_default().to_owned();
-        let done = remote.pair(conn, &word("code"), &word("name"), || drop((&**conn).write_all(b"wait\n")));
+        let computer = asked["computer"] == true;
+        let done = remote.pair(conn, &word("code"), &word("name"), computer, || drop((&**conn).write_all(b"wait\n")));
         let done =
             done.map_or_else(|e| json!({ "error": e }), |()| json!({ "name": crate::platform::computer_name() }));
         out.write_all(format!("{done}\n").as_bytes())?;
@@ -154,7 +157,9 @@ fn answer(remote: &Remote, conn: &Arc<Conn>) -> io::Result<()> {
             while http(remote, conn, &mut input, rest, &phone)? {}
         }
         "file" => {
-            let opened = files::absolute(rest).and_then(|path| std::fs::File::open(path).map_err(|e| e.to_string()));
+            let allowed = if remote.may_open_files(&conn.phone) { Ok(rest) } else { Err(NO_FILES.to_owned()) };
+            let opened =
+                allowed.and_then(files::absolute).and_then(|path| std::fs::File::open(path).map_err(|e| e.to_string()));
             match opened.and_then(|file| Ok((file.metadata().map_err(|e| e.to_string())?.len(), file))) {
                 Ok((size, file)) => {
                     out.write_all(format!("{size}\n").as_bytes())?;
@@ -170,7 +175,7 @@ fn answer(remote: &Remote, conn: &Arc<Conn>) -> io::Result<()> {
     Ok(())
 }
 
-fn copy(mut from: impl Read, mut to: impl Write) -> io::Result<()> {
+pub(super) fn copy(mut from: impl Read, mut to: impl Write) -> io::Result<()> {
     let mut buffer = vec![0; 64 * 1024];
     loop {
         match from.read(&mut buffer)? {
@@ -257,11 +262,13 @@ fn http(remote: &Remote, conn: &Arc<Conn>, input: &mut Input, secret: &str, phon
         return Ok(false);
     }
     let body = input.exactly(length)?;
+    // Asked for every request, so it ends at once when it is taken back.
+    let files = remote.may_open_files(&conn.phone);
 
     if let Some(rest) = head.path.strip_prefix("/view/") {
         // The page cannot have the secret. The name of its folder is one of its own.
         let found = rest.split_once('/').and_then(|(id, file)| files::inside(&remote.view(id)?, file));
-        return match found.filter(|_| head.method == "GET") {
+        return match found.filter(|_| files && head.method == "GET") {
             Some(file) => send_file(conn, &head, &file, ISOLATED),
             None => say(conn, 404, "text/plain", INERT, b"Not found"),
         };
@@ -277,7 +284,8 @@ fn http(remote: &Remote, conn: &Arc<Conn>, input: &mut Input, secret: &str, phon
         return Ok(false);
     }
     let done = match (head.method.as_str(), head.path.as_str()) {
-        ("GET", "/api/sessions") => sessions(remote),
+        ("GET", "/api/sessions") => sessions(remote, files),
+        (_, "/api/files" | "/api/text" | "/api/view" | "/api/file") if !files => Err(NO_FILES.into()),
         ("POST", "/api/open") => open(remote, &body),
         ("GET", "/api/files") => files::list(&head.query("path")),
         ("GET", "/api/text") => files::text(&head.query("path")),
@@ -341,7 +349,7 @@ fn send_file(mut conn: &Conn, head: &Head, path: &Path, rules: &str) -> io::Resu
     Ok(path.metadata().is_ok_and(|m| m.len() >= from + length))
 }
 
-fn sessions(remote: &Remote) -> Result<Value, String> {
+fn sessions(remote: &Remote, files: bool) -> Result<Value, String> {
     let (reply, answer) = sync_channel(1);
     (remote.ask)(Ask::Sessions(reply));
     let all = answer.recv_timeout(ANSWER).map_err(|_| "ffs does not answer.")?;
@@ -364,6 +372,7 @@ fn sessions(remote: &Remote) -> Result<Value, String> {
             json!({ "folder": pin.folder, "icon": pin.icon.as_deref().and_then(crate::ui::pin_icon) })
         }).collect::<Vec<_>>(),
         "sessions": all.collect::<Vec<_>>(),
+        "files": files,
     }))
 }
 
@@ -431,7 +440,7 @@ fn terminal(
     let early = std::mem::take(&mut input.early);
     let mut from = WebSocket::from_partially_read(&**conn, early, Role::Server, Some(limits));
     let (id, viewer) = (VIEWERS.fetch_add(1, Ordering::Relaxed), Viewer::new());
-    let size = |size| Ask::Size { session, viewer: id, phone: phone.to_owned(), size };
+    let size = |size, shared| Ask::Size { session, viewer: id, phone: phone.to_owned(), size, shared };
     std::thread::scope(|scope| {
         let mut to = WebSocket::from_raw_socket(&**conn, Role::Server, None);
         let (wire, viewer) = (&wire, &viewer);
@@ -471,10 +480,10 @@ fn terminal(
                     }
                     if let (Some(cols), Some(lines)) = (asked["size"][0].as_u64(), asked["size"][1].as_u64()) {
                         let grid = GridSize { cols: cols.clamp(10, 500) as usize, lines: lines.clamp(3, 300) as usize };
-                        (remote.ask)(size(Some(grid)));
+                        (remote.ask)(size(Some(grid), asked["shared"] == true));
                     }
                     if asked["left"] == true {
-                        (remote.ask)(size(None));
+                        (remote.ask)(size(None, false));
                     }
                 }
                 Message::Close(_) => break,
@@ -486,6 +495,6 @@ fn terminal(
         // Or the other thread would go on writing to a phone that does not listen.
         conn.close();
     });
-    (remote.ask)(size(None));
+    (remote.ask)(size(None, false));
     Ok(())
 }

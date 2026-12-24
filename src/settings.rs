@@ -15,7 +15,7 @@ use crate::fx::{self, Effects, Style};
 use crate::gpu::{Frame, Rect};
 use crate::motion::Id;
 use crate::packs;
-use crate::remote::Status;
+use crate::remote::{Device, Status};
 use crate::shell::{self, Found};
 use crate::theme::{THEMES, Theme, mix};
 use crate::ui::{self, Action, PIN_ICONS, contains, icon};
@@ -84,7 +84,7 @@ static SETTINGS: [Setting; 41] = [
     setting("prewarm", &["prewarm"], "Keep a shell ready for the next tab", Switch),
     setting("notifications", &["notifications"], "Notifications", Switch),
     setting("updates", &["updates"], "Look for new versions", Switch),
-    setting("remote", &["remote"], "Let phones connect", Switch),
+    setting("remote", &["remote"], "Let devices connect", Switch),
     setting("sign-in", &["sign_in"], "Start when you sign in", Switch),
 ];
 
@@ -335,7 +335,7 @@ const PAGES: [(&str, &str, char); 11] = [
     ("Background", "A picture behind the text", '\u{f0976}'),
     ("Motion", "What happens when text comes and goes", '\u{f0a8f}'),
     ("Shell", "What new tabs start", icon::SHELL),
-    ("Phone", "Your sessions and files on a phone in the same network", icon::PHONE),
+    ("Devices", "Phones and other computers in the same network, and what they may do", icon::PHONE),
     ("General", "Updates and how ffs behaves", '\u{f08bb}'),
     ("Keyboard", "Every shortcut, and how to change it", '\u{f097b}'),
 ];
@@ -363,8 +363,12 @@ pub enum Row {
     PinLook(usize, Pin),
     /// The code for a phone and how long it works, and where this computer is.
     Pair(Option<(Rc<Status>, Duration)>, String),
-    /// A paired phone, and when it was there.
-    Phone(String, String),
+    /// A paired device, and what it may do.
+    Phone(Device),
+    /// Another computer whose sessions can be opened here.
+    Computer(String),
+    /// To pair with one more.
+    Join,
     Font(String, bool),
     /// To choose font files.
     AddFont,
@@ -538,19 +542,24 @@ impl Panel {
             PHONE => {
                 let mut rows: Vec<Row> = section("Access", named(&["remote", "sign-in"])).collect();
                 let (since, status) = self.phones();
+                let computers = status.computers.iter().cloned().map(Row::Computer).chain([Row::Join]);
+                let others: Vec<Row> =
+                    section("Work in the terminal of another computer", computers.collect()).collect();
                 if !status.on {
-                    rows.push(Row::Note("Install the app ffs remote on your phone, then turn this on to pair it."));
+                    rows.push(Row::Note("Turn this on to pair a phone, or another computer with ffs."));
+                    rows.extend(others);
                     return rows;
                 }
                 let left = status.code.as_ref().and_then(|code| code.1.checked_sub(since.elapsed()));
                 let code = left.map(|left| (status.clone(), left));
-                rows.extend(section("Pair a phone", vec![Row::Pair(code, status.place.clone())]));
-                let phones = status.phones.iter().map(|(name, how)| Row::Phone(name.clone(), how.clone())).collect();
-                rows.extend(section("Paired phones", phones));
+                rows.extend(section("Pair a device", vec![Row::Pair(code, status.place.clone())]));
+                let phones = status.phones.iter().cloned().map(Row::Phone).collect();
+                rows.extend(section("Paired devices, and what they may do", phones));
                 if status.phones.is_empty() {
                     rows.push(Row::Note("None yet."));
                 }
-                rows.push(Row::Head("If a phone cannot connect"));
+                rows.extend(others);
+                rows.push(Row::Head("If a device cannot connect"));
                 rows.push(Row::Note("Both have to be in the same network. Guest networks keep devices apart."));
                 if cfg!(windows) {
                     rows.push(Row::Note("Windows Security, Firewall, Allow an app: ffs has to be allowed there."));
@@ -756,18 +765,38 @@ impl Panel {
             Row::Pins(pins) => self.draw_pins(frame, theme, i, pins, space, hits),
             Row::PinLook(_, pin) => self.draw_pin_look(frame, theme, i, pin, space, hits),
             Row::Pair(code, place) => draw_code(frame, theme, i, (code.as_ref(), place), space, hits),
-            Row::Phone(name, how) => {
-                let w = frame.label_width("Remove", SemiBold, 12.0 * s).ceil() + u(24.0);
-                let area = [to - w, mid - u(14.0), w, u(28.0)];
+            Row::Phone(device) => {
+                let end = small_button(frame, theme, "Remove", true, (i, 1), (to, mid), space, hits);
+                // The switch for files: filled while they are open to the device.
+                let area = [end - u(8.0 + 34.0), mid - u(14.0), u(34.0), u(28.0)];
                 let over = ui::hover(frame, Action::Row(i, 0), area, mouse);
-                frame.veil(area, 8.0 * s, mix(theme.fg, ui.danger, over), 0.07 + 0.08 * over);
-                let color = mix(theme.fg, ui.danger, over);
-                frame.label("Remove", (to - w + u(12.0), mid), SemiBold, 12.0 * s, color, f32::MAX);
+                let color = if device.files {
+                    frame.fill(area, 8.0 * s, mix(theme.accent, ui.field, 0.14 * over));
+                    ui.on_accent
+                } else {
+                    frame.veil(area, 8.0 * s, theme.fg, 0.07 + 0.05 * over);
+                    mix(ui.muted, theme.fg, over)
+                };
+                frame.icon(icon::FILE, area[0] + area[2] / 2.0, mid, 16.0 * s, color);
                 hits.push((area, Action::Row(i, 0)));
-                frame.icon(icon::PHONE, from + u(8.0), mid, 17.0 * s, ui.muted);
-                let room = to - w - from - u(34.0);
-                let end = frame.label(name, (from + u(24.0), mid), Medium, 13.0 * s, theme.fg, room * 0.6);
-                frame.label(how, (end + u(10.0), mid), Medium, 12.0 * s, ui.muted, to - w - end - u(16.0));
+                let sign = if device.computer { icon::LAPTOP } else { icon::PHONE };
+                frame.icon(sign, from + u(8.0), mid, 17.0 * s, ui.muted);
+                let (x, room) = (from + u(26.0), area[0] - from - u(38.0));
+                let end = frame.label(&device.name, (x, mid - u(9.0)), Medium, 13.0 * s, theme.fg, room * 0.6);
+                let left = x + room - end - u(8.0);
+                frame.label(&device.how, (end + u(8.0), mid - u(9.0)), Medium, 12.0 * s, ui.muted, left);
+                frame.label(device.access(), (x, mid + u(10.0)), Medium, 12.0 * s, ui.muted, room);
+            }
+            Row::Computer(name) => {
+                let end = small_button(frame, theme, "Forget", true, (i, 1), (to, mid), space, hits);
+                let end = small_button(frame, theme, "Join", false, (i, 0), (end - u(8.0), mid), space, hits);
+                frame.icon(icon::LAPTOP, from + u(8.0), mid, 17.0 * s, ui.muted);
+                frame.label(name, (from + u(26.0), mid), Medium, 13.0 * s, theme.fg, end - from - u(38.0));
+            }
+            Row::Join => {
+                let end = small_button(frame, theme, "Paste its code", false, (i, 0), (to, mid), space, hits);
+                let about = "Copy the code there, in its settings under Devices.";
+                frame.label(about, (from, mid), Medium, 13.0 * s, theme.fg, end - from - u(12.0));
             }
             Row::Font(family, on) => {
                 let name = if family == "default" { "Spline Sans Mono" } else { family };
@@ -1164,6 +1193,30 @@ impl Panel {
     }
 }
 
+/// At the right end of a row. Returns where it starts.
+#[allow(clippy::too_many_arguments)]
+fn small_button(
+    frame: &mut Frame,
+    theme: &Theme,
+    text: &str,
+    danger: bool,
+    (row, choice): (usize, usize),
+    (end, mid): (f32, f32),
+    space: &Space,
+    hits: &mut Vec<(Rect, Action)>,
+) -> f32 {
+    let s = space.s;
+    let u = |v: f32| (v * s).round();
+    let w = frame.label_width(text, SemiBold, 12.0 * s).ceil() + u(24.0);
+    let area = [end - w, mid - u(14.0), w, u(28.0)];
+    let over = ui::hover(frame, Action::Row(row, choice), area, space.mouse);
+    let color = if danger { mix(theme.fg, theme.ui().danger, over) } else { theme.fg };
+    frame.veil(area, 8.0 * s, color, 0.07 + 0.08 * over);
+    frame.label(text, (end - w + u(12.0), mid), SemiBold, 12.0 * s, color, f32::MAX);
+    hits.push((area, Action::Row(row, choice)));
+    end - w
+}
+
 /// The QR code, or only a button that makes one.
 fn draw_code(
     frame: &mut Frame,
@@ -1177,17 +1230,19 @@ fn draw_code(
     let Space { from, to, y, h, s, mouse, .. } = *space;
     let u = |v: f32| (v * s).round();
     let found = code.and_then(|(status, left)| status.code.as_ref().map(|(qr, _)| (qr, left)));
-    let button = |frame: &mut Frame, text: &str, x: f32, mid: f32, hits: &mut Vec<(Rect, Action)>| {
+    let button = |frame: &mut Frame, text: &str, k: usize, x: f32, mid: f32, hits: &mut Vec<(Rect, Action)>| {
         let area = [x, mid - u(15.0), frame.label_width(text, SemiBold, 12.0 * s).ceil() + u(28.0), u(30.0)];
-        let over = ui::hover(frame, Action::Row(i, 0), area, mouse);
+        let over = ui::hover(frame, Action::Row(i, k), area, mouse);
         frame.fill(area, 8.0 * s, mix(ui.raised, ui.hover, over));
         frame.label(text, (x + u(14.0), mid), SemiBold, 12.0 * s, theme.fg, f32::MAX);
-        hits.push((area, Action::Row(i, 0)));
+        hits.push((area, Action::Row(i, k)));
+        x + area[2]
     };
     let Some((qr, left)) = found else {
         let w = frame.label_width("Show a code", SemiBold, 12.0 * s).ceil() + u(28.0);
-        frame.label("A code pairs one phone.", (from, y + h / 2.0), Medium, 13.0 * s, theme.fg, to - from - w);
-        return button(frame, "Show a code", to - w, y + h / 2.0, hits);
+        frame.label("A code pairs one device.", (from, y + h / 2.0), Medium, 13.0 * s, theme.fg, to - from - w);
+        button(frame, "Show a code", 0, to - w, y + h / 2.0, hits);
+        return;
     };
     // Always dark on white, and every module on whole pixels.
     let side = h - u(28.0);
@@ -1220,7 +1275,7 @@ fn draw_code(
     let seconds = left.as_secs();
     let lines = [
         ("Scan this with the app ffs remote".to_owned(), SemiBold, 14.0, theme.fg),
-        ("Then allow the phone here.".into(), Medium, 12.5, ui.muted),
+        ("Or copy it for another ffs. Then allow it here.".into(), Medium, 12.5, ui.muted),
         (format!("Works once, for {}:{:02}", seconds / 60, seconds % 60), Medium, 12.5, ui.muted),
         (place.to_owned(), Medium, 12.5, ui.muted),
     ];
@@ -1229,7 +1284,8 @@ fn draw_code(
         frame.label(&text, (x, mid), font, px * s, color, to - x);
         mid += u(23.0);
     }
-    button(frame, "New code", x, mid + u(18.0), hits);
+    let end = button(frame, "New code", 0, x, mid + u(18.0), hits);
+    button(frame, "Copy code", 1, end + u(8.0), mid + u(18.0), hits);
 }
 
 fn update_row() -> Row {
@@ -1275,7 +1331,8 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
         Row::Pins(_) => u(2.0 * 64.0 + 2.0 * 10.0),
         Row::PinLook(..) => u(60.0) + (PIN_ICONS.len() / ICONS_ACROSS + 1) as f32 * u(36.0) + u(8.0),
         Row::Pair(code, _) => u(if code.is_some() { 224.0 } else { 54.0 }),
-        Row::Phone(..) => u(46.0),
+        Row::Phone(..) => u(58.0),
+        Row::Computer(..) | Row::Join => u(46.0),
         Row::Font(..) | Row::AddFont | Row::Shell(..) => u(42.0),
         Row::Key(..) | Row::Note(_) => u(40.0),
         Row::Update(..) => u(54.0),
@@ -1317,8 +1374,8 @@ fn hint(name: &str) -> &'static str {
         "wallpaper-fit" => "Fill cuts off the edges, whole shows all of it",
         "animations" => "Off means that text simply appears",
         "power" => "Little lights where you type and where the cursor goes",
-        "remote" => "In the same network. A paired phone can do anything here that you can",
-        "sign-in" => "Without a window, so phones find it",
+        "remote" => "In the same network. Every device you pair can type in your shells",
+        "sign-in" => "Without a window, so devices find it",
         "updates" => "Asks GitHub once a day",
         "background" => "Windows open at once, even after you closed the last one",
         "prewarm" => "New tabs do not have to wait for their prompt",

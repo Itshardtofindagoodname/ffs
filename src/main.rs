@@ -99,10 +99,12 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs agents on                tell Claude Code, Codex, Gemini CLI and opencode
   ffs default-terminal on      open programs and scripts in ffs (Windows 11)
 
-  ffs remote on                use your sessions from your phone, in the same network
-  ffs remote                   whether it is on, and the paired phones
-  ffs remote pair              a code for one more phone
-  ffs remote remove <phone>    disconnect a phone for good
+  ffs remote on                let your phone or another ffs use your sessions, in the same network
+  ffs remote                   whether it is on, and the paired devices with what they may do
+  ffs remote pair              a code for one more device
+  ffs remote files on <device> let it open your files, or off
+  ffs remote remove <device>   disconnect a device for good
+  ffs remote join <code>       work in the terminal of another computer
   ffs remote off
 
   ffs settings               every setting and its value

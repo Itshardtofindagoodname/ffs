@@ -25,6 +25,8 @@ pub enum Command {
     Links,
     /// One of the links that the palette lists.
     Link(usize),
+    /// One of the sessions of another computer that the palette lists.
+    Join(usize),
     MovePreview,
     Palette,
     Settings,
