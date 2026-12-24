@@ -18,10 +18,10 @@
 
 </div>
 
-![A tour of ffs: a command typed with the glitch effect and finished from the history, tests in a command block, a second pane with a server log, a search in the output, Claude Code opening a PDF report and a GitHub page next to the conversation, and the settings changing the theme from light to dark to violet glass](website/demo.gif)
+![A quick look at ffs: commands typed with animated letters, command blocks, the history dropdown, split panes, a search, a tab dragged into a pane, Claude Code showing a PDF and a page it wrote, pinned folders, a second computer and a phone in the same shell, and a recording that plays next to it](website/demo.gif)
 
-<sub>Recorded on Windows 11 with ffs 2.0.0. The waits for Claude play three times faster, everything else is in
-real time.</sub>
+<sub>Recorded on Windows 11 with ffs 3.1.0, in the theme MaterialOcean with the waves as wallpaper. Parts of it play
+faster than real time. The website has [a film for each feature](https://itshardtofindagoodname.github.io/ffs/).</sub>
 
 ## Contents
 
@@ -51,9 +51,9 @@ What it does differently:
   in a box at the bottom, with suggestions from what you ran before.
 - **Previews next to the shell.** Ctrl+click a file or a web address in the output and it opens beside the shell:
   Markdown, source code, pictures, PDFs, web pages, folders.
-- **Your sessions on your phone.** With [ffs remote](#ffs-remote-your-sessions-on-an-android-phone), an Android phone
-  in the same Wi-Fi shows and controls the live sessions of your computer, its files and its localhost pages. No
-  account, no server in between.
+- **One shell, several devices.** With [ffs remote](#ffs-remote-your-sessions-on-a-phone-or-another-computer), another
+  ffs or an Android phone in the same network works in your live sessions with you. You choose for each device whether
+  it may open your files too. No account, no server in between.
 - **It records itself.** Ctrl+Shift+M makes a GIF or MP4 straight from the GPU, without a screen recorder, other
   windows or notifications.
 - **It starts fast.** On the computer it was built on, a cold start shows a window in about 270 ms and a new window
@@ -103,7 +103,7 @@ You can also download the files yourself from the
 | `ffs-<version>-linux-x86_64.deb` | Debian, Ubuntu and others with apt |
 | `ffs-<version>-linux-x86_64.AppImage` | any Linux, run it as it is |
 | `ffs-<version>-linux-x86_64.tar.gz` | any Linux: the program, its `.desktop` file and icon |
-| `ffs-remote-<version>.apk` | an Android phone, 10 or newer, see [ffs remote](#ffs-remote-your-sessions-on-an-android-phone) |
+| `ffs-remote-<version>.apk` | an Android phone, 10 or newer, see [ffs remote](#ffs-remote-your-sessions-on-a-phone-or-another-computer) |
 | `SHA256SUMS` | the checksums of all of the above |
 
 They are not signed yet, so a browser download gets a warning. On Windows choose "More info", then "Run anyway". On
@@ -149,6 +149,9 @@ cd android
 The packages come from `packaging/windows/ffs.iss` (Inno Setup), `packaging/macos/package.sh` and
 `packaging/linux/package.sh`. A tag `v*` builds and tests all of them on GitHub Actions and publishes
 the release as soon as Windows, Linux and Android are done. The Mac app is added to it when its own job is done.
+A push to `main` makes that tag by itself: when CI has passed and the version in `Cargo.toml` has no tag yet,
+`.github/workflows/site.yml` creates it. The same file puts `website/` on GitHub Pages, and the page always links to
+the newest release.
 The app of a release is signed with the key in the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep that key: phones only take updates that are signed with it.
 
@@ -215,10 +218,15 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs default-terminal on` | open console programs and scripts in ffs, Windows 11 |
 | `ffs add <url or zip>` | install a pack of themes and effects |
 | `ffs packs`, `ffs remove <pack>` | list and remove packs |
-| `ffs remote on`, `ffs remote off` | let phones connect, or stop it and disconnect them, see [ffs remote](#ffs-remote-your-sessions-on-an-android-phone) |
-| `ffs remote` | whether it is on, and the paired phones |
-| `ffs remote pair` | a new code to pair a phone with |
-| `ffs remote remove <phone>` | a phone that may no longer connect |
+| `ffs remote on`, `ffs remote off` | let phones and other computers connect, or stop it and disconnect them, see [ffs remote](#ffs-remote-your-sessions-on-a-phone-or-another-computer) |
+| `ffs remote` | whether it is on, and the paired devices with what they may do |
+| `ffs remote pair` | a new code to pair a phone or computer with |
+| `ffs remote files on <device>`, `ffs remote files off <device>` | let a paired device open your files, or stop it |
+| `ffs remote remove <device>` | a device that may no longer connect |
+| `ffs remote join <code>`, `ffs remote join <computer>` | open a session of another computer in a tab |
+| `ffs remote get <computer> <file>` | copy a file from there, if it allows that |
+| `ffs remote port <computer> <port>` | open its `localhost` port here |
+| `ffs remote leave <computer>` | forget that computer |
 | `ffs update` | install the newest ffs |
 | `ffs why-slow` | find the slow lines in your shell profile |
 
@@ -405,7 +413,7 @@ or from the command palette. The Tabs page of the settings shows all six places:
 folder, the x takes a pin away. Click a pin there to show an icon instead of its first letter, or to change its
 folder. In `ffs.toml` they are `pins`.
 
-### ffs remote, your sessions on an Android phone
+### ffs remote, your sessions on a phone or another computer
 
 The app shows the live sessions of your computer on your phone, in the same Wi-Fi: watch an agent, answer it, start
 another one, browse folders, open photos, PDFs, videos and documents, and look at pages on `localhost`. There is no
@@ -414,21 +422,43 @@ account and no server, the phone talks to your computer directly, also while the
 1. Install `ffs-remote-<version>.apk` from the
    [latest release](https://github.com/Itshardtofindagoodname/ffs/releases/latest) on the phone. Android asks whether
    your browser may install apps.
-2. On the computer, run `ffs remote on`, or turn on "Let phones connect" in the settings, under Phone. If Windows
+2. On the computer, run `ffs remote on`, or turn on "Let devices connect" in the settings, under Devices. If Windows
    asks whether ffs may use the network, allow it.
 3. In the app, tap "Pair a computer" and scan the code. It works once and for five minutes.
 4. ffs asks whether the phone may connect. Compare the number with the one on the phone and choose Allow.
 
 After that the phone finds the computer by itself, also when its address changes.
 
-> **A paired phone can do anything on the computer that you can.** It types in your shells, starts programs and reads
-> your files. Only pair your own phone, and run `ffs remote remove <phone>` when you lose it.
+#### Work together from another ffs
+
+Another ffs, 3.1 or newer, in the same network can open your session as a tab, and you both type in it.
+
+1. On your computer, turn on "Let devices connect" in the settings, under Devices. Choose "Show a code", then "Copy
+   code", and send it to the other person.
+2. There, copy the code and choose "Paste its code" on the same page, or run `ffs remote join <code>`.
+3. Both computers show a number. If it is the same, choose Allow.
+
+Later, `ffs remote join <computer>` or Join on that page opens a session again, without a code. If there are several,
+ffs asks which. The session takes the size that fits both windows, and the head of the pane says who is with you.
+Closing the tab there does not end your shell.
+
+#### What a device may do
+
+The Devices page lists every paired phone and computer with its access: terminal and servers, or files as well. The
+file icon next to a device turns its access to files on and off, and off works at once. A new device starts without
+it; phones that you paired before 3.1 keep it.
+
+> **A paired device can do anything on the computer that you can.** It types in your shells and starts programs as you.
+> The file switch closes the file browser, previews and downloads, but a command typed in the shell can still read a
+> file. Only pair devices of people you trust, and run `ffs remote remove <device>` when one is lost.
+
+#### On the phone
 
 | | |
 |---|---|
 | Sessions | every tab and pane, with its folder and whether something runs. A pinned folder is one tap away in "New session" |
 | Terminal | Esc, Tab, Ctrl, arrows, Enter and paste above the keyboard. Drag to scroll, hold to select and copy, two fingers for the size of the text |
-| Files | photos, Markdown, text, source code, PDF, video and HTML. Word files and others go to an app on the phone |
+| Files, once allowed | photos, Markdown, text, source code, PDF, video and HTML. Word files and others go to an app on the phone |
 | Localhost | a port of the computer, opened on the phone at the same number, with live reload. Only the ports you open, until you close them. While one is open, other apps on the phone can reach it too |
 | `ffs show` | what an agent or a script shows in a session is offered on the phone as well, if that session is open there |
 
@@ -472,8 +502,7 @@ Ctrl+Shift+F searches everything that can be scrolled back to. Enter goes to old
 
 ffs records itself, no screen recorder needed. Every frame comes straight from the GPU with all effects, and other
 windows, notifications and the desktop are never in the picture. Web pages in a preview are not either, because the
-system draws those. The demo at the top was made this way, apart from the part with
-Claude Code, which shows web pages.
+system draws those.
 
 1. Give the window the size the video should have. A recording ends when the size changes.
 2. Press Ctrl+Shift+M, or choose "Start or stop recording" in the command palette. A red sign at the top shows the
@@ -592,7 +621,7 @@ background = true        # stay in the background for a fast next window
 prewarm = true           # keep a shell ready for the next tab
 notifications = true
 updates = true
-remote = false           # let paired phones connect
+remote = false           # let paired phones and computers connect
 sign_in = false          # start in the background when you sign in
 pins = []                # up to 6 folders above the tabs, like ["C:/code/ffs", { folder = "C:/code/app", icon = "rocket" }]
 shell_integration = true
@@ -686,6 +715,28 @@ ffs uses the most memory: about 140 MB, against about 40 MB for WezTerm and Alac
   well, and the numbers above say nothing about it.
 
 kitty, Ghostty and iTerm2 do not run on Windows and Warp was not measured, so they are compared on features only.
+
+### Memory with files and pages open
+
+On its own ffs uses about twice the memory of Windows Terminal. It can use less than a terminal, a browser and a file
+manager together, because it shows files and pages itself. Measured on the same laptop on 22 December 2026, with
+PowerShell 7 in both terminals, each row on top of the one before:
+
+| open | ffs 1.5.1 | separate apps | which apps |
+|---|---:|---:|---|
+| PowerShell | 193 MB | **94 MB** | Windows Terminal 1.25 |
+| and a folder | 200 MB | **192 MB** | and a File Explorer window |
+| and a web page | **356 MB** | 439 MB | and Edge 159 |
+| and a PDF | **458 MB** | 557 MB | and a second tab in Edge |
+
+With all of it open, ffs used about 100 MB less, close to a fifth. That is the memory of the File Explorer window:
+without it the separate apps need 457 MB, the same as ffs. If your browser is open anyway, another tab in it costs less
+than a page in ffs. About 30 MB of ffs is the PowerShell it keeps ready for the next tab, `ffs prewarm off` saves them.
+
+- The memory is private memory, as above, the median of 3 runs and of 6 for Edge. ffs includes the WebView2 processes
+  that show its pages. For File Explorer, which Windows always runs, only what the window added is counted.
+- ffs had its default settings and showed each thing in a tab of its own. PowerShell ran without a profile. Edge ran as
+  a guest, without extensions or an account. The page was a long one from the Rust documentation, stored on the laptop.
 
 ### Features
 

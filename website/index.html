@@ -3,114 +3,296 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ffs, a fast, animated terminal</title>
-<meta name="description" content="A terminal that animates every key on the GPU, in every shell and in vim. Windows, Linux and macOS.">
+<title>ffs, the terminal for fun's sake</title>
+<meta name="description" content="A fast terminal that animates every key, shows files and pages next to the shell, and lets other computers work in it with you. Free for Windows, macOS, Linux and Android.">
+<meta name="theme-color" content="#161616">
+<meta property="og:title" content="ffs, the terminal for fun's sake">
+<meta property="og:description" content="Every key is animated, files open next to the shell, and a friend can type along. Free for Windows, macOS and Linux.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://itshardtofindagoodname.github.io/ffs/films/main.jpg">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600&family=Spline+Sans+Mono&display=swap">
+<link rel="preload" href="fonts/Oi.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/YatraOne.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
 </head>
 <body>
-<header><div>
-  <a class="brand" href="#top"><img src="favicon.svg" alt="" width="26" height="26">ffs</a>
-  <a class="wide" href="#keys">Keys</a>
-  <a class="wide" href="#record">Record</a>
-  <a class="wide" href="#settings">Settings</a>
-  <a class="wide" href="#packs">Packs</a>
-  <a href="https://github.com/Itshardtofindagoodname/ffs">GitHub</a>
-</div></header>
-<main id="top">
-  <h1>The terminal, for fun's sake.</h1>
-  <p class="lead">ffs animates what you type, delete and run, in every shell and in programs like vim. The text itself is never late.</p>
-  <div class="actions">
-    <a class="button main" href="https://github.com/Itshardtofindagoodname/ffs/releases/latest">Download</a>
-    <a class="button" href="#install">How to install</a>
+<a class="skip" href="#home">Skip to content</a>
+<header class="top">
+  <a class="brand" href="#home" aria-label="ffs, home"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M16 12H24V28H16ZM40 20H52V28H40ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/></svg></a>
+  <nav aria-label="Main">
+    <a href="#home" aria-current="true">Home</a>
+    <a href="#downloads">Downloads</a>
+    <a href="#docs">Docs</a>
+    <i class="marker" aria-hidden="true"></i>
+  </nav>
+  <a class="source" href="https://github.com/Itshardtofindagoodname/ffs">GitHub</a>
+</header>
+
+<main>
+<section id="home" data-title="Home">
+  <div class="hero wrap">
+    <h1><span class="sr">The terminal, for fun's sake.</span><span class="line one" aria-hidden="true">The terminal,</span></h1>
+    <form class="line poster" autocomplete="off">
+      <span class="letters" aria-hidden="true">for fun's sake.</span>
+      <input id="poster" aria-label="Type here to try the blur effect of ffs" value="for fun's sake." maxlength="40" spellcheck="false" autocapitalize="off">
+    </form>
+    <div class="pitch">
+      <p>ffs animates what you type, delete and run, in every shell and inside programs like vim. The text itself is never late: it is there at once, only the drawing plays.</p>
+      <div class="actions">
+        <a class="button" data-os href="https://github.com/Itshardtofindagoodname/ffs/releases/latest">Download ffs</a>
+        <a class="button plain" href="#docs">Read the docs</a>
+      </div>
+      <p class="small"><span data-version>Free and open source</span>, for Windows, macOS and Linux</p>
+    </div>
   </div>
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="demo.png">
-    <img class="demo" src="demo.gif" width="960" height="596" alt="A tour of ffs: a command typed with the glitch effect and finished from the history, tests in a command block, a second pane with a server log, a search in the output, Claude Code opening a PDF report and a GitHub page next to the conversation, and the settings changing the theme from light to dark to violet glass">
-  </picture>
 
-  <h2>What it does</h2>
-  <h3>A box to type in</h3>
-  <p>Shell, folder and branch at the top, commands and their output in the middle, your input at the bottom. Programs like vim get the whole window. Prefer a plain prompt? <code>ffs input inline</code>.</p>
-  <h3>Command blocks</h3>
-  <p>Each command shows its run time and exit code. Copy the output, type it again, or fold it away. Works with oh-my-posh, oh-my-zsh and starship.</p>
-  <h3>A prompt that is already there</h3>
-  <p>ffs keeps one shell started, so new tabs and windows open with their prompt. <code>ffs why-slow</code> shows which lines of your profile cost the time.</p>
-  <h3>Links and files, right here</h3>
-  <p><kbd>Ctrl</kbd>+click an address or a file name and it opens next to the shell: web pages, PDFs, pictures, Markdown, source code. The preview follows every change of the file. On Linux, web pages and PDFs open in your own programs.</p>
-  <h3>Agents know about it</h3>
-  <p>After <code>ffs agents on</code>, Claude Code, Codex, Gemini CLI and opencode can show you a document, a picture or a page on localhost next to the conversation.</p>
-  <h3>Panes that go where you drag them</h3>
-  <p>Drop a tab on the side of a pane, or on the edge of the window to put it next to all of them. Groups stay together, side by side and stacked as you like. Drag a pane up to the tabs and it is a tab again.</p>
-  <h3>Your shells</h3>
-  <p>PowerShell, Command Prompt, Git Bash, WSL, bash, zsh, fish: choose the one for new tabs in the settings, or open a single tab with another.</p>
-  <h3>Search</h3>
-  <p><kbd>Ctrl+Shift+F</kbd> finds text in all the output there is, with regular expressions if you like, and copies every line that matches.</p>
-  <h3>Suggestions</h3>
-  <p>Commands you ran before appear as you type, those of the current folder first. <kbd>Ctrl+Space</kbd> lists commands and files.</p>
+  <div class="tour wrap" id="tour">
+    <div class="says">
+      <h2>Everything next to the shell</h2>
+      <p>One minute with ffs. Choose a moment to jump to it.</p>
+    </div>
+    <div class="player">
+      <div class="film">
+        <video src="films/main.mp4" poster="films/main.jpg" width="1280" height="760" muted loop playsinline preload="none" aria-label="A quick look at ffs: text effects, command blocks, the history dropdown, split panes, search, Claude Code with a PDF and a page beside it, pinned folders, a second computer and a phone in the same shell, and a recording"></video>
+        <button type="button" class="hold" aria-label="Play the film">Play</button>
+      </div>
+      <ol class="chapters">
+        <li><button type="button" data-at="0">Animations</button></li>
+        <li><button type="button" data-at="2.95">More effects</button></li>
+        <li><button type="button" data-at="6.0">Command blocks</button></li>
+        <li><button type="button" data-at="9.15">History dropdown</button></li>
+        <li><button type="button" data-at="13.08">Split panes</button></li>
+        <li><button type="button" data-at="16.99">Search</button></li>
+        <li><button type="button" data-at="19.64">Drag a tab</button></li>
+        <li><button type="button" data-at="23.99">Agents</button></li>
+        <li><button type="button" data-at="28.28">Live preview</button></li>
+        <li><button type="button" data-at="32.7">Pins</button></li>
+        <li><button type="button" data-at="37.36">Two computers</button></li>
+        <li><button type="button" data-at="43.86">Your phone</button></li>
+        <li><button type="button" data-at="48.85">Recording</button></li>
+        <li><button type="button" data-at="51.9">Play it back</button></li>
+      </ol>
+    </div>
+  </div>
 
-  <h2 id="install">Install</h2>
-  <p>On Windows, run this in PowerShell. When a new version is out, ffs tells you, and <code>ffs update</code> installs it.</p>
-<pre><code>irm https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.ps1 | iex</code></pre>
-  <p>Or get the file for your system from the <a href="https://github.com/Itshardtofindagoodname/ffs/releases/latest">latest release</a>.</p>
-  <table>
-    <tr><th>System</th><th>File</th></tr>
-    <tr><td>Windows 10 and 11</td><td><code>windows-x64-setup.exe</code>, or the <code>.zip</code> without an installer</td></tr>
-    <tr><td>macOS 11 or newer</td><td><code>macos.dmg</code>, for Apple silicon and Intel</td></tr>
-    <tr><td>Debian, Ubuntu</td><td><code>.deb</code></td></tr>
-    <tr><td>Other Linux</td><td><code>.AppImage</code> or <code>.tar.gz</code></td></tr>
-  </table>
-  <p>The files are not signed yet. If you download the Windows installer with a browser, Windows warns you: choose <em>More info</em>, then <em>Run anyway</em>. On macOS, allow ffs under <em>System Settings, Privacy &amp; Security</em>.</p>
+  <div class="part over wrap" id="animations">
+    <div class="says">
+      <h2>Animations</h2>
+      <p>Each letter you type, delete, complete or bring back can have its own effect, and there are 23 to choose from. They play in vim and in agents too. Copy and search always see the plain text.</p>
+      <p><code>ffs typing particles</code></p>
+    </div>
+    <div class="film">
+        <video src="films/animations.mp4" poster="films/animations.jpg" width="900" height="534" muted loop playsinline preload="none" aria-label="Commands typed in ffs with the effects blur, glitch, particles, spring, neon and bounce"></video>
+        <button type="button" class="hold" aria-label="Play the film">Play</button>
+      </div>
+  </div>
 
-  <h2 id="keys">Keys</h2>
-  <p>On macOS, use Cmd in place of Ctrl+Shift. All of these can be changed on the Keys page of the settings.</p>
-  <table>
-    <tr><td><kbd>Ctrl+Shift+K</kbd></td><td>command palette</td></tr>
-    <tr><td><kbd>Ctrl+,</kbd></td><td>settings</td></tr>
-    <tr><td><kbd>Ctrl+Shift+B</kbd></td><td>open or close the sidebar with the tabs</td></tr>
-    <tr><td><kbd>Ctrl+Space</kbd></td><td>suggest commands and files</td></tr>
-    <tr><td><kbd>Ctrl+Shift+T</kbd> <kbd>Ctrl+Shift+N</kbd></td><td>new tab, new window</td></tr>
-    <tr><td><kbd>Ctrl+Shift+F</kbd></td><td>search the output</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+click</td><td>look at a link or file next to the shell</td></tr>
-    <tr><td><kbd>Ctrl+Shift+D</kbd> <kbd>Ctrl+Shift+S</kbd></td><td>split to the right, down</td></tr>
-    <tr><td><kbd>Ctrl+Shift+O</kbd> <kbd>Ctrl+Shift+E</kbd></td><td>copy output, fold output</td></tr>
-    <tr><td><kbd>Ctrl+Shift+M</kbd></td><td>start or stop recording</td></tr>
-  </table>
+  <div class="part wide wrap" id="wifi">
+    <div class="says">
+      <h2>Remote using Wi-Fi</h2>
+      <p>Another ffs in the same network opens your session as a tab, and you both type in it. The Android app does the same from your phone. There is no account and no server: your devices talk to each other directly, encrypted.</p>
+    </div>
+    <div class="film">
+        <video src="films/wifi.mp4" poster="films/wifi.jpg" width="1640" height="700" muted loop playsinline preload="none" aria-label="Studio allows Laptop to connect, both type in the same shell, then a phone runs a command in it, and the file icon beside Laptop turns file access on and off"></video>
+        <button type="button" class="hold" aria-label="Play the film">Play</button>
+      </div>
+    <div class="live">
+      <h3>Try it, both sides are live</h3>
+    <div class="desks">
+      <div class="term" data-side="host">
+        <div class="bar"><b>Your computer</b><span>With Maya's laptop</span></div>
+        <div class="out" role="log" aria-label="Shared shell"></div>
+        <form><label for="host">&gt;</label><input id="host" placeholder="ls" spellcheck="false" autocapitalize="off" autocomplete="off"></form>
+      </div>
+      <div class="link">
+        <i aria-hidden="true"></i>
+        <button type="button" class="files" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM13.500 3v5.500H19"/></svg><span>Files off</span></button>
+        <i aria-hidden="true"></i>
+      </div>
+      <div class="term" data-side="guest">
+        <div class="bar"><b>Maya's laptop</b><button type="button" class="get">Get notes.md</button></div>
+        <div class="out" aria-hidden="true"></div>
+        <form><label for="guest">&gt;</label><input id="guest" placeholder="git log" spellcheck="false" autocapitalize="off" autocomplete="off"></form>
+      </div>
+    </div>
+    <p class="note" role="status">Every device has its own switch for files. It starts off, and turning it off again works at once.</p>
+    </div>
+  </div>
 
-  <h2 id="record">Record your terminal</h2>
-  <p>ffs records itself, no screen recorder needed. Frames come straight from the GPU with every effect, and other windows and notifications are never in the picture. The demo above was made this way, apart from the part with Claude Code: web pages in a preview are not part of a recording.</p>
-  <ol>
-    <li>Give the window the size the video should have. A recording ends when the size changes.</li>
-    <li>Press <kbd>Ctrl+Shift+M</kbd>. A red sign at the top shows the time. It is not part of the recording.</li>
-    <li>Press <kbd>Ctrl+Shift+M</kbd> again. The file is in your videos folder: <code>ffs-1.gif</code>, <code>ffs-2.gif</code> and so on.</li>
-  </ol>
-<pre><code>ffs recording mp4            smaller, all colors, needs ffmpeg
-ffs recording gif            needs nothing
-ffs size 18                  larger text reads better in a video</code></pre>
-  <p>To save somewhere else, set <code>folder</code> under <code>[recording]</code> in <code>ffs.toml</code>.</p>
+  <div class="part left wrap" id="recording">
+    <div class="says">
+      <h2>Recording</h2>
+      <p>Press <kbd>Ctrl+Shift+M</kbd> and ffs films itself, straight from the graphics card. Press it again and the GIF or MP4 is ready.</p>
+      <p>Other windows, notifications and your desktop are never in the picture.</p>
+    </div>
+    <div class="film">
+        <video src="films/recording.mp4" poster="films/recording.jpg" width="1280" height="760" muted loop playsinline preload="none" aria-label="A recording is started, two commands run, and the finished video plays next to the shell"></video>
+        <button type="button" class="hold" aria-label="Play the film">Play</button>
+      </div>
+  </div>
 
-  <h2 id="settings">Settings</h2>
-  <p>Use the panel, the command line or <code>ffs.toml</code>. Open windows follow at once.</p>
-<pre><code>ffs theme ffs-dark           the default is ffs-light, there are 86 more, in every color and in glass
-ffs default-terminal on      programs and scripts open in ffs, on Windows 11
-ffs typing particles         glitch, blink, blur, spring, tracking
-ffs backspace dissolve
+  <div class="part right wrap" id="agents">
+    <div class="says">
+      <h2>Agentic benefits</h2>
+      <p>Your agent can show you things. Ask Claude Code, Codex, Gemini CLI or opencode for the report and it opens beside the conversation: a PDF, a picture, a page on localhost. It follows every change the agent makes.</p>
+      <p>Run this once: <code>ffs agents on</code></p>
+    </div>
+    <div class="film">
+        <video src="films/agents.mp4" poster="films/agents.jpg" width="1280" height="760" muted loop playsinline preload="none" aria-label="Claude Code opens report.pdf next to the conversation, then writes a page from it and shows that too"></video>
+        <button type="button" class="hold" aria-label="Play the film">Play</button>
+      </div>
+  </div>
+
+  <div class="part left wrap" id="pins">
+    <div class="says">
+      <h2>Pin terminals</h2>
+      <p>Keep up to six folders above your tabs. One click goes to the terminal that is open there, or starts one.</p>
+      <p>Pin the folder you are in with <kbd>Ctrl+Shift+I</kbd>, and give it a letter or an icon.</p>
+    </div>
+    <div class="film">
+        <video src="films/pins.mp4" poster="films/pins.jpg" width="1280" height="760" muted loop playsinline preload="none" aria-label="Three folders are pinned, clicked one after the other, and one gets to choose an icon"></video>
+        <button type="button" class="hold" aria-label="Play the film">Play</button>
+      </div>
+  </div>
+
+  <div class="part over wrap" id="extras">
+    <div class="says">
+      <h2>Extras</h2>
+      <p>Split panes, the history dropdown and the rest of what you reach for all day.</p>
+    </div>
+    <div class="player">
+      <div class="film">
+        <video src="films/extras.mp4" poster="films/extras.jpg" width="1280" height="760" muted loop playsinline preload="none" aria-label="A grey suggestion taken with one key, the history dropdown, a folded command, a split pane, a search, a tab dragged into the split, and the command palette"></video>
+        <button type="button" class="hold" aria-label="Play the film">Play</button>
+      </div>
+      <ol class="chapters">
+        <li><button type="button" data-at="0">Suggestions</button></li>
+        <li><button type="button" data-at="3.3">Command history</button></li>
+        <li><button type="button" data-at="8.3">Fold output</button></li>
+        <li><button type="button" data-at="10.2">Split panes</button></li>
+        <li><button type="button" data-at="15.6">Search</button></li>
+        <li><button type="button" data-at="18.7">Drag tabs into panes</button></li>
+        <li><button type="button" data-at="26.2">Command palette</button></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="downloads" data-title="Downloads">
+  <div class="wrap">
+    <div class="head">
+      <h2>Downloads</h2>
+      <p data-release>The newest version, straight from its release on GitHub.</p>
+    </div>
+    <ul class="files-list">
+      <li data-for="windows" data-file="windows-x64-setup.exe"><h3>Windows</h3><p>10 and 11. Installs for you alone, without admin rights.</p><a class="button" href="https://github.com/Itshardtofindagoodname/ffs/releases">Installer</a><a class="also" data-file="windows-x64.zip" href="https://github.com/Itshardtofindagoodname/ffs/releases">or a <code>.zip</code>, nothing installed</a></li>
+      <li data-for="mac" data-file="macos.dmg"><h3>macOS</h3><p>11 or newer. One app for Apple silicon and Intel.</p><a class="button" href="https://github.com/Itshardtofindagoodname/ffs/releases">Disk image</a></li>
+      <li data-for="linux" data-file="linux-x86_64.AppImage"><h3>Linux</h3><p>x86_64. The AppImage runs on any of them.</p><a class="button" href="https://github.com/Itshardtofindagoodname/ffs/releases">AppImage</a><span class="also"><a data-file="linux-x86_64.deb" href="https://github.com/Itshardtofindagoodname/ffs/releases"><code>.deb</code></a> or <a data-file="linux-x86_64.tar.gz" href="https://github.com/Itshardtofindagoodname/ffs/releases"><code>.tar.gz</code></a></span></li>
+      <li data-for="android" data-pattern="^ffs-remote-.*\.apk$"><h3>Android</h3><p>10 or newer. Your sessions on your phone, with ffs on a computer.</p><a class="button" href="https://github.com/Itshardtofindagoodname/ffs/releases">App</a></li>
+    </ul>
+    <div class="oneline">
+      <h3>Or in one line</h3>
+      <p>It downloads the newest release, checks it against its checksums and installs it.</p>
+      <div class="cmd"><span>Windows, PowerShell</span><code>irm https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.ps1 | iex</code><button type="button" class="copy">Copy</button></div>
+      <div class="cmd"><span>macOS and Linux</span><code>curl -fsSL https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/install.sh | sh</code><button type="button" class="copy">Copy</button></div>
+    </div>
+    <p class="note">The files are not signed yet, so a browser download gets a warning. On Windows choose More info, then Run anyway. On macOS, allow ffs under System Settings, Privacy &amp; Security. <a href="https://github.com/Itshardtofindagoodname/ffs/releases">All releases and checksums</a></p>
+  </div>
+</section>
+
+<section id="docs" data-title="Docs">
+  <div class="wrap">
+    <div class="head">
+      <h2>Docs</h2>
+      <p>What you need for the first week. The <a href="https://github.com/Itshardtofindagoodname/ffs#readme">README</a> has everything else, with how it works inside.</p>
+    </div>
+    <div class="docs">
+      <nav class="index" aria-label="Docs">
+        <a href="#start">First steps</a><a href="#keys">Keys</a><a href="#together">Work together</a><a href="#agent-docs">Agents</a><a href="#settings">Settings</a><a href="#record">Recording</a><a href="#packs">Packs</a><a href="#trouble">Trouble</a>
+      </nav>
+      <div class="pages">
+        <article id="start">
+          <h3>First steps</h3>
+          <p>Shell, folder and branch are at the top, commands and their output in the middle, and you type in the box at the bottom. Programs like vim get the whole window. For a plain prompt, run <code>ffs input inline</code>.</p>
+          <p>ffs finds PowerShell, Command Prompt, Git Bash, WSL, bash, <code>zsh</code> and fish. Choose the one for new tabs in the settings, or open a single tab with another from the arrow next to the plus.</p>
+          <p><kbd>Ctrl</kbd>+click an address or a file name in the output and it opens next to the shell: web pages, PDFs, pictures, Markdown, source code. On Linux, web pages and PDFs open in your own programs.</p>
+          <p>When a new version is out, ffs says so at the top of the window. <code>ffs update</code> installs it on Windows, and opens the download page on macOS and Linux.</p>
+        </article>
+        <article id="keys">
+          <h3>Keys</h3>
+          <p>On macOS, use Cmd in place of Ctrl+Shift. All of them can be changed on the Keyboard page of the settings.</p>
+          <table>
+            <tr><td><kbd>Ctrl+Shift+K</kbd></td><td>command palette</td></tr>
+            <tr><td><kbd>Ctrl+,</kbd></td><td>settings</td></tr>
+            <tr><td><kbd>Ctrl+Space</kbd></td><td>suggest commands and files</td></tr>
+            <tr><td><kbd>Ctrl+Shift+B</kbd></td><td>open or close the sidebar with the tabs</td></tr>
+            <tr><td><kbd>Ctrl+Shift+T</kbd> <kbd>Ctrl+Shift+N</kbd></td><td>new tab, new window</td></tr>
+            <tr><td><kbd>Ctrl+Shift+D</kbd> <kbd>Ctrl+Shift+S</kbd></td><td>split to the right, down</td></tr>
+            <tr><td><kbd>Ctrl+Shift+F</kbd></td><td>search the output</td></tr>
+            <tr><td><kbd>Ctrl+Shift+O</kbd> <kbd>Ctrl+Shift+E</kbd></td><td>copy output, fold output</td></tr>
+            <tr><td><kbd>Ctrl+Shift+M</kbd></td><td>start or stop recording</td></tr>
+          </table>
+        </article>
+        <article id="together">
+          <h3>Work together</h3>
+          <p>Both computers need ffs 3.1 and the same network. It is off by default, and then no port is open.</p>
+          <ol>
+            <li>On the computer that shares, open Settings, Devices and turn on <em>Let devices connect</em>. Choose <em>Copy code</em> and send the code to the other person.</li>
+            <li>On the other computer, copy that code and choose <em>Paste its code</em> on the same page.</li>
+            <li>Both show the same number. If they match, choose <em>Allow</em>.</li>
+          </ol>
+          <p>The session opens as a tab. It takes the size that fits both windows. For a phone, scan the same code with the Android app.</p>
+<pre><code>ffs remote on                      share, and show a code
+ffs remote join &lt;code&gt;             join the computer it is from
+ffs remote join &lt;computer&gt;         open one of its sessions again
+ffs remote port &lt;computer&gt; 3000    its localhost:3000, here
+ffs remote get &lt;computer&gt; &lt;file&gt;   a copy of a file
+ffs remote files on &lt;device&gt;       let it open your files
+ffs remote remove &lt;device&gt;</code></pre>
+          <p>The Devices page lists every paired phone and computer with what it may do. The file icon next to it turns file access on and off.</p>
+          <p class="warn">A paired device types in your shells as you. The switch closes the file browser and downloads, but a command can still read a file. Pair only people you trust.</p>
+        </article>
+        <article id="agent-docs">
+          <h3>Agents</h3>
+          <p>Run <code>ffs agents on</code> once. From their next start, Claude Code, Codex, Gemini CLI and opencode know that this terminal can show files and pages. Ask for the report and it opens next to the conversation, and follows every change.</p>
+          <p>For any other agent, add the MCP server <code>ffs mcp</code>. <code>ffs agents off</code> takes it back.</p>
+        </article>
+        <article id="settings">
+          <h3>Settings</h3>
+          <p>Use the panel, the command line or <code>ffs.toml</code>. Open windows follow at once.</p>
+<pre><code>ffs theme ffs-dark           the default is ffs-light
+ffs typing particles         or glitch, blur, spring, neon
 ffs font "Fira Code" 14
 ffs wallpaper desktop ascii 60
 ffs opacity 85
+ffs default-terminal on      programs open in ffs, Windows 11
 ffs settings                 everything there is</code></pre>
-
-  <h2 id="packs">Packs</h2>
-  <p>Themes and effects travel as one zip file. Packs hold colors and shaders, never scripts.</p>
+        </article>
+        <article id="record">
+          <h3>Recording</h3>
+          <p>Give the window its size, press <kbd>Ctrl+Shift+M</kbd>, and press it again to stop. The GIF is in your videos folder. Other windows and notifications are never in the picture, and neither are web pages in a preview.</p>
+<pre><code>ffs recording mp4            smaller, all colors, needs ffmpeg
+ffs size 18                  larger text reads better in a video</code></pre>
+        </article>
+        <article id="packs">
+          <h3>Packs</h3>
+          <p>Themes and effects travel as one <code>.zip</code> file. They hold colors and shaders, never scripts. An effect is one small shader function, and the <a href="https://github.com/Itshardtofindagoodname/ffs#packs">README</a> shows how to write one.</p>
 <pre><code>ffs add https://example.com/ember.zip
-ffs theme ember
-ffs typing burn</code></pre>
-  <p>An effect is one small shader function. The <a href="https://github.com/Itshardtofindagoodname/ffs#packs">README</a> shows how to write one.</p>
+ffs theme ember</code></pre>
+        </article>
+        <article id="trouble">
+          <h3>Trouble</h3>
+          <p><b>A new tab is slow.</b> <code>ffs why-slow</code> shows which lines of your shell profile cost the time.</p>
+          <p><b>A device does not find the computer.</b> Guest and office networks often keep devices apart. On Windows, ffs also has to be allowed under Windows Security, Firewall, Allow an app.</p>
+          <p><b>Something else.</b> <a href="https://github.com/Itshardtofindagoodname/ffs/issues">Open an issue</a> with what <code>ffs --version</code> prints.</p>
+        </article>
+      </div>
+    </div>
+  </div>
+</section>
 </main>
-<footer>GPL-3.0 license. Made by <a href="https://github.com/Itshardtofindagoodname">Itshardtofindagoodname</a>.</footer>
+<footer class="wrap"><p>ffs is free software under the GPL-3.0. Made by <a href="https://github.com/Itshardtofindagoodname">Itshardtofindagoodname</a>.</p></footer>
 </body>
 </html>
