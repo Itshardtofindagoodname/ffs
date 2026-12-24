@@ -147,7 +147,8 @@ cd android
 ```
 
 The packages come from `packaging/windows/ffs.iss` (Inno Setup), `packaging/macos/package.sh` and
-`packaging/linux/package.sh`. A tag `v*` builds and tests all of them on GitHub Actions and makes a draft release.
+`packaging/linux/package.sh`. A tag `v*` builds and tests all of them on GitHub Actions and publishes
+the release as soon as Windows, Linux and Android are done. The Mac app is added to it when its own job is done.
 The app of a release is signed with the key in the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep that key: phones only take updates that are signed with it.
 

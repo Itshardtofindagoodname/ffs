@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         # The oldest Ubuntu, so the binary runs on older distributions too.
-        os: [windows-latest, ubuntu-22.04, macos-latest]
+        os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -64,8 +64,31 @@ jobs:
           xvfb-run -a test/smoke.sh /usr/bin/ffs
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a test/smoke.sh "$PWD"/dist/*.AppImage
 
-      - if: runner.os == 'macOS'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  # On its own, because GitHub often takes hours to find a Mac.
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable
+      - name: Version
         run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [[ $GITHUB_REF == refs/tags/* && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "The tag is $GITHUB_REF_NAME, Cargo.toml says $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: |
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
@@ -123,6 +146,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -133,4 +157,25 @@ jobs:
         run: |
           cd dist
           sha256sum * > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes *
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes *
+          # A release made with this token does not start other workflows by itself.
+          gh workflow run install.yml --repo "$GITHUB_REPOSITORY"
+
+  publish-mac:
+    needs: [mac, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macOS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS
+          sed -i '/\.dmg$/d' SHA256SUMS
+          sha256sum *.dmg >> SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" *.dmg --clobber
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS --clobber
