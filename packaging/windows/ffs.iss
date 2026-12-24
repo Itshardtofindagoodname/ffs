@@ -37,6 +37,8 @@ Name: "{autoprograms}\ffs"; Filename: "{app}\ffs.exe"; AppUserModelID: "{#AppId}
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppId}"; ValueType: string; ValueName: "DisplayName"; ValueData: "ffs"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppId}"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\ffs.png"
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{code:PathWith|{app}}"
+; Written by the setting "Start when you sign in"
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ffs"; Flags: uninsdeletevalue
 #define Menu(str Place) \
   'Root: HKCU; Subkey: "Software\Classes\' + Place + '\shell\ffs"; ValueType: string; ValueData: "Open in ffs"; Flags: uninsdeletekey' + NewLine + \
   'Root: HKCU; Subkey: "Software\Classes\' + Place + '\shell\ffs"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\ffs.exe"' + NewLine + \
