@@ -1,0 +1,30 @@
+# Puts the files of one system into the release of the tag. release.yml calls it for each system.
+name: publish
+on:
+  workflow_call:
+    inputs:
+      system:
+        required: true
+        type: string
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.system }}
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SYSTEM: ${{ inputs.system }}
+        run: |
+          packaging/publish.sh "$GITHUB_REF_NAME" dist
+          if [ "$SYSTEM" = Windows ]; then
+            # An ffs before 3.3 updates to the latest release, so it is that only once Windows is in it.
+            gh release edit "$GITHUB_REF_NAME" --latest
+            # A release made with this token does not start other workflows by itself.
+            gh workflow run install.yml
+          fi

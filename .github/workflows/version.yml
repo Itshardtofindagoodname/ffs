@@ -1,18 +1,15 @@
-# Turns a new version in Cargo.toml into a release once CI has passed on main.
+# Turns a new version in Cargo.toml into a tag and starts its release, which tests every system on its own.
 name: version
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
+  push:
     branches: [main]
+    paths: [Cargo.toml]
 
 permissions:
   contents: read
 
 jobs:
-  release:
-    # A pull request from a fork can have a branch called main too, so only a push counts.
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+  tag:
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -21,17 +18,14 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
       - run: |
           tag="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then
             echo "$tag is out already"
             exit 0
           fi
-          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA"
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
           # A tag made with this token does not start the workflow by itself.
           gh workflow run release.yml --ref "$tag"

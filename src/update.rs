@@ -5,7 +5,15 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::platform;
 
-const LATEST: &str = "https://github.com/Itshardtofindagoodname/ffs/releases/latest";
+const RELEASES: &str = "https://github.com/Itshardtofindagoodname/ffs/releases";
+/// How the file for this system ends. Each system gets its files when they are done, some later than others.
+const OURS: &str = if cfg!(windows) {
+    "-windows-x64-setup.exe"
+} else if cfg!(target_os = "macos") {
+    "-macos.dmg"
+} else {
+    "-linux-x86_64.tar.gz"
+};
 const SCRIPT: &str = include_str!("../install.ps1");
 
 #[derive(Debug, Clone, PartialEq)]
@@ -37,26 +45,46 @@ fn numbers(version: &str) -> Option<[u32; 3]> {
     numbers.try_into().ok()
 }
 
-/// The version that a release address ends with, if it is newer than ours.
-fn newer(address: &str, ours: &str) -> Result<Option<String>, String> {
-    let version = address.trim().rsplit_once("/tag/v").map(|a| a.1).filter(|v| numbers(v).is_some());
-    let version = version.ok_or("GitHub did not say which ffs is the newest.")?;
-    Ok((numbers(version) > numbers(ours)).then(|| version.to_owned()))
+/// The versions in the feed of releases, the newest first.
+fn versions(feed: &str) -> Vec<&str> {
+    let tags = feed.split("/releases/tag/v").skip(1).filter_map(|rest| rest.split('"').next());
+    tags.filter(|v| numbers(v).is_some()).collect()
 }
 
-/// Asks GitHub. This takes a moment.
+/// Asks GitHub for the newest version that is there for this system. This takes a moment.
 pub fn look() -> Result<Option<String>, String> {
+    let feed = fetch(&format!("{RELEASES}.atom"))?.unwrap_or_default();
+    let versions = versions(&feed);
+    if versions.is_empty() {
+        return Err("GitHub did not say which ffs is the newest.".into());
+    }
+    let ours = current();
+    for version in versions.into_iter().filter(|v| numbers(v) > numbers(&ours)) {
+        let sums = fetch(&format!("{RELEASES}/download/v{version}/SHA256SUMS"))?;
+        if sums.is_some_and(|sums| sums.lines().any(|line| line.ends_with(OURS))) {
+            return Ok(Some(version.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+/// What is at an address, or nothing if there is no such page.
+fn fetch(address: &str) -> Result<Option<String>, String> {
     let mut curl = Command::new("curl");
-    curl.args(["-q", "--fail", "--silent", "--show-error", "--max-time", "20", "--proto", "=https"]);
+    curl.args(["-q", "--fail", "--silent", "--show-error", "--location", "--max-time", "20", "--proto", "=https"]);
     // On some networks a connection opens at once or never, so give up early and try again.
     curl.args(["--connect-timeout", "3", "--retry", "10", "--retry-delay", "1"]);
-    curl.args(["--output", if cfg!(windows) { "NUL" } else { "/dev/null" }, "--write-out", "%{redirect_url}", LATEST]);
+    curl.arg(address);
     platform::no_window(&mut curl);
     let done = curl.stdin(Stdio::null()).output().map_err(|e| format!("Looking for updates needs curl: {e}"))?;
+    // Curl says 22 for a page that is not there.
+    if done.status.code() == Some(22) {
+        return Ok(None);
+    }
     if !done.status.success() {
         return Err(format!("Could not look for updates. {}", String::from_utf8_lossy(&done.stderr).trim()));
     }
-    newer(&String::from_utf8_lossy(&done.stdout), &current())
+    Ok(Some(String::from_utf8_lossy(&done.stdout).into_owned()))
 }
 
 /// Only what the Windows installer put there can be replaced like this.
@@ -65,7 +93,7 @@ pub fn can_install() -> bool {
 }
 
 pub fn open_page() {
-    platform::open(&crate::links::Target::Web(LATEST.into()));
+    platform::open(&crate::links::Target::Web(RELEASES.into()));
 }
 
 /// Starts the installer. It closes every ffs, so it has to outlive this one, and opens the new one at the end.
@@ -103,11 +131,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_newer_versions_count() {
-        let at = |v: &str| newer(&format!("https://github.com/a/b/releases/tag/{v}"), "1.1.9");
-        assert_eq!(at("v1.1.10"), Ok(Some("1.1.10".into())));
-        assert_eq!(at("v2.0.0\n"), Ok(Some("2.0.0".into())));
-        assert_eq!((at("v1.1.9"), at("v1.0.12")), (Ok(None), Ok(None)));
-        assert!(at("v1.2").is_err() && at("v1.2.x; rm").is_err() && newer("", "1.0.0").is_err());
+    fn the_feed_has_versions() {
+        let entry = |tag: &str| format!("<link href=\"https://github.com/a/b/releases/tag/{tag}\"/>\n");
+        let feed = ["v1.1.10", "v1.1.9", "v1.2", "v1.2.x; rm", "nightly"].map(entry).concat();
+        assert_eq!(versions(&feed), ["1.1.10", "1.1.9"]);
+        assert!(versions("").is_empty());
+        assert!(numbers("1.1.10") > numbers("1.1.9") && numbers("2.0.0") > numbers("1.9.9"));
     }
 }

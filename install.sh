@@ -7,7 +7,7 @@ fail() { echo "$1" >&2; exit 1; }
 
 # In a function, so a download of this script that stops halfway runs nothing.
 main() {
-    release=https://github.com/Itshardtofindagoodname/ffs/releases/latest/download
+    releases=https://github.com/Itshardtofindagoodname/ffs/releases
     case "$(uname -s)" in
         Darwin) file='-macos\.dmg' ;;
         Linux)
@@ -20,8 +20,15 @@ main() {
     folder=$(mktemp -d)
     trap 'hdiutil detach -quiet "$folder/image" 2> /dev/null || true; rm -rf "$folder"' EXIT
     trap 'exit 1' INT TERM
-    curl -fsSL -o "$folder/SHA256SUMS" "$release/SHA256SUMS"
-    line=$(grep -- "$file\$" "$folder/SHA256SUMS") || fail "The latest release has no download for $(uname -s) $(uname -m)."
+    # The newest release may still wait for the files of this system. Then it is the one before.
+    curl -fsSL -o "$folder/feed" "$releases.atom"
+    line=
+    for tag in $(grep -o '/releases/tag/v[0-9.]*"' "$folder/feed" | sed 's|.*/||; s|"||'); do
+        release=$releases/download/$tag
+        curl -fsL -o "$folder/SHA256SUMS" "$release/SHA256SUMS" || { [ $? = 22 ] && continue; fail "Could not download $release/SHA256SUMS."; }
+        line=$(grep -- "$file\$" "$folder/SHA256SUMS") && break
+    done
+    [ -n "$line" ] || fail "Found no release for $(uname -s) $(uname -m)."
     sum=${line%% *} name=${line##* }
     echo "Downloading $name"
     curl -fL --progress-bar -o "$folder/$name" "$release/$name"

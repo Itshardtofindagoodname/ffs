@@ -71,7 +71,7 @@ pass and the window opens in CI, but it has seen less use there.
 
 ### Install
 
-Each command downloads the latest release, checks it against the `SHA256SUMS` of the release and installs it.
+Each command downloads the newest release that has files for your system, checks it against the `SHA256SUMS` of the release and installs it.
 
 **Windows**, in PowerShell:
 
@@ -149,10 +149,9 @@ cd android
 ```
 
 The packages come from `packaging/windows/ffs.iss` (Inno Setup), `packaging/macos/package.sh` and
-`packaging/linux/package.sh`. A tag `v*` builds and tests all of them on GitHub Actions and publishes
-the release as soon as Windows, Linux and Android are done. The Mac app is added to it when its own job is done.
-A push to `main` makes that tag by itself: when CI has passed and the version in `Cargo.toml` has no tag yet,
-`.github/workflows/version.yml` creates it. `website/` is a plain folder of files to put on any host, and the page
+`packaging/linux/package.sh`. A tag `v*` tests, builds and releases Windows, Linux, macOS and Android on GitHub
+Actions, each on its own: when Windows passes, Windows is out, whatever the others do. A push to `main` with a new
+version in `Cargo.toml` makes that tag by itself, in `.github/workflows/version.yml`. `website/` is a plain folder of files to put on any host, and the page
 always links to the newest release.
 The app of a release is signed with the key in the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep that key: phones only take updates that are signed with it.
