@@ -346,7 +346,7 @@ or Ctrl+Shift+G opens the menu:
 | Commit changes | a dialog with the message, a description and the files to include. It can also add to the last commit |
 | Push, pull, look for new changes | with changes that are not committed, Push opens the dialog first |
 | Change branch, see active branches | a list to search, the newest first. From there a branch can be merged, renamed or deleted |
-| New branch, merge a branch into this one | a merge with conflicts lists the files, and can be stopped |
+| New branch, merge a branch into this one | a merge with conflicts says how many files have one, and can be stopped |
 | Make a pull request | with the [GitHub CLI](https://cli.github.com) if you have it, otherwise the page for it opens in the browser |
 | Show the changes, show the history | next to the shell |
 | Stash, undo the last commit, discard | discarding asks first |
