@@ -17,16 +17,19 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId};
 
-use crate::blocks::Row;
+use crate::blocks::{Boxed, Field, Row};
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
 use crate::config::{Config, PINS, Pin, Shell, TabLabel, TabPlace};
 use crate::cursor::{Blink, Motion, Moves};
 use crate::font::{Cell, Fonts};
+use crate::form::{Form, Next, Part};
 use crate::fx::{Effects, Pressed};
+use crate::git::{self, Do, News, Want};
 use crate::gpu::{Frame, Gpu, Layers, Rect};
 use crate::history::History;
 use crate::links::{self, Link, Target};
+use crate::menu::{Act, Clicked, Menu};
 use crate::motion::Motions;
 use crate::panes::{self, Bar, Spot, Tree};
 use crate::preview::{self, Preview};
@@ -146,6 +149,10 @@ struct Pane {
     cursor: (f32, f32),
     moves: Moves,
     rows: Vec<Row>,
+    /// The input box, the lines of it that do not fit above and below, and how far it was scrolled up.
+    input: Rect,
+    hidden: (usize, usize),
+    back: i32,
     alert: bool,
     messaged: Option<Instant>,
     fx: Effects,
@@ -170,6 +177,8 @@ struct Palette {
     shells: bool,
     /// Lists the sessions of another computer.
     peers: Option<Vec<Peer>>,
+    /// Lists the branches of the repository in this folder.
+    branches: Option<(PathBuf, Want, Vec<git::Branch>)>,
 }
 
 struct Suggest {
@@ -194,6 +203,8 @@ struct Win {
     mods: ModifiersState,
     preedit: String,
     palette: Option<Palette>,
+    menu: Option<Menu>,
+    form: Option<Form>,
     suggest: Option<Suggest>,
     /// In the pane in use.
     search: Option<Search>,
@@ -335,7 +346,7 @@ impl Win {
 
     fn layout(&mut self, config: &Config, fonts: &Fonts) {
         self.px = ((config.font.size + self.zoom) * self.scale()).clamp(6.0, 200.0);
-        let cell = fonts.cell(self.px, config.font.line_height);
+        let cell = fonts.cell(self.px, config.font.line_height, config.font.letter_spacing * self.scale());
         let changed = cell != self.cell;
         let narrow = (self.size.width as f32) < ui::NARROW * self.scale();
         (self.cell, self.tabs_at) = (cell, config.tabs.at(narrow));
@@ -389,7 +400,7 @@ impl Win {
     fn fit_previews(&mut self) {
         let (area, scale) = (self.area(), self.scale());
         let covered = self.palette.is_some() || self.panel.is_some() || self.dragging.is_some() || self.moving();
-        let covered = covered || self.newcomer.is_some();
+        let covered = covered || self.newcomer.is_some() || self.menu.is_some() || self.form.is_some();
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let place = tab.places(area).preview;
             let Some(preview) = &mut tab.preview else { continue };
@@ -423,6 +434,7 @@ impl Win {
     /// Ends what belongs to the pane that was in use.
     fn leave(&mut self) {
         (self.suggest, self.search, self.link, self.held) = (None, None, None, None);
+        self.menu = None;
         self.preedit.clear();
         self.seen();
     }
@@ -631,10 +643,14 @@ impl Win {
         let pane = self.pane()?;
         let (x, y) = ((self.mouse.x as f32 - pane.at.0) / self.cell.w, self.mouse.y as f32 - pane.at.1);
         let row = *pane.rows.iter().rev().find(|r| r.y <= y).or(pane.rows.first())?;
+        // More than one can be at the same height.
+        let under = |r: &&Row| r.y == row.y && x - (r.shift as f32) < r.end as f32;
+        let row = pane.rows.iter().find(under).copied().unwrap_or(row);
         let x = (x - row.shift as f32).max(row.skip as f32);
         let cols = pane.session.grid().cols;
-        let side = if x.fract() < 0.5 && (x as usize) < cols { Side::Left } else { Side::Right };
-        Some((row, (x as usize).min(cols - 1), side))
+        let end = cols.min(row.end);
+        let side = if x.fract() < 0.5 && (x as usize) < end { Side::Left } else { Side::Right };
+        Some((row, (x as usize).min(end - 1), side))
     }
 
     fn link_at_mouse(&self) -> Option<Link> {
@@ -659,6 +675,7 @@ impl Win {
             (Some(edge), _) => edge.into(),
             (_, Some(Action::Pane(_))) if self.link.is_some() && link_key(self.mods) => CursorIcon::Pointer,
             (_, Some(Action::Pane(_))) => CursorIcon::Text,
+            (_, Some(Action::Form(Part::Field(_)))) => CursorIcon::Text,
             (_, Some(Action::PaneHead(_))) => CursorIcon::Grab,
             (_, Some(Action::Bar(i))) if bars.get(i).is_some_and(|b| b.down) => CursorIcon::RowResize,
             (_, Some(Action::Bar(_))) => CursorIcon::ColResize,
@@ -676,7 +693,7 @@ impl Win {
     }
 
     /// Scrolls to what the search is at.
-    fn reveal_hit(&mut self) {
+    fn reveal_hit(&mut self, config: &Config) {
         self.window.request_redraw();
         let Some(search) = &self.search else { return };
         let (Some(hit), Some(pane)) = (search.hits.get(search.current), self.pane()) else { return };
@@ -684,8 +701,9 @@ impl Win {
         let mut blocks = pane.session.blocks();
         let line = hit[0].0 - term.history_size() as i32;
         let shown = |term: &_, blocks: &blocks::Blocks| {
-            let rows = if pane.boxed { blocks.boxed_rows(term) } else { (blocks.rows(term), 0) };
-            (rows.0.iter().any(|r| r.line.0 == line), rows.0.first().map_or(line, |r| r.line.0))
+            let field = Field { columns: usize::MAX, lines: config.input_lines, back: 0 };
+            let rows = if pane.boxed { blocks.boxed_rows(term, field).rows } else { blocks.rows(term) };
+            (rows.iter().any(|r| r.line.0 == line), rows.first().map_or(line, |r| r.line.0))
         };
         if shown(&term, &blocks).0 {
             return;
@@ -848,7 +866,9 @@ impl Win {
         let size = (self.size.width as f32, self.size.height as f32);
         let scale = self.scale();
         let cursor_alpha = if self.blinking(config) { config.cursor.alpha(self.typed.elapsed()) } else { 1.0 };
-        let in_use = self.focused && self.palette.is_none() && !self.panel.as_ref().is_some_and(|p| p.focused);
+        // Something is open that gets the keys and the mouse.
+        let covered = self.palette.is_some() || self.menu.is_some() || self.form.is_some();
+        let in_use = self.focused && !covered && !self.panel.as_ref().is_some_and(|p| p.focused);
         let pins = config.pins.iter().enumerate().map(|(i, pin)| {
             let tab = self.tabs.iter().position(|t| t.pin.as_ref() == Some(&pin.folder));
             let icon = pin.icon.as_deref().and_then(ui::pin_icon);
@@ -857,11 +877,7 @@ impl Win {
         let pins = pins.collect();
         let mut view = ui::View {
             scale,
-            mouse: if (self.mouse_inside || self.moving()) && self.palette.is_none() {
-                self.mouse()
-            } else {
-                (-1.0, -1.0)
-            },
+            mouse: if (self.mouse_inside || self.moving()) && !covered { self.mouse() } else { (-1.0, -1.0) },
             maximized: self.window.is_maximized(),
             split: self.tab().is_some_and(|t| t.panes.len() > 1),
             bars: self.tab().map_or(Vec::new(), |t| t.places(self.area()).bars),
@@ -893,7 +909,13 @@ impl Win {
                 _ => None,
             },
             palette: self.palette.as_ref().map(|p| ui::Palette {
-                hint: if p.links.is_some() || p.shells { "Which one?" } else { "Type a command..." },
+                hint: match &p.branches {
+                    Some((_, Want::Switch, _)) => "Change to which branch?",
+                    Some((_, Want::Merge, _)) => "Merge which branch into this one?",
+                    Some((_, Want::Look, _)) => "Branches, the newest first",
+                    None if p.links.is_some() || p.shells => "Which one?",
+                    None => "Type a command...",
+                },
                 query: p.query.clone(),
                 selected: p.selected,
                 entries: self.entries(p, config).into_iter().map(|(icon, name, keys, _)| (icon, name, keys)).collect(),
@@ -935,12 +957,21 @@ impl Win {
                 let blocks = pane.session.blocks();
                 let mut empty = false;
                 let boxes = if pane.boxed {
-                    let (rows, first) = blocks.boxed_rows(&term);
-                    pane.rows = rows;
+                    let sheet = ui::sheet(pane.area, scale);
+                    let across = ((sheet[2] - 2.0 * (pane.at.0 - sheet[0])) / self.cell.w).max(2.0) as usize;
+                    let part = (across * config.input_width as usize / 100).clamp(across.min(20), across);
+                    let whole = config.input_width >= 100;
+                    let columns = if whole { usize::MAX } else { part };
+                    let field = Field { columns, lines: config.input_lines, back: pane.back };
+                    let Boxed { rows, first, hidden } = blocks.boxed_rows(&term, field);
+                    (pane.rows, pane.hidden) = (rows, hidden);
                     empty = first == 0 && blocks.at_prompt();
-                    Some(arrange(&mut pane.rows, first, pane.area, pane.at, self.cell, scale))
+                    let fits = (!whole).then_some((part, (across - part) / 2));
+                    let boxes = arrange(&mut pane.rows, first, pane.area, pane.at, self.cell, scale, fits);
+                    pane.input = boxes[1];
+                    Some(boxes)
                 } else {
-                    pane.rows = blocks.rows(&term);
+                    (pane.rows, pane.hidden) = (blocks.rows(&term), (0, 0));
                     pane.rows.iter_mut().enumerate().for_each(|(i, row)| row.y = i as f32 * self.cell.h);
                     None
                 };
@@ -960,9 +991,11 @@ impl Win {
                     pane.fx.clear();
                 }
                 let cursor = term.grid().cursor.point;
-                if let Some(row) = pane.rows.iter().find(|r| r.line == cursor.line) {
+                let (at, mut room) = (cursor.column.0, usize::MAX);
+                if let Some(row) = pane.rows.iter().find(|r| r.line == cursor.line && r.skip <= at && at < r.end) {
                     let x = (cursor.column.0 as i32 + row.shift) as f32 * self.cell.w;
                     pane.cursor = (pane.at.0 + x, pane.at.1 + row.y);
+                    room = row.end - at;
                 }
                 let motion = if animate { config.cursor.motion } else { Motion::Jump };
                 pane.moves.go(pane.cursor, motion, config.animations.speed);
@@ -975,6 +1008,7 @@ impl Win {
                     area: pane.area,
                     at: pane.at,
                     boxes,
+                    hidden: pane.hidden,
                     active: focused,
                     focused: focused && in_use,
                     cursor_alpha,
@@ -1020,7 +1054,7 @@ impl Win {
                     let pulse = (since.elapsed().as_secs_f32() / PULSE.as_secs_f32()).min(1.0);
                     let key = (config.suggestions == Suggestions::Keycap)
                         .then(|| (pulse * std::f32::consts::PI * 3.0).sin().abs() * (1.0 - pulse));
-                    draw::suggestion(&mut frame, &drawing, rest, typed.room, key, theme);
+                    draw::suggestion(&mut frame, &drawing, rest, typed.room.min(room), key, theme);
                 }
                 if boxes.is_some() {
                     let hint = match blocks.current() {
@@ -1100,8 +1134,14 @@ impl Win {
         if let (Some(open), Some(at), None) = (&self.suggest, anchor, &self.palette) {
             ui::suggestions(&mut frame, at, &open.items, open.selected, theme, scale, view.mouse, &mut hits);
         }
+        let mouse = (self.mouse.x as f32, self.mouse.y as f32);
+        if let Some(menu) = &mut self.menu {
+            menu.draw(&mut frame, theme, scale, mouse, &mut hits);
+        }
+        if let Some(form) = &self.form {
+            form.draw(&mut frame, theme, scale, mouse, &mut hits);
+        }
         if let Some((name, check)) = &view.newcomer {
-            let mouse = (self.mouse.x as f32, self.mouse.y as f32);
             ui::newcomer(&mut frame, &view, (name, check), mouse, theme, &mut hits);
         }
         if let Some(time) = recording {
@@ -1124,6 +1164,19 @@ impl Win {
                 .map(|(i, (icon, name, usual))| {
                     let note = if usual { "default" } else { "" };
                     (icon, name, note.to_owned(), Command::NewTabWith(i))
+                })
+                .filter(|(_, name, ..)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
+                .collect();
+        }
+        if let Some((_, want, branches)) = &palette.branches {
+            let query = palette.query.to_lowercase();
+            let sign = if *want == Want::Merge { ui::icon::MERGE } else { ui::icon::BRANCH };
+            return branches
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let about = if b.current { "in use".into() } else { b.about.clone() };
+                    (sign, b.name.clone(), about, Command::Branch(i))
                 })
                 .filter(|(_, name, ..)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
                 .collect();
@@ -1268,7 +1321,7 @@ impl App {
             window,
             tabs: Vec::new(),
             active: 0,
-            cell: self.fonts.cell(self.config.font.size, self.config.font.line_height),
+            cell: self.usual_cell(),
             px: self.config.font.size,
             zoom: 0.0,
             focused: true,
@@ -1276,6 +1329,8 @@ impl App {
             mods: ModifiersState::empty(),
             preedit: String::new(),
             palette: None,
+            menu: None,
+            form: None,
             suggest: None,
             search: None,
             link: None,
@@ -1365,6 +1420,9 @@ impl App {
                 cursor: at,
                 moves: Moves::default(),
                 rows: Vec::new(),
+                input: [0.0; 4],
+                hidden: (0, 0),
+                back: 0,
                 alert: false,
                 messaged: None,
                 fx: Effects::default(),
@@ -1435,6 +1493,12 @@ impl App {
                 .map(|session| Box::new(Spare { session, grid, env, started, go }));
             let _ = proxy.send_event(UserEvent::Spare(spare));
         });
+    }
+
+    /// Before a window has its scale and zoom.
+    fn usual_cell(&self) -> Cell {
+        let font = &self.config.font;
+        self.fonts.cell(font.size, font.line_height, font.letter_spacing)
     }
 
     fn open_tab(&mut self, id: WindowId, dir: &Path, env: HashMap<String, String>, shell: Option<Shell>) {
@@ -1591,7 +1655,7 @@ impl App {
                     self.windows[&id].tabs[i].panes[j].session.tap.tell(&remote::offer(&target));
                 }
                 let place = self.tab_of(session).or_else(|| {
-                    self.open_window(event_loop, &dirs::home_dir().unwrap_or_default(), platform::current_env());
+                    self.open_window(event_loop, &self.config.start_folder(), platform::current_env());
                     self.windows.keys().next().map(|id| (*id, 0))
                 });
                 if let Some((id, i)) = place {
@@ -1630,8 +1694,8 @@ impl App {
     }
 
     fn folder(&self, id: WindowId) -> PathBuf {
-        let folder = self.windows.get(&id).and_then(Win::pane).and_then(|p| p.session.folder.clone());
-        folder.or_else(dirs::home_dir).unwrap_or_default()
+        let folder = self.windows.get(&id).and_then(Win::pane).and_then(own_folder);
+        folder.unwrap_or_else(|| self.config.start_folder())
     }
 
     fn load_wallpaper(&mut self) {
@@ -1795,8 +1859,7 @@ impl App {
                 // The code is used up.
                 self.windows.values_mut().filter_map(|w| w.panel.as_mut()).for_each(Panel::forget_phones);
                 if self.windows.is_empty() {
-                    let home = dirs::home_dir().unwrap_or_default();
-                    self.open_window(event_loop, &home, platform::current_env());
+                    self.open_window(event_loop, &self.config.start_folder(), platform::current_env());
                 }
                 self.show_newcomer();
                 if !self.windows.values().any(|w| w.focused) {
@@ -1812,8 +1875,7 @@ impl App {
             Ask::Failed(e) => self.complain(&e),
             Ask::ShowCode => {
                 if self.windows.is_empty() {
-                    let home = dirs::home_dir().unwrap_or_default();
-                    self.open_window(event_loop, &home, platform::current_env());
+                    self.open_window(event_loop, &self.config.start_folder(), platform::current_env());
                 }
                 let Some((id, _)) = self.tab_of(0) else { return };
                 let Some(win) = self.windows.get_mut(&id) else { return };
@@ -1830,7 +1892,7 @@ impl App {
     /// Opens a session of another computer in a tab.
     fn join(&mut self, event_loop: &ActiveEventLoop, peer: Peer) {
         if self.windows.is_empty() {
-            self.open_window(event_loop, &dirs::home_dir().unwrap_or_default(), platform::current_env());
+            self.open_window(event_loop, &self.config.start_folder(), platform::current_env());
         }
         let Some((&id, win)) = self.windows.iter().max_by_key(|(_, w)| w.typed) else { return };
         let (area, cell) = (win.area(), win.cell);
@@ -1913,16 +1975,279 @@ impl App {
     }
 
     fn choose_pin(&self, i: usize) {
-        let mut dialog = rfd::AsyncFileDialog::new().set_title("Choose a folder to pin");
-        if let Some(pin) = self.config.pins.get(i) {
-            dialog = dialog.set_directory(&pin.folder);
+        let from = self.config.pins.get(i).map(|pin| PathBuf::from(&pin.folder)).unwrap_or_default();
+        self.choose_folder("Choose a folder to pin", &from, move |folder| UserEvent::Pinned(i, folder));
+    }
+
+    fn choose_folder(&self, title: &str, from: &Path, done: impl FnOnce(PathBuf) -> UserEvent + Send + 'static) {
+        let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
+        if from.is_dir() {
+            dialog = dialog.set_directory(from);
         }
         let (dialog, proxy) = (dialog.pick_folder(), self.proxy.clone());
         std::thread::spawn(move || {
             if let Some(folder) = pollster::block_on(dialog) {
-                let _ = proxy.send_event(UserEvent::Pinned(i, folder.path().to_owned()));
+                let _ = proxy.send_event(done(folder.path().to_owned()));
             }
         });
+    }
+
+    /// Another terminal like this one: the same shell in the same folder.
+    fn copy_tab(&mut self, id: WindowId, i: usize) {
+        let pane = self.windows.get(&id).and_then(|w| w.tabs.get(i)).and_then(|t| t.panes.get(t.focus));
+        let (folder, shell) = pane.map_or((None, None), |p| (own_folder(p), p.shell.clone()));
+        let folder = folder.unwrap_or_else(|| self.config.start_folder());
+        self.open_tab(id, &folder, platform::current_env(), shell);
+    }
+
+    /// Opens the menu of what was clicked with the right button.
+    fn open_menu(&mut self, id: WindowId, action: Action) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        let at = win.mouse();
+        let menu = match action {
+            Action::Tab(i) | Action::CloseTab(i) | Action::PinTab(i) => {
+                let Some(tab) = win.tabs.get(i) else { return };
+                let pane = tab.panes.get(tab.focus);
+                let clicked = Clicked {
+                    tab: i,
+                    others: others(&win.tabs, i).len(),
+                    pinned: tab.pin.is_some(),
+                    has_folder: pane.and_then(own_folder).is_some(),
+                    has_shell: pane.is_some(),
+                    pins: self.config.pins.len(),
+                };
+                Menu::of_tab(at, &clicked)
+            }
+            Action::Pin(i) => {
+                let Some(pin) = self.config.pins.get(i) else { return };
+                Menu::of_pin(at, i, win.tabs.iter().position(|t| t.pin.as_ref() == Some(&pin.folder)))
+            }
+            Action::Pane(j) | Action::PaneHead(j) | Action::ClosePane(j) => {
+                win.select_pane(j);
+                let split = win.tab().is_some_and(|t| t.panes.len() > 1);
+                let Some(pane) = win.pane() else { return };
+                let selected = pane.session.term.lock().selection_to_string().is_some_and(|text| !text.is_empty());
+                let branch = pane.session.branch.as_deref();
+                Menu::of_pane(at, j, (selected, split, branch), |id| command::chord_of(id, &self.config.keys))
+            }
+            Action::Git(j) => {
+                win.select_pane(j);
+                return self.git_menu(id, at);
+            }
+            _ => return,
+        };
+        win.menu = Some(menu);
+        win.window.request_redraw();
+    }
+
+    fn choose_entry(&mut self, event_loop: &ActiveEventLoop, id: WindowId, i: usize) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        // One that is not possible right now leaves the menu open.
+        let Some(act) = win.menu.as_ref().and_then(|menu| menu.act(i)) else { return };
+        let Some(menu) = win.menu.take() else { return };
+        win.window.request_redraw();
+        let branch = win.pane().and_then(|p| p.session.branch.clone()).unwrap_or_default();
+        let repo = menu.repo.clone().unwrap_or_default();
+        match act {
+            Act::Run(name) => {
+                if let Some(command) = command::by_id(name) {
+                    self.run(event_loop, id, command);
+                }
+            }
+            Act::Paste => self.run(event_loop, id, Command::Paste),
+            Act::CloseTab(i) => self.close_tab(event_loop, id, i),
+            Act::CloseOthers(i) => {
+                // From the last one, so the others keep their places.
+                for other in others(&win.tabs, i).into_iter().rev() {
+                    self.close_tab(event_loop, id, other);
+                }
+            }
+            Act::CopyTab(i) => self.copy_tab(id, i),
+            Act::PinTab(i) => self.pin_tab(id, i),
+            Act::OpenPin(i) => self.open_pin(id, i),
+            Act::LookOfPin(i) => {
+                let mut panel = Panel::new();
+                panel.show(settings::TABS);
+                panel.pin = Some(i);
+                win.panel = Some(panel);
+            }
+            Act::Unpin(i) => drop(self.unpin(id, i)),
+            Act::DropPin(i) => {
+                if let Some(tab) = self.unpin(id, i) {
+                    self.close_tab(event_loop, id, tab);
+                }
+            }
+            Act::ClosePane(j) => {
+                let i = win.active;
+                self.close_pane(event_loop, id, i, j);
+            }
+            Act::GitMenu => self.git_menu(id, menu.at),
+            Act::Commit(push) => self.ask_git(id, repo, git::Ask::Commit(push)),
+            Act::Branches(want) => self.ask_git(id, repo, git::Ask::Branches(want)),
+            Act::Draft => self.ask_git(id, repo, git::Ask::Draft),
+            Act::Changes => self.ask_git(id, repo, git::Ask::Changes),
+            Act::History => self.ask_git(id, repo, git::Ask::History),
+            Act::NewBranch => win.form = Some(Form::branch(repo, &branch)),
+            Act::Rename(name) => win.form = Some(Form::rename(repo, name)),
+            Act::AskDelete(name) => win.form = Some(Form::delete(repo, name, false)),
+            Act::AskDiscard => win.form = Some(Form::discard(repo)),
+            Act::Git(what) => self.do_git(id, repo, what),
+        }
+    }
+
+    /// Takes a pin away. Returns the tab that it had.
+    fn unpin(&mut self, id: WindowId, i: usize) -> Option<usize> {
+        let mut pins = self.config.pins.clone();
+        let gone = (i < pins.len()).then(|| pins.remove(i))?;
+        let tab = self.windows.get(&id)?.tabs.iter().position(|t| t.pin.as_ref() == Some(&gone.folder));
+        self.set_pins(&pins);
+        tab
+    }
+
+    /// The menu of the repository that the pane in use is in.
+    fn git_menu(&mut self, id: WindowId, at: (f32, f32)) {
+        let Some(pane) = self.windows.get(&id).and_then(Win::pane) else { return };
+        if pane.session.peer {
+            return self.say("This terminal is on another computer. Its branches can only be changed there.");
+        }
+        let Some(folder) = own_folder(pane) else {
+            return self.say("This shell does not say which folder it is in, so git has nothing to look at.");
+        };
+        let branch = shell::branch(&folder);
+        let menu = match &branch {
+            Some(name) => Menu::of_git(at, folder.clone(), Some(name), None),
+            None => Menu::of_folder_without_git(at, folder.clone()),
+        };
+        if let Some(win) = self.windows.get_mut(&id) {
+            win.menu = Some(menu);
+            win.window.request_redraw();
+        }
+        if branch.is_some() {
+            self.ask_git(id, folder, git::Ask::Status);
+        }
+    }
+
+    /// The answer comes as an event, because it can take a while.
+    fn ask_git(&self, id: WindowId, repo: PathBuf, ask: git::Ask) {
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let news = Box::new(git::ask(&repo, ask));
+            let _ = proxy.send_event(UserEvent::Git(id, repo, news));
+        });
+    }
+
+    fn do_git(&mut self, id: WindowId, repo: PathBuf, what: Do) {
+        self.say(what.doing());
+        self.ask_git(id, repo, git::Ask::Do(what));
+    }
+
+    fn form_next(&mut self, id: WindowId, next: Next) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        match next {
+            Next::Stay => {}
+            Next::Close => win.form = None,
+            Next::Paste => {
+                let text = self.clipboard().and_then(|c| c.get_text().ok()).unwrap_or_default();
+                if let Some(form) = self.windows.get_mut(&id).and_then(|w| w.form.as_mut()) {
+                    form.insert(&text);
+                }
+            }
+            Next::Go(what) => {
+                if let Some(repo) = win.form.as_ref().map(|form| form.repo.clone()) {
+                    self.ask_git(id, repo, git::Ask::Do(what));
+                }
+            }
+        }
+    }
+
+    fn git_news(&mut self, id: WindowId, repo: PathBuf, news: News) {
+        if matches!(news, News::Done(_)) {
+            // Other terminals can be in the same repository.
+            for pane in self.windows.values_mut().flat_map(|w| &mut w.tabs).flat_map(|t| &mut t.panes) {
+                if let Some(folder) = own_folder(pane) {
+                    pane.session.branch = shell::branch(&folder);
+                }
+            }
+            self.redraw_all();
+        }
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        win.window.request_redraw();
+        // The answer to a dialog that is still open.
+        let waiting = win.form.as_ref().is_some_and(|form| form.busy && form.repo == repo);
+        match news {
+            News::Status(Ok(status)) => {
+                if let Some(menu) = win.menu.as_mut().filter(|m| m.is_of_git() && m.repo.as_ref() == Some(&repo)) {
+                    let branch = status.branch.clone().or_else(|| shell::branch(&repo));
+                    menu.renew(Menu::of_git((0.0, 0.0), repo, branch.as_deref(), Some(&status)));
+                }
+            }
+            News::Commit(push, Ok(status)) if status.files.is_empty() && !status.merging => {
+                if push && (status.ahead > 0 || status.upstream.is_none()) {
+                    return self.do_git(id, repo, Do::Push);
+                }
+                self.say(if push {
+                    "There is nothing new to push."
+                } else {
+                    "Nothing has changed since the last commit."
+                });
+            }
+            // Something else was opened in the meantime.
+            News::Commit(..) | News::Branches(..) | News::Draft(_) if win.form.is_some() => {}
+            News::Commit(push, Ok(status)) => win.form = Some(Form::commit(repo, status, push)),
+            News::Draft(Ok(draft)) => win.form = Some(Form::request(repo, draft)),
+            News::Branches(want, Ok(mut branches)) => {
+                if want == Want::Merge {
+                    branches.retain(|b| !b.current);
+                }
+                if branches.is_empty() {
+                    return self.say(if want == Want::Merge {
+                        "There is no other branch to merge."
+                    } else {
+                        "There is no branch before the first commit."
+                    });
+                }
+                win.palette = Some(Palette { branches: Some((repo, want, branches)), ..Palette::default() });
+            }
+            News::Show(Ok(path)) => {
+                let i = win.active;
+                self.look_at(id, i, Target::File(path, None), false);
+            }
+            News::Unmerged(name) => win.form = Some(Form::delete(repo, name, true)),
+            News::Done(Ok(done)) => {
+                if waiting {
+                    win.form = None;
+                }
+                self.say(&done);
+            }
+            News::Done(Err(e)) if waiting => {
+                if let Some(form) = &mut win.form {
+                    form.fail(e);
+                }
+            }
+            News::Status(Err(e))
+            | News::Commit(_, Err(e))
+            | News::Branches(_, Err(e))
+            | News::Draft(Err(e))
+            | News::Show(Err(e))
+            | News::Done(Err(e)) => self.complain(&e),
+        }
+    }
+
+    /// Up and Down go through the menu. Every other key closes it.
+    fn menu_key(&mut self, event_loop: &ActiveEventLoop, id: WindowId, key: &Key) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        let Some(menu) = &mut win.menu else { return };
+        win.window.request_redraw();
+        match key {
+            Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) => menu.select(*key == NamedKey::ArrowDown),
+            Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                if let Some(i) = menu.selected {
+                    self.choose_entry(event_loop, id, i);
+                }
+            }
+            Key::Named(NamedKey::Control | NamedKey::Shift | NamedKey::Alt | NamedKey::Super) => {}
+            _ => win.menu = None,
+        }
     }
 
     fn load_fonts(&mut self, family: &str) {
@@ -2011,12 +2336,13 @@ impl App {
     fn paste(&mut self, id: WindowId, text: &str) {
         let Some(win) = self.windows.get_mut(&id) else { return };
         win.take_back(&self.config, &self.fonts);
-        let Some(pane) = win.pane() else { return };
+        let Some(pane) = win.pane_mut() else { return };
         let mut term = pane.session.term.lock();
         let bytes = keys::paste(text, *term.mode());
         term.scroll_display(Scroll::Bottom);
         drop(term);
         pane.session.write(bytes);
+        pane.back = 0;
     }
 
     fn run(&mut self, event_loop: &ActiveEventLoop, id: WindowId, command: Command) {
@@ -2024,7 +2350,18 @@ impl App {
         let Some(win) = self.windows.get_mut(&id) else { return };
         match command {
             Command::NewWindow => self.open_window(event_loop, &folder, platform::current_env()),
-            Command::NewTab => self.open_tab(id, &folder, platform::current_env(), None),
+            Command::NewTab => self.open_tab(id, &self.config.start_folder(), platform::current_env(), None),
+            Command::CopyTab => {
+                let i = win.active;
+                self.copy_tab(id, i);
+            }
+            Command::Git => {
+                let focus = win.tab().map_or(0, |t| t.focus);
+                let branch = win.hits.iter().find(|h| h.1 == Action::Git(focus)).map(|h| h.0);
+                let head = branch.or(win.pane().map(|p| [p.area[0] + p.area[2], p.area[1], 0.0, ui::PANE_HEAD]));
+                let [x, y, _, h] = head.unwrap_or_default();
+                self.git_menu(id, (x, y + h));
+            }
             Command::OtherShell => {
                 win.palette = Some(Palette { shells: true, ..Palette::default() });
                 win.window.request_redraw();
@@ -2092,7 +2429,7 @@ impl App {
                 win.window.request_redraw();
             }
             // Only the palette knows which one, see `choose`.
-            Command::Link(_) | Command::Join(_) => {}
+            Command::Link(_) | Command::Join(_) | Command::Branch(_) => {}
             Command::MovePreview => self.move_preview(id),
             Command::Palette => {
                 win.palette = match win.palette {
@@ -2191,7 +2528,7 @@ impl App {
             }
             win.search = Some(search);
         }
-        win.reveal_hit();
+        win.reveal_hit(&self.config);
     }
 
     fn find_action(&mut self, id: WindowId, action: Find) {
@@ -2202,7 +2539,7 @@ impl App {
             Find::Regex => search.regex = !search.regex,
             Find::Up | Find::Down => {
                 search.step(action == Find::Down);
-                return win.reveal_hit();
+                return win.reveal_hit(&self.config);
             }
             Find::Close => {
                 win.search = None;
@@ -2470,8 +2807,19 @@ impl App {
             }
             Action::Entry(i) => self.choose(event_loop, id, i),
             Action::Suggestion(i) => self.take_suggestion(id, i),
+            Action::Git(j) => {
+                win.select_pane(j);
+                self.run(event_loop, id, Command::Git);
+            }
+            Action::Menu(i) => self.choose_entry(event_loop, id, i),
+            Action::Form(part) => {
+                win.window.request_redraw();
+                if let Some(next) = win.form.as_mut().map(|form| form.click(part)) {
+                    self.form_next(id, next);
+                }
+            }
             Action::Dismiss => {
-                win.palette = None;
+                (win.palette, win.menu) = (None, None);
                 win.window.request_redraw();
             }
             Action::Nothing => {}
@@ -2540,6 +2888,13 @@ impl App {
                     None => self.choose_picture(),
                 }
             }
+            Some(SettingRow::Setting(setting, _)) if matches!(setting.kind, Kind::Folder) => match choice {
+                Some(0) => self.set(setting.name, "home", true),
+                _ => {
+                    let from = self.config.start_folder();
+                    self.choose_folder("Choose where new terminals open", &from, UserEvent::StartFolder);
+                }
+            },
             Some(SettingRow::Setting(setting, _)) => {
                 let chosen = choice.filter(|_| !matches!(setting.kind, Kind::Switch));
                 let value = match chosen {
@@ -2783,6 +3138,20 @@ impl App {
                     self.look_at(id, tab, target, false);
                 }
             }
+            Some(&(.., Command::Branch(n))) => {
+                let Some((repo, want, branches)) = palette.branches else { return };
+                let Some(branch) = branches.get(n) else { return };
+                let name = branch.name.clone();
+                match want {
+                    Want::Switch if branch.current => self.say(&format!("You are on {name} already.")),
+                    Want::Switch => self.do_git(id, repo, Do::Switch { name, remote: branch.remote }),
+                    Want::Merge => self.do_git(id, repo, Do::Merge(name)),
+                    Want::Look => {
+                        let at = (win.across().0 / 2.0 - 130.0 * win.scale(), 120.0 * win.scale());
+                        win.menu = Some(Menu::of_branch(at, repo, branch));
+                    }
+                }
+            }
             Some(&(.., Command::Join(n))) => {
                 if let Some(peer) = palette.peers.and_then(|mut peers| peers.drain(..).nth(n)) {
                     self.join(event_loop, peer);
@@ -2836,6 +3205,14 @@ impl App {
                 _ => {}
             }
         }
+        if let Some(form) = &mut win.form {
+            win.window.request_redraw();
+            let next = form.key(&event.logical_key, event.text.as_deref(), mods);
+            return self.form_next(id, next);
+        }
+        if win.menu.is_some() {
+            return self.menu_key(event_loop, id, &event.logical_key);
+        }
         let shortcut = command::shortcut(&event.logical_key, mods, &self.config.keys);
         if win.palette.is_some() && !matches!(shortcut, Some(Command::Palette)) {
             return self.palette_key(event_loop, id, &event);
@@ -2873,6 +3250,7 @@ impl App {
         term.selection = None;
         term.scroll_display(Scroll::Bottom);
         drop(term);
+        pane.back = 0;
         pane.fx.press(pressed(&event.logical_key, mods), &self.config.animations);
         pane.session.write(bytes);
         win.key_at = Some(Instant::now());
@@ -2921,7 +3299,19 @@ impl App {
             win.last_click = Some((Instant::now(), win.mouse, clicks));
         }
         if pressed {
+            if button == MouseButton::Right && win.menu.take().is_some() {
+                // Another one opens for what is below it.
+                let menu = win.hits.iter().rposition(|h| h.1 == Action::Dismiss).unwrap_or(win.hits.len());
+                win.hits.truncate(menu);
+                win.window.request_redraw();
+            }
             let action = win.action();
+            match (action, button) {
+                // Programs may want the click, see below.
+                (Some(Action::Pane(_)), _) => {}
+                (Some(action), MouseButton::Right) => return self.open_menu(id, action),
+                _ => {}
+            }
             match (action, button) {
                 (Some(Action::Pane(i)), _) => {
                     if let Some(panel) = &mut win.panel {
@@ -2973,16 +3363,10 @@ impl App {
             return;
         }
         if button != MouseButton::Left {
-            // As in other terminals on Windows.
-            if cfg!(windows) && pressed && button == MouseButton::Right {
-                let text = term.selection_to_string().filter(|t| !t.is_empty());
-                term.selection = None;
-                drop(term);
-                win.window.request_redraw();
-                match text {
-                    Some(text) => self.copy(text),
-                    None => self.run(event_loop, id, Command::Paste),
-                }
+            drop(term);
+            if let Some(tab) = win.tab().filter(|_| pressed && button == MouseButton::Right) {
+                let pane = Action::Pane(tab.focus);
+                self.open_menu(id, pane);
             }
             return;
         }
@@ -3053,6 +3437,9 @@ impl App {
             if let (Some(Action::Entry(i)), Some(palette)) = (action, &mut win.palette) {
                 palette.selected = i;
             }
+            if let (Some(Action::Menu(i)), Some(menu)) = (action, &mut win.menu) {
+                menu.selected = Some(i);
+            }
             win.window.request_redraw();
         }
 
@@ -3084,6 +3471,14 @@ impl App {
         if lines == 0 {
             return;
         }
+        if let Some(form) = &mut win.form {
+            form.scroll(lines);
+            return win.window.request_redraw();
+        }
+        if let Some(menu) = &mut win.menu {
+            menu.scroll(lines);
+            return win.window.request_redraw();
+        }
         let action = win.action();
         if let Some(panel) = &mut win.panel
             && matches!(action, Some(Action::Panel | Action::Page(_) | Action::Row(..) | Action::Slide(_)))
@@ -3100,6 +3495,16 @@ impl App {
             return win.window.request_redraw();
         }
         win.link = None;
+        // Over an input box that does not show all of its lines, they are scrolled.
+        let mouse = win.mouse();
+        if let (Some(Action::Pane(i)), Some(tab)) = (action, win.tabs.get_mut(win.active))
+            && let Some(pane) = tab.panes.get_mut(i)
+            && pane.hidden != (0, 0)
+            && ui::contains(pane.input, mouse)
+        {
+            pane.back += lines.clamp(-(pane.hidden.1 as i32), pane.hidden.0 as i32);
+            return win.window.request_redraw();
+        }
         let (mods, cell) = (win.mods, win.mouse_cell());
         let under = match win.action() {
             Some(Action::Pane(i) | Action::PaneHead(i) | Action::Block(i, _)) => win.tab().and_then(|t| t.panes.get(i)),
@@ -3168,8 +3573,8 @@ impl App {
         {
             return early.push(event);
         }
+        let cell = self.usual_cell();
         let Some(spare) = self.spare.as_mut().filter(|s| s.session.id == session) else { return };
-        let cell = self.fonts.cell(self.config.font.size, self.config.font.line_height);
         match Self::answer(&spare.session, spare.grid.window_size(cell), &self.config, event) {
             Some(TermEvent::Title(title)) => spare.session.title = short_title(title),
             Some(TermEvent::ChildExit(_) | TermEvent::Exit) => self.spare = None,
@@ -3295,6 +3700,16 @@ pub fn pin_color(i: usize, pin: &Pin, theme: &Theme) -> Rgb {
     if pin.icon.is_some() { theme.fg } else { theme.ansi[[4, 3, 5, 2, 6, 1][i % PINS]] }
 }
 
+/// Where the shell of a pane is. The folders of another computer are not here.
+fn own_folder(pane: &Pane) -> Option<PathBuf> {
+    pane.session.folder.clone().filter(|_| !pane.session.peer)
+}
+
+/// The tabs that "Close the other tabs" closes. Those with a pin stay.
+fn others(tabs: &[Tab], but: usize) -> Vec<usize> {
+    (0..tabs.len()).filter(|&i| i != but && tabs[i].pin.is_none()).collect()
+}
+
 /// So that the list of sessions is not behind it.
 fn win_close_panel(win: Option<&mut Win>) {
     if let Some(win) = win {
@@ -3323,19 +3738,36 @@ fn suggestions(session: &Session, typed: &str, history: &History) -> Vec<Item> {
 }
 
 /// Puts the output above the input box and the text of both on their lines. Returns where the two are.
-fn arrange(rows: &mut [Row], first: usize, area: Rect, at: (f32, f32), cell: Cell, scale: f32) -> [Rect; 2] {
+/// `fits` is how many columns a narrow box has, and how many are left of it.
+fn arrange(
+    rows: &mut [Row],
+    first: usize,
+    area: Rect,
+    at: (f32, f32),
+    cell: Cell,
+    scale: f32,
+    fits: Option<(usize, usize)>,
+) -> [Rect; 2] {
     let u = |v: f32| (v * scale).round();
     let [x, y, width, height] = ui::sheet(area, scale);
     let (edge, inside) = (u(ui::BOX_EDGE), u(ui::BOX_INSIDE));
-    let tall = (rows.len() - first).max(1) as f32 * cell.h + 2.0 * inside;
-    let input = [x + edge, y + height - edge - tall, width - 2.0 * edge, tall];
+    let tall = blocks::heights(&rows[first..]).max(1) as f32 * cell.h + 2.0 * inside;
+    let mut input = [x + edge, y + height - edge - tall, width - 2.0 * edge, tall];
+    if let Some((columns, left)) = fits {
+        let pad = at.0 - input[0];
+        input[0] += left as f32 * cell.w;
+        input[2] = columns as f32 * cell.w + 2.0 * pad;
+        rows[first..].iter_mut().for_each(|row| row.shift += left as i32);
+    }
     let output = [x, at.1, width, (input[1] - u(ui::BOX_GAP) - at.1).max(0.0)];
     let end = output[3];
+    let mut height = 0;
     for (i, row) in rows.iter_mut().enumerate() {
+        height += (i >= first && !row.joined) as usize;
         row.y = if i < first {
             end - (first - i) as f32 * cell.h
         } else {
-            input[1] + inside - at.1 + (i - first) as f32 * cell.h
+            input[1] + inside - at.1 + height.saturating_sub(1) as f32 * cell.h
         };
     }
     [output, input]
@@ -3506,6 +3938,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Request(request) => self.request(event_loop, request),
             UserEvent::Remote(ask) => self.remote(event_loop, ask),
+            UserEvent::Git(id, repo, news) => self.git_news(id, repo, *news),
+            UserEvent::StartFolder(folder) => self.set("start-folder", &folder.to_string_lossy(), true),
             UserEvent::Pinned(i, folder) => {
                 let (folder, mut pins) = (folder.to_string_lossy().into_owned(), self.config.pins.clone());
                 if pins.iter().any(|pin| pin.folder == folder) {
@@ -3609,7 +4043,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
                 win.preedit.clear();
-                if let Some(palette) = &mut win.palette {
+                if let Some(form) = &mut win.form {
+                    form.insert(&text);
+                } else if let Some(palette) = &mut win.palette {
                     palette.query.push_str(&text);
                     palette.selected = 0;
                 } else if let Some(search) = &mut win.search {

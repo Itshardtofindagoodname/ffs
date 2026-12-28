@@ -9,7 +9,7 @@
 <meta property="og:title" content="ffs, the terminal for fun's sake">
 <meta property="og:description" content="Every key is animated, files open next to the shell, and a friend can type along. Free for Windows, macOS and Linux.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="https://itshardtofindagoodname.github.io/ffs/films/main.jpg">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/films/main.jpg">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preload" href="fonts/Oi.woff2" as="font" type="font/woff2" crossorigin>
@@ -157,6 +157,17 @@
       </div>
   </div>
 
+  <div class="part right wrap" id="git">
+    <div class="says">
+      <h2>Git, one click away</h2>
+      <p>The branch is at the top right of your shell. Click it to commit, push, pull, change or merge branches, and make a pull request.</p>
+      <p>Your agent writes the code and you send it off, without spending tokens on a commit or a push.</p>
+    </div>
+    <div class="film">
+        <img src="films/git.jpg" width="1000" height="660" loading="lazy" alt="The commit dialog with a message and two files, next to the git menu of the branch cart-totals">
+      </div>
+  </div>
+
   <div class="part over wrap" id="extras">
     <div class="says">
       <h2>Extras</h2>
@@ -210,7 +221,7 @@
     </div>
     <div class="docs">
       <nav class="index" aria-label="Docs">
-        <a href="#start">First steps</a><a href="#keys">Keys</a><a href="#together">Work together</a><a href="#agent-docs">Agents</a><a href="#settings">Settings</a><a href="#record">Recording</a><a href="#packs">Packs</a><a href="#trouble">Trouble</a>
+        <a href="#start">First steps</a><a href="#keys">Keys</a><a href="#together">Work together</a><a href="#git-docs">Git</a><a href="#agent-docs">Agents</a><a href="#settings">Settings</a><a href="#record">Recording</a><a href="#packs">Packs</a><a href="#trouble">Trouble</a>
       </nav>
       <div class="pages">
         <article id="start">
@@ -228,7 +239,11 @@
             <tr><td><kbd>Ctrl+,</kbd></td><td>settings</td></tr>
             <tr><td><kbd>Ctrl+Space</kbd></td><td>suggest commands and files</td></tr>
             <tr><td><kbd>Ctrl+Shift+B</kbd></td><td>open or close the sidebar with the tabs</td></tr>
-            <tr><td><kbd>Ctrl+Shift+T</kbd> <kbd>Ctrl+Shift+N</kbd></td><td>new tab, new window</td></tr>
+            <tr><td><kbd>Ctrl+T</kbd></td><td>new tab in the default location, Cmd+T on macOS</td></tr>
+            <tr><td><kbd>Ctrl+Shift+T</kbd></td><td>new tab in the folder you are in</td></tr>
+            <tr><td><kbd>Ctrl+Shift+N</kbd></td><td>new window</td></tr>
+            <tr><td><kbd>Ctrl+Shift+G</kbd></td><td>git menu</td></tr>
+            <tr><td>Right click</td><td>menu of a tab, a pin or a pane</td></tr>
             <tr><td><kbd>Ctrl+Shift+D</kbd> <kbd>Ctrl+Shift+S</kbd></td><td>split to the right, down</td></tr>
             <tr><td><kbd>Ctrl+Shift+F</kbd></td><td>search the output</td></tr>
             <tr><td><kbd>Ctrl+Shift+O</kbd> <kbd>Ctrl+Shift+E</kbd></td><td>copy output, fold output</td></tr>
@@ -254,6 +269,12 @@ ffs remote remove &lt;device&gt;</code></pre>
           <p>The Devices page lists every paired phone and computer with what it may do. The file icon next to it turns file access on and off.</p>
           <p class="warn">A paired device types in your shells as you. The switch closes the file browser and downloads, but a command can still read a file. Pair only people you trust.</p>
         </article>
+        <article id="git-docs">
+          <h3>Git</h3>
+          <p>Click the branch at the top right, or press <kbd>Ctrl+Shift+G</kbd>. Commit opens a small dialog with the message and the files, and can push in the same step. Change branch lists all of them, the newest first, to switch to, merge, rename or delete.</p>
+          <p>Pull requests use the <a href="https://cli.github.com">GitHub CLI</a> if you have it, otherwise the page for it opens in your browser. The menu also shows the changes and the history next to the shell, stashes, and undoes the last commit.</p>
+          <p>ffs runs your own git, with your name and keys. If a remote asks for a password, sign in to it once in the shell.</p>
+        </article>
         <article id="agent-docs">
           <h3>Agents</h3>
           <p>Run <code>ffs agents on</code> once. From their next start, Claude Code, Codex, Gemini CLI and opencode know that this terminal can show files and pages. Ask for the report and it opens next to the conversation, and follows every change.</p>
@@ -265,7 +286,10 @@ ffs remote remove &lt;device&gt;</code></pre>
 <pre><code>ffs theme ffs-dark           the default is ffs-light
 ffs typing particles         or glitch, blur, spring, neon
 ffs font "Fira Code" 14
-ffs wallpaper desktop ascii 60
+ffs letter-spacing -1        closer letters, for wide fonts
+ffs input-width 60           the input box, in percent
+ffs start-folder ~/code      where new tabs open
+ffs wallpaper contours       or mountains, sunset, bubbles, hexagons
 ffs opacity 85
 ffs default-terminal on      programs open in ffs, Windows 11
 ffs settings                 everything there is</code></pre>

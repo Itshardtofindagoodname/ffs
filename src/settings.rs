@@ -29,6 +29,7 @@ pub enum Kind {
     Theme,
     Font,
     Picture,
+    Folder,
 }
 
 pub struct Setting {
@@ -44,14 +45,17 @@ const fn setting(name: &'static str, path: &'static [&'static str], label: &'sta
 
 use Kind::*;
 
-static SETTINGS: [Setting; 41] = [
+static SETTINGS: [Setting; 45] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
+    setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
+    setting("input-lines", &["input_lines"], "Height of the input box", Number(1.0, 40.0, 1.0, " lines")),
     setting("opacity", &["opacity"], "Opacity", Number(10.0, 100.0, 5.0, "%")),
     setting("blur", &["blur"], "Blur", Switch),
     setting("font", &["font", "family"], "Font", Kind::Font),
     setting("size", &["font", "size"], "Text size", Number(6.0, 40.0, 1.0, " px")),
     setting("line-height", &["font", "line_height"], "Line height", Number(1.0, 2.5, 0.1, "×")),
+    setting("letter-spacing", &["font", "letter_spacing"], "Letter spacing", Number(-5.0, 10.0, 0.5, " px")),
     setting("padding", &["padding"], "Space around the text", Number(0.0, 60.0, 4.0, " px")),
     setting("cursor", &["cursor", "shape"], "Shape", Choice(&["block", "rounded", "bar", "underline", "outline"])),
     setting("cursor-motion", &["cursor", "motion"], "Movement", Choice(&["jump", "glide", "spring", "stretch"])),
@@ -79,6 +83,7 @@ static SETTINGS: [Setting; 41] = [
     setting("power", &["animations", "power"], "Sparks and cursor trail", Switch),
     setting("suggestions", &["suggestions"], "Suggest commands", Choice(&["ghost", "keycap", "off"])),
     setting("recording", &["recording", "format"], "Record to", Choice(&["gif", "mp4"])),
+    setting("start-folder", &["start_folder"], "Default terminal location", Folder),
     setting("scrollback", &["scrollback"], "Lines to scroll back", Number(0.0, 100_000.0, 1000.0, "")),
     setting("background", &["background"], "Keep running for a fast next start", Switch),
     setting("prewarm", &["prewarm"], "Keep a shell ready for the next tab", Switch),
@@ -111,9 +116,12 @@ impl Setting {
         match value {
             Some(toml::Value::Boolean(on)) => if *on { "on" } else { "off" }.into(),
             Some(toml::Value::Float(f)) => ((f * 100.0).round() / 100.0).to_string(),
-            Some(toml::Value::String(s)) if s.is_empty() => {
-                if matches!(self.kind, Picture) { "off" } else { "default" }.into()
+            Some(toml::Value::String(s)) if s.is_empty() => match self.kind {
+                Picture => "off",
+                Folder => "home",
+                _ => "default",
             }
+            .into(),
             Some(toml::Value::String(s)) => s.clone(),
             Some(value) => value.to_string(),
             None => String::new(),
@@ -148,7 +156,8 @@ impl Setting {
             }
             Kind::Font if value == "default" => "".into(),
             Picture if matches!(value, "off" | "none") => "".into(),
-            Kind::Font | Picture => value.into(),
+            Folder if value == "home" => "".into(),
+            Kind::Font | Picture | Folder => value.into(),
             Kind::Theme if Theme::find(value).is_some() => value.into(),
             _ if choices.iter().any(|c| c == value) => value.into(),
             _ => return Err(format!("{} cannot be \"{value}\". Choose one of: {}", self.name, choices.join(", "))),
@@ -292,6 +301,7 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
                 format!("any installed monospace font, a font file (.ttf, .otf), or {}", ours.join(", "))
             }
             Picture => format!("a file, or {}", pictures().join(", ")),
+            Folder => "a folder, or home".into(),
             _ => setting.choices().join(", "),
         };
         return Ok(format!("{} is {now}\nchoose: {choices}", setting.name));
@@ -301,6 +311,13 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
             let path = std::path::absolute(value).map_err(|e| e.to_string())?;
             if !path.is_file() {
                 return Err(format!("There is no picture {}", path.display()));
+            }
+            path.to_string_lossy().into_owned()
+        }
+        Folder if value != "home" && !value.starts_with('~') => {
+            let path = std::path::absolute(value).map_err(|e| e.to_string())?;
+            if !path.is_dir() {
+                return Err(format!("There is no folder {}", path.display()));
             }
             path.to_string_lossy().into_owned()
         }
@@ -334,11 +351,12 @@ const PAGES: [(&str, &str, char); 11] = [
     ("Cursor", "How it looks, moves and blinks", '\u{f05e7}'),
     ("Background", "A picture behind the text", '\u{f0976}'),
     ("Motion", "What happens when text comes and goes", '\u{f0a8f}'),
-    ("Shell", "What new tabs start", icon::SHELL),
+    ("Shell", "Where new tabs open, and what they start", icon::SHELL),
     ("Devices", "Phones and other computers in the same network, and what they may do", icon::PHONE),
     ("General", "Updates and how ffs behaves", '\u{f08bb}'),
     ("Keyboard", "Every shortcut, and how to change it", '\u{f097b}'),
 ];
+pub const TABS: usize = 2;
 const CURSOR: usize = 4;
 const MOTION: usize = 6;
 pub const PHONE: usize = 8;
@@ -506,10 +524,10 @@ impl Panel {
                     Row::Font(f.into(), on)
                 });
                 let theirs = self.families.iter().map(|f| Row::Font(f.clone(), *f == config.font.family));
-                let mut text = named(&["size", "line-height"]);
+                let mut text = named(&["size", "line-height", "letter-spacing"]);
                 text.push(Row::Sample);
                 section("Size", text)
-                    .chain(section("Input", named(&["input", "suggestions"])))
+                    .chain(section("Input", named(&["input", "input-width", "input-lines", "suggestions"])))
                     .chain(section("Fonts in ffs", ours.collect()))
                     .chain(section("Fonts on this computer", std::iter::once(Row::AddFont).chain(theirs).collect()))
                     .collect()
@@ -533,7 +551,8 @@ impl Panel {
                     let on = found.is_default(config);
                     Row::Shell(found, on)
                 });
-                let mut rows: Vec<Row> = section("New tabs start", shells.collect()).collect();
+                let mut rows: Vec<Row> = section("New tabs open in", named(&["start-folder"])).collect();
+                rows.extend(section("New tabs start", shells.collect()));
                 rows.push(Row::Head("More"));
                 rows.push(Row::Note("The arrow next to + opens one tab with another shell."));
                 rows.push(Row::Note("Add your own under [[shells]] in ffs.toml, see the README."));
@@ -1028,6 +1047,11 @@ impl Panel {
                 let w = frame.label_width(name, Medium, 12.0 * s).min(room);
                 frame.label(name, (to - w, mid), Medium, 12.0 * s, ui.muted, room);
             }
+            Folder if value != "home" => {
+                let room = to - end - u(12.0);
+                let w = frame.label_width(value, Medium, 12.0 * s).min(room);
+                frame.label(value, (to - w, mid), Medium, 12.0 * s, ui.muted, room + 1.0);
+            }
             _ => {}
         }
         // Side by side they are one control, and what marks the choice slides along it.
@@ -1364,6 +1388,10 @@ fn hint(name: &str) -> &'static str {
         "blur" => "Frosts what is behind the window",
         "opacity" => "Glass themes are see-through at 100% already",
         "input" => "In a box, or after the prompt",
+        "input-width" => "100% goes from one edge of the pane to the other",
+        "input-lines" => "Longer commands scroll, with the mouse over them",
+        "letter-spacing" => "Less than 0 brings letters closer together",
+        "start-folder" => "The + button and Ctrl+T open there. With Shift it is the folder you are in",
         "suggestions" => "From what you ran before",
         "tabs" => "The row of the tabs, and the side the sidebar opens at",
         "sidebar" => "The tabs move into it, with their folders",
@@ -1392,6 +1420,7 @@ fn chips(frame: &Frame, setting: &Setting, value: &str, width: f32, s: f32) -> (
     let mut choices: Vec<(String, bool)> = match setting.kind {
         Kind::Style(_) | Choice(_) => setting.choices().into_iter().map(|c| (pretty(&c), c == value)).collect(),
         Picture => pictures().iter().map(|&c| (pretty(c), c == value)).collect(),
+        Folder => vec![("Home folder".into(), value == "home"), ("Choose a folder...".into(), value != "home")],
         _ => return (Vec::new(), true),
     };
     if matches!(setting.kind, Picture) {

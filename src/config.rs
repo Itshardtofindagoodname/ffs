@@ -148,7 +148,13 @@ impl From<Pin> for PinText {
 pub struct Config {
     pub theme: String,
     pub input: Input,
+    /// How wide the input box is, in percent of its pane.
+    pub input_width: u8,
+    /// How many lines of it are shown before it scrolls.
+    pub input_lines: usize,
     pub scrollback: usize,
+    /// Where new terminals open. Empty is the home folder.
+    pub start_folder: String,
     pub padding: f32,
     pub background: bool,
     pub prewarm: bool,
@@ -182,6 +188,8 @@ pub struct Font {
     pub family: String,
     pub size: f32,
     pub line_height: f32,
+    /// Added to the width of every letter, in pixels.
+    pub letter_spacing: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -206,7 +214,10 @@ impl Default for Config {
         Self {
             theme: "ffs-light".into(),
             input: Input::Bottom,
+            input_width: 100,
+            input_lines: 12,
             scrollback: 10_000,
+            start_folder: String::new(),
             padding: 16.0,
             background: true,
             prewarm: true,
@@ -235,7 +246,7 @@ impl Default for Config {
 
 impl Default for Font {
     fn default() -> Self {
-        Self { family: String::new(), size: 13.0, line_height: 1.7 }
+        Self { family: String::new(), size: 13.0, line_height: 1.7, letter_spacing: 0.0 }
     }
 }
 
@@ -285,7 +296,10 @@ impl Config {
         for (name, value, min, max) in [
             ("font.size", config.font.size, 6.0, 96.0),
             ("font.line_height", config.font.line_height, 0.8, 3.0),
+            ("font.letter_spacing", config.font.letter_spacing, -8.0, 20.0),
             ("padding", config.padding, 0.0, 200.0),
+            ("input_width", config.input_width as f32, 30.0, 100.0),
+            ("input_lines", config.input_lines as f32, 1.0, 40.0),
             ("scrollback", config.scrollback as f32, 0.0, 1_000_000.0),
             ("opacity", config.opacity as f32, 10.0, 100.0),
             ("wallpaper.blur", config.wallpaper.blur as f32, 0.0, 100.0),
@@ -318,6 +332,17 @@ impl Config {
         }
         crate::settings::check_keys(&config.keys)?;
         Ok(config)
+    }
+
+    /// The home folder too, if the chosen one is gone.
+    pub fn start_folder(&self) -> PathBuf {
+        let home = dirs::home_dir().unwrap_or_default();
+        let folder =
+            match self.start_folder.strip_prefix('~').filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\'])) {
+                Some(rest) => home.join(rest.trim_start_matches(['/', '\\'])),
+                None => PathBuf::from(&self.start_folder),
+            };
+        if folder.is_absolute() && folder.is_dir() { folder } else { home }
     }
 
     pub fn boxed(&self) -> bool {
@@ -357,6 +382,18 @@ mod tests {
         assert_eq!((c.theme.as_str(), c.font.size, c.font.line_height), ("nord", 14.0, 1.7));
         assert_eq!(c.shell.unwrap(), Shell { program: "fish".into(), args: vec![] });
         Config::default().theme();
+    }
+
+    #[test]
+    fn new_terminals_open_in_the_chosen_folder_or_at_home() {
+        let home = dirs::home_dir().unwrap();
+        let there = std::env::temp_dir();
+        let folder =
+            |start_folder: &str| Config { start_folder: start_folder.into(), ..Config::default() }.start_folder();
+        assert_eq!(folder(&there.to_string_lossy()), there);
+        for text in ["", "~", "~/", "~/no such folder", "relative", "/no such folder"] {
+            assert_eq!(folder(text), home, "{text}");
+        }
     }
 
     #[test]

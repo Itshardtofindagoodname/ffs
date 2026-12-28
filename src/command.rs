@@ -7,7 +7,10 @@ use crate::ui::icon;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Command {
+    /// Where new terminals open, see the settings.
     NewTab,
+    /// Like the one in use: the same shell in the same folder.
+    CopyTab,
     /// Lists the shells.
     OtherShell,
     /// One of them.
@@ -25,6 +28,8 @@ pub enum Command {
     Links,
     /// One of the links that the palette lists.
     Link(usize),
+    /// One of the branches that the palette lists.
+    Branch(usize),
     /// One of the sessions of another computer that the palette lists.
     Join(usize),
     MovePreview,
@@ -33,6 +38,8 @@ pub enum Command {
     Sidebar,
     /// Pins the tab in use, or takes its pin away.
     Pin,
+    /// Opens the git menu.
+    Git,
     Suggest,
     Record,
     Copy,
@@ -58,8 +65,9 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 25] = [
-    listed(icon::ADD, "New tab", "new-tab", "T", Command::NewTab),
+const LISTED: [Listed; 27] = [
+    listed(icon::ADD, "New tab", "new-default-tab", "T", Command::NewTab),
+    listed(icon::ADD, "New tab in this folder", "new-tab", "T", Command::CopyTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
     listed(icon::WINDOW, "New window", "new-window", "N", Command::NewWindow),
     listed(icon::SPLIT, "Split pane to the right", "split", "D", Command::Split),
@@ -73,6 +81,7 @@ const LISTED: [Listed; 25] = [
     listed(icon::SETTINGS, "Settings", "settings", ",", Command::Settings),
     listed(icon::SIDEBAR, "Open or close the sidebar", "sidebar", "B", Command::Sidebar),
     listed(icon::PIN, "Pin this tab, or unpin it", "pin", "I", Command::Pin),
+    listed(icon::BRANCH, "Git: commit, push, pull, branches", "git", "G", Command::Git),
     listed(icon::SEARCH, "Suggest commands and files", "suggest", "Space", Command::Suggest),
     listed(icon::WINDOW, "Start or stop recording", "record", "M", Command::Record),
     listed(icon::COPY, "Copy output of command", "copy-output", "O", Command::CopyOutput),
@@ -120,6 +129,9 @@ pub fn chord(i: usize, keys: &Keys) -> String {
     match (MAC, letter) {
         // Cmd+Space is Spotlight.
         _ if key == "Space" => "Ctrl+Space".into(),
+        // The same letter twice: alone it is the usual folder, with Shift that of the tab in use.
+        (true, _) if id == "new-tab" => "Shift+Cmd+T".into(),
+        (false, _) if id == "new-default-tab" => "Ctrl+T".into(),
         (true, _) => format!("Cmd+{key}"),
         (false, true) => format!("Ctrl+Shift+{key}"),
         (false, false) => format!("Ctrl+{key}"),
@@ -128,6 +140,10 @@ pub fn chord(i: usize, keys: &Keys) -> String {
 
 pub fn chord_of(id: &str, keys: &Keys) -> String {
     LISTED.iter().position(|l| l.id == id).map_or(String::new(), |i| chord(i, keys))
+}
+
+pub fn by_id(id: &str) -> Option<Command> {
+    LISTED.iter().find(|l| l.id == id).map(|l| l.command)
 }
 
 pub fn holder(chord: &str, keys: &Keys) -> Option<usize> {
@@ -236,12 +252,13 @@ mod tests {
         let key = |c: &str| Key::Character(c.into());
         let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
         if !MAC {
-            assert!(matches!(shortcut(&key("T"), ctrl_shift, &Keys::new()), Some(Command::NewTab)));
+            assert!(matches!(shortcut(&key("T"), ctrl_shift, &Keys::new()), Some(Command::CopyTab)));
+            assert!(matches!(shortcut(&key("t"), ModifiersState::CONTROL, &Keys::new()), Some(Command::NewTab)));
             assert!(matches!(shortcut(&key("c"), ctrl_shift, &Keys::new()), Some(Command::Copy)));
             assert!(shortcut(&Key::Named(NamedKey::ArrowUp), ctrl_shift, &Keys::new()).is_none());
             assert!(matches!(shortcut(&key("="), ModifiersState::CONTROL, &Keys::new()), Some(Command::Zoom(1.0))));
         }
-        for c in ["c", "t", "w", "n", "r", "k", "d", "e", "o", "j", "s", "z", "f", "l", "p", "y", "b", "i"] {
+        for c in ["c", "g", "w", "n", "r", "k", "d", "e", "o", "j", "s", "z", "f", "l", "p", "y", "b", "i"] {
             assert!(shortcut(&key(c), ModifiersState::CONTROL, &Keys::new()).is_none(), "Ctrl+{c}");
             assert!(shortcut(&key(c), ModifiersState::empty(), &Keys::new()).is_none(), "{c}");
         }
@@ -266,7 +283,7 @@ mod tests {
         let keys = Keys::from([("new-tab".to_owned(), "shift+ctrl+n".to_owned()), ("split".into(), "alt+f5".into())]);
         let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
         let n = Key::Character("N".into());
-        assert!(matches!(shortcut(&n, ctrl_shift, &keys), Some(Command::NewTab)));
+        assert!(matches!(shortcut(&n, ctrl_shift, &keys), Some(Command::CopyTab)));
         assert!(matches!(shortcut(&Key::Named(NamedKey::F5), ModifiersState::ALT, &keys), Some(Command::Split)));
         for (text, want) in [
             ("ctrl++", Some("Ctrl++")),

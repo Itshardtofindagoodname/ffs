@@ -419,7 +419,7 @@ impl Preview {
             Body::Page { page, pictures, lines, laid_out } => {
                 let cells = (frame.cell, frame.px);
                 let px = (frame.px * self.zoom).clamp(6.0, 200.0);
-                let cell = frame.fonts.cell(px, 1.6);
+                let cell = frame.fonts.cell(px, 1.6, 0.0);
                 let columns = ((inside[2] / cell.w) as usize).clamp(4, 110);
                 if *laid_out != Some((columns, px.to_bits())) {
                     *laid_out = Some((columns, px.to_bits()));
@@ -534,7 +534,7 @@ fn draw_line(
         frame.fill([left + (n as f32 * 2.0 + 0.5) * cell.w, y, 2.0, h + 1.0], 0.0, theme.accent);
     }
     frame.px = px * line.size;
-    frame.cell = if line.size == 1.0 { cell } else { frame.fonts.cell(frame.px, 1.6) };
+    frame.cell = if line.size == 1.0 { cell } else { frame.fonts.cell(frame.px, 1.6, 0.0) };
     let own = frame.cell;
     for run in &line.runs {
         let mut at = x + run.column as f32 * own.w;

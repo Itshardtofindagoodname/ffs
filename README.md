@@ -21,7 +21,7 @@
 ![A quick look at ffs: commands typed with animated letters, command blocks, the history dropdown, split panes, a search, a tab dragged into a pane, Claude Code showing a PDF and a page it wrote, pinned folders, a second computer and a phone in the same shell, and a recording that plays next to it](website/demo.gif)
 
 <sub>Recorded on Windows 11 with ffs 3.1.0, in the theme MaterialOcean with the waves as wallpaper. Parts of it play
-faster than real time. The website has [a film for each feature](https://itshardtofindagoodname.github.io/ffs/).</sub>
+faster than real time. The [website](website/index.html) has a film for each feature.</sub>
 
 ## Contents
 
@@ -49,6 +49,8 @@ What it does differently:
   another window.
 - **Commands are blocks.** Every command has its run time and exit code, can be folded, copied or typed again. You type
   in a box at the bottom, with suggestions from what you ran before.
+- **Git without typing it.** The branch is at the top right of the shell. Click it to commit, push, pull, change or
+  merge branches and open a pull request. See [Git](#git).
 - **Previews next to the shell.** Ctrl+click a file or a web address in the output and it opens beside the shell:
   Markdown, source code, pictures, PDFs, web pages, folders.
 - **One shell, several devices.** With [ffs remote](#ffs-remote-your-sessions-on-a-phone-or-another-computer), another
@@ -150,8 +152,8 @@ The packages come from `packaging/windows/ffs.iss` (Inno Setup), `packaging/maco
 `packaging/linux/package.sh`. A tag `v*` builds and tests all of them on GitHub Actions and publishes
 the release as soon as Windows, Linux and Android are done. The Mac app is added to it when its own job is done.
 A push to `main` makes that tag by itself: when CI has passed and the version in `Cargo.toml` has no tag yet,
-`.github/workflows/site.yml` creates it. The same file puts `website/` on GitHub Pages, and the page always links to
-the newest release.
+`.github/workflows/version.yml` creates it. `website/` is a plain folder of files to put on any host, and the page
+always links to the newest release.
 The app of a release is signed with the key in the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep that key: phones only take updates that are signed with it.
 
@@ -214,6 +216,8 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs <setting>` | show the choices, for example `ffs theme` |
 | `ffs font "Fira Code" 14`, `ffs font ~/Downloads/Hack.ttf` | choose a font, or add a font file and use it |
 | `ffs wallpaper desktop ascii 60` | a picture behind the text, how to show it, how much shows through |
+| `ffs start-folder ~/code`, `ffs start-folder home` | the folder new terminals open in |
+| `ffs input-width 60`, `ffs letter-spacing -1` | the width of the input box in percent, the space between letters in pixels |
 | `ffs shell`, `ffs shell git-bash` | list the shells, choose the one for new tabs |
 | `ffs default-terminal on` | open console programs and scripts in ffs, Windows 11 |
 | `ffs add <url or zip>` | install a pack of themes and effects |
@@ -242,7 +246,10 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Space | the dropdown of recent commands and files |
 | Right or End | take the grey suggestion |
 | Ctrl+Shift+M | start or stop recording |
-| Ctrl+Shift+T, Ctrl+Shift+N | new tab, new window |
+| Ctrl+T | new tab in the default terminal location, on macOS Cmd+T |
+| Ctrl+Shift+T | new tab with the same shell and folder as this one, on macOS Shift+Cmd+T |
+| Ctrl+Shift+N | new window |
+| Ctrl+Shift+G | the git menu |
 | Ctrl+Shift+Y, or the arrow next to + | new tab with another shell |
 | Ctrl+Tab, Ctrl+Shift+Tab | next tab, previous tab |
 | Ctrl+Shift+I | pin the folder of this tab, or unpin it |
@@ -256,13 +263,15 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+E | fold the output of the command |
 | Ctrl+Shift+R | type the command again |
 | Ctrl+Shift+C, Ctrl+Shift+V | copy, paste |
-| Ctrl+V, right click | paste, on Windows. With text selected, a right click copies it |
+| Ctrl+V | paste, on Windows |
+| right click | a menu for the tab, the pinned folder or the pane, with copy, paste, close and git |
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | text size |
 | Shift+PageUp, Shift+PageDown | scroll |
 | Ctrl+click, Ctrl+Shift+click | open a link or file next to the shell, or outside of ffs |
 
-Shift selects text in programs that use the mouse. Any of these can be changed under `[keys]` in `ffs.toml`, by the
-names of the command palette: `new-tab = "Ctrl+Alt+T"`, `record = "F9"`.
+Shift selects text in programs that use the mouse, and Shift+right click opens the menu there. Ctrl+T does not reach
+the shell; to give it back, for example to fzf, write `new-default-tab = "Ctrl+Alt+T"` under `[keys]`. Any of these can be changed under `[keys]` in `ffs.toml`, by the
+names of the command palette: `new-tab = "Ctrl+Alt+N"`, `record = "F9"`.
 
 ## 5. Features, and how they work
 
@@ -321,6 +330,32 @@ The shell, folder and branch are at the top, commands and their output in the mi
 bottom. Full-screen programs like vim get the whole pane. This layout hides your shell's own prompt too.
 `ffs input inline` brings it back, and you type after it as usual. Command Prompt, Nushell, WSL and shells not listed
 above always work that way, without blocks.
+
+The box is as wide as the pane, or a part of it: `ffs input-width 60` makes it 60 percent, in the middle. It grows with
+the command up to 12 lines, `ffs input-lines 4` changes that. Longer ones scroll with the mouse wheel over the box.
+
+### Git
+
+![The git menu of a branch, and the dialog for a commit](docs/images/git.png)
+
+The branch is at the top right of each pane whose folder is a git repository. A click on it, a right click in the pane
+or Ctrl+Shift+G opens the menu:
+
+| | |
+|---|---|
+| Commit changes | a dialog with the message, a description and the files to include. It can also add to the last commit |
+| Push, pull, look for new changes | with changes that are not committed, Push opens the dialog first |
+| Change branch, see active branches | a list to search, the newest first. From there a branch can be merged, renamed or deleted |
+| New branch, merge a branch into this one | a merge with conflicts lists the files, and can be stopped |
+| Make a pull request | with the [GitHub CLI](https://cli.github.com) if you have it, otherwise the page for it opens in the browser |
+| Show the changes, show the history | next to the shell |
+| Stash, undo the last commit, discard | discarding asks first |
+
+In a folder without git, the menu offers to start a repository. None of this goes through an agent, so a commit or a
+push costs no tokens.
+
+**How it works.** ffs runs the `git` on your computer, with your name, your keys and your hooks. It cannot answer a
+question for a password: if a remote needs one, sign in to it once in the shell.
 
 ### Suggestions and the dropdown of recent commands
 
@@ -405,13 +440,15 @@ mark shows where they will go, and Esc cancels.
 A tab brings all its panes with it and they stay a group. So put B below A, then drag C to the right edge: A and B
 share the left side, C has the right one.
 
+A right click on a tab opens a menu to copy it, pin it, close it or close the others.
+
 #### Pinned folders
 
 Folders you go to often can stay above the tabs, up to six of them, three in a row. A click goes to the tab of that
 folder, or opens one. Pin the folder of a tab with the pin that appears when the mouse is over it, with Ctrl+Shift+I
 or from the command palette. The Tabs page of the settings shows all six places: click an empty one to choose a
 folder, the x takes a pin away. Click a pin there to show an icon instead of its first letter, or to change its
-folder. In `ffs.toml` they are `pins`.
+folder. A right click on a pinned folder closes its terminal, removes the pin, or both. In `ffs.toml` they are `pins`.
 
 ### ffs remote, your sessions on a phone or another computer
 
@@ -613,6 +650,9 @@ needs Windows 11 or macOS, on Linux it depends on the desktop.
 ```toml
 theme = "ffs-light"      # or "ffs-dark", "crimson", "espresso", "mint", "glass" and 82 more
 input = "bottom"         # or "inline"
+input_width = 100        # percent of the pane, from 30
+input_lines = 12         # how tall the box gets before it scrolls
+start_folder = ""        # the default terminal location, like "~/code". Empty is your home folder
 scrollback = 10000
 padding = 16
 opacity = 100            # 10 to 100
@@ -633,6 +673,7 @@ family = ""              # any installed monospace font, or one of ffs: JetBrain
                          # Source Code Pro, Fira Mono, DM Mono, Space Mono, Courier Prime, VT323
 size = 13
 line_height = 1.7
+letter_spacing = 0       # pixels, -8 to 20
 
 [cursor]
 shape = "rounded"        # block, bar, underline, outline
@@ -660,7 +701,8 @@ power = true
 
 [wallpaper]
 image = ""               # a picture, "desktop" (Windows), or painted by ffs in the colors of the theme:
-                         # aurora, gradient, haze, waves, stars, grid, dots, rain
+                         # aurora, gradient, haze, waves, ripples, mountains, sunset, stars,
+                         # bubbles, contours, hexagons, grid, dots, rain
 style = "image"          # or "ascii", "ascii-theme"
 transparency = 70
 fit = "fill"             # or "whole"
@@ -671,7 +713,7 @@ format = "gif"           # mp4
 folder = ""
 
 [keys]
-new-tab = "Ctrl+Alt+T"   # any command of the palette, by its name
+new-tab = "Ctrl+Alt+N"   # any command of the palette, by its name
 
 [shell]                  # default: PowerShell, or your login shell
 program = "C:/Program Files/Git/bin/bash.exe"
@@ -685,6 +727,10 @@ Programs like vim can still ask for another cursor shape.
 The Text page of the settings lists the fonts of ffs and the monospace fonts on your computer. "Add font files..."
 takes `.ttf`, `.otf` and `.ttc` files, for example from your downloads. Choose all styles of a font at once to get
 its bold and italic too. ffs copies them into the `fonts` folder next to `ffs.toml`; delete them there to remove them.
+
+Letters too far apart, or too close? `ffs letter-spacing -1` or the slider on the Text page changes it. A font whose
+letters have different widths, like many of Google Fonts, gets columns as wide as its average letter, because a
+terminal needs columns. Wider letters are made a little narrower to fit.
 
 ## 7. Comparison with other terminals
 

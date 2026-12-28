@@ -58,6 +58,8 @@ pub struct Pane<'a, T> {
     pub at: (f32, f32),
     /// The output and the input, if they are apart.
     pub boxes: Option<[Rect; 2]>,
+    /// Lines of the input above and below those that are shown.
+    pub hidden: (usize, usize),
     pub active: bool,
     pub focused: bool,
     /// How strong the cursor is, from its blinking.
@@ -72,7 +74,8 @@ pub struct Pane<'a, T> {
 impl<T> Pane<'_, T> {
     /// The top left corner of a cell, if its line is on screen.
     fn place(&self, line: i32, column: f32, cell: crate::font::Cell) -> Option<(f32, f32)> {
-        let row = self.rows.iter().find(|r| r.line.0 == line)?;
+        let here = |r: &&Row| r.line.0 == line && r.skip as f32 <= column && column < r.end as f32;
+        let row = self.rows.iter().find(here)?;
         Some((self.at.0 + (column + row.shift as f32) * cell.w, self.at.1 + row.y))
     }
 }
@@ -85,22 +88,32 @@ pub enum Hint {
 }
 
 pub fn boxes<T>(frame: &mut Frame, pane: &Pane<T>, hint: &Hint, theme: &Theme, ui: &Ui) {
-    let Some([_, input]) = pane.boxes else { return };
+    let Some([output, input]) = pane.boxes else { return };
     let (s, cell) = (pane.scale, frame.cell);
+    // As far from the edge as the text in a box that is as wide as the pane.
+    let left = input[0] + pane.at.0 - output[0] - (ui::BOX_EDGE * s).round();
     let on = frame.motion.to(Id::Part("field", pane.index), (pane.active && pane.focused) as u8 as f32, 0.2);
     frame.outline(input, FIELD * s, s.round().max(1.0), mix(ui.line, theme.accent, 0.3 * on));
     let y = input[1] + (ui::BOX_INSIDE * s).round();
     let mid = y + cell.h / 2.0;
     if let Hint::Running(_) = hint {
-        frame.fill([pane.at.0, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, theme.accent);
-    } else {
+        frame.fill([left, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, theme.accent);
+    } else if pane.hidden.0 == 0 {
         let color = mix(ui.muted, theme.accent, on);
-        frame.char('>', pane.at.0, y, color, Variant { bold: true, italic: false }, 1);
+        frame.char('>', left, y, color, Variant { bold: true, italic: false }, 1);
     }
     if let Hint::Muted(text) | Hint::Running(text) = hint {
-        let x = pane.at.0 + 2.0 * cell.w;
+        let x = left + 2.0 * cell.w;
         let room = input[0] + input[2] - x - ui::BOX_INSIDE * s;
         frame.label(text, (x, mid), UiFont::Medium, 13.0 * s, ui.muted, room);
+    }
+    let (above, below) = pane.hidden;
+    if above + below > 0 {
+        let shown = pane.rows.iter().filter(|row| !row.joined && pane.at.1 + row.y >= input[1]).count();
+        let all = (above + shown + below) as f32;
+        let track = input[3] - 12.0 * s;
+        let (x, top) = (input[0] + input[2] - 8.0 * s, input[1] + 6.0 * s + track * above as f32 / all);
+        frame.veil([x, top, 4.0 * s, track * shown as f32 / all], 2.0 * s, theme.fg, 0.3);
     }
 }
 
@@ -132,7 +145,7 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
 
     for row in rows {
         let y = at.1 + row.y;
-        for column in row.skip..term.columns() {
+        for column in row.skip..term.columns().min(row.end) {
             let item = &grid[row.line][Column(column)];
             let point = Point::new(row.line, Column(column));
             let flags = item.flags;
@@ -217,20 +230,23 @@ pub fn highlights<T>(
     theme: &Theme,
 ) {
     let cell = frame.cell;
-    let place = |line: i32, range: &Range<usize>| {
-        let skip = pane.rows.iter().find(|r| r.line.0 == line)?.skip;
-        let start = range.start.max(skip);
-        let (x, y) = pane.place(line, start as f32, cell)?;
-        (start < range.end).then_some([x, y, (range.end - start) as f32 * cell.w, cell.h])
+    // A line can be in more than one piece.
+    let place = |line: i32, range: &Range<usize>| -> Vec<Rect> {
+        let part = |row: &Row| {
+            let (start, end) = (range.start.max(row.skip), range.end.min(row.end));
+            let x = pane.at.0 + (start as i32 + row.shift) as f32 * cell.w;
+            (start < end).then(|| [x, pane.at.1 + row.y, (end - start) as f32 * cell.w, cell.h])
+        };
+        pane.rows.iter().filter(|r| r.line.0 == line).filter_map(part).collect()
     };
     for (line, range, current) in found {
-        if let Some(rect) = place(*line, range) {
+        for rect in place(*line, range) {
             let strength = if *current { 0.55 } else { 0.28 };
             frame.background(rect, crate::theme::mix(theme.bg, theme.ansi[3], strength));
         }
     }
     for (line, range) in link {
-        if let Some([x, y, w, _]) = place(*line, range) {
+        for [x, y, w, _] in place(*line, range) {
             let top = (y + cell.baseline + 2.0 * cell.stroke).min(y + cell.h - cell.stroke);
             frame.fill([x, top, w, cell.stroke], 0.0, theme.accent);
         }

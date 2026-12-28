@@ -368,13 +368,13 @@ fn term_config(config: &Config) -> TermConfig {
 }
 
 pub fn start_dir() -> PathBuf {
-    let home = dirs::home_dir().unwrap_or_default();
-    let Ok(dir) = std::env::current_dir() else { return home };
+    let usual = || Config::load().unwrap_or_default().start_folder();
+    let Ok(dir) = std::env::current_dir() else { return usual() };
     let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_owned));
     let windows = std::env::var_os("SystemRoot").map(PathBuf::from);
     let from_launcher =
         dir.parent().is_none() || Some(&dir) == exe_dir.as_ref() || windows.is_some_and(|w| dir.starts_with(w));
-    if from_launcher { home } else { dir }
+    if from_launcher { usual() } else { dir }
 }
 
 #[cfg(test)]

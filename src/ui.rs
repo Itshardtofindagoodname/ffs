@@ -57,6 +57,18 @@ pub mod icon {
     pub const PHONE: char = '\u{f011c}';
     pub const LAPTOP: char = '\u{f0322}';
     pub const FILE: char = '\u{f0214}';
+    pub const UNPIN: char = '\u{f0404}';
+    pub const CHECK: char = '\u{f012c}';
+    pub const COMMIT: char = '\u{f0718}';
+    pub const MERGE: char = '\u{f062d}';
+    pub const REQUEST: char = '\u{f04c2}';
+    pub const PUSH: char = '\u{f0552}';
+    pub const PULL: char = '\u{f01da}';
+    pub const FETCH: char = '\u{f04e6}';
+    pub const HISTORY: char = '\u{f02da}';
+    pub const STASH: char = '\u{f003c}';
+    pub const UNDO: char = '\u{f054c}';
+    pub const DELETE: char = '\u{f01b4}';
     /// Of the logo, see `font`.
     pub const SMILE: char = '\u{f8fe}';
     pub const OS: char = if cfg!(windows) {
@@ -106,6 +118,11 @@ pub enum Action {
     Bar(usize),
     Show(Show),
     Find(Find),
+    /// The branch of a pane.
+    Git(usize),
+    /// An entry of the open menu.
+    Menu(usize),
+    Form(crate::form::Part),
 }
 
 /// In the preview.
@@ -461,11 +478,18 @@ fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui:
         frame.label(&text, (end + u(24.0), mid), Medium, 11.5 * s, theme.fg, w - u(32.0));
         end -= u(12.0);
     } else if let Some(branch) = &pane.branch {
-        end -= frame.label_width(branch, Medium, 12.0 * s).min(u(160.0)).ceil();
-        frame.label(branch, (end, mid), Medium, 12.0 * s, ui.muted, u(161.0));
-        end -= u(11.0);
-        frame.icon(icon::BRANCH, end, mid, 13.0 * s, ui.muted);
-        end -= u(20.0);
+        // A click on it opens the git menu.
+        let w = frame.label_width(branch, Medium, 12.0 * s).min(u(160.0)).ceil() + u(46.0);
+        end -= w;
+        let rect = [end, mid - u(12.0), w, u(24.0)];
+        let over = hover(frame, Action::Git(pane.index), rect, view.mouse);
+        frame.veil(rect, 7.0 * s, theme.fg, 0.05 + 0.06 * over);
+        let color = mix(ui.muted, theme.fg, over);
+        frame.icon(icon::BRANCH, end + u(13.0), mid, 13.0 * s, color);
+        frame.label(branch, (end + u(24.0), mid), Medium, 12.0 * s, color, u(161.0));
+        frame.icon(icon::DOWN, end + w - u(11.0), mid, 13.0 * s, color);
+        hits.push((rect, Action::Git(pane.index)));
+        end -= u(12.0);
     } else if let Some(took) = &pane.took {
         end -= frame.label_width(took, Medium, 12.0 * s);
         frame.label(took, (end, mid), Medium, 12.0 * s, ui.muted, f32::MAX);
@@ -578,7 +602,7 @@ fn update_pill(
 }
 
 /// Text on as many lines as it needs, but not more than `most`.
-fn wrap(frame: &Frame, text: &str, px: f32, room: f32, most: usize) -> Vec<String> {
+pub fn wrap(frame: &Frame, text: &str, px: f32, room: f32, most: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let line = &lines[lines.len() - 1];

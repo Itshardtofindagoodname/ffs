@@ -5,7 +5,11 @@ use image::{Rgba, RgbaImage};
 use crate::fx::hash;
 use crate::theme::{Rgb, Theme};
 
-pub const NAMES: [&str; 8] = ["aurora", "gradient", "haze", "waves", "stars", "grid", "dots", "rain"];
+#[rustfmt::skip]
+pub const NAMES: [&str; 14] = [
+    "aurora", "gradient", "haze", "waves", "ripples", "mountains", "sunset",
+    "stars", "bubbles", "contours", "hexagons", "grid", "dots", "rain",
+];
 const SIZE: (u32, u32) = (1600, 1000);
 
 fn bell(x: f32, width: f32) -> f32 {
@@ -20,7 +24,7 @@ fn blend(lights: &[(Rgb, f32)]) -> ([f32; 3], f32) {
 }
 
 pub fn paint(name: &str, theme: &Theme) -> Option<RgbaImage> {
-    let (accent, [_, red, green, _, blue, pink, cyan, _]) = (theme.accent, theme.ansi);
+    let (accent, [_, red, green, yellow, blue, pink, cyan, _]) = (theme.accent, theme.ansi);
     let (width, height) = (SIZE.0 as f32, SIZE.1 as f32);
     let shade: Box<dyn Fn(f32, f32) -> ([f32; 3], f32)> = match name {
         // x goes from 0 to 1.6, y from 0 to 1.
@@ -82,6 +86,70 @@ pub fn paint(name: &str, theme: &Theme) -> Option<RgbaImage> {
             let inside = bell((x / 0.012).fract() - 0.5, 0.22);
             let light = if (0.0..0.5).contains(&behind) { (1.0 - behind * 2.0).powi(2) } else { 0.0 };
             blend(&[(if behind < 0.02 { [240, 255, 250] } else { accent }, light * inside * 0.9)])
+        }),
+        "contours" => Box::new(move |x, y| {
+            let height = (x * 3.3 + (y * 2.7).sin() * 1.4).sin() + (y * 4.1 + (x * 2.3).cos() * 1.7).cos();
+            let line = (height * 4.0).fract().abs();
+            let mark = bell(line.min(1.0 - line), 0.04) * 0.4;
+            blend(&[(accent, mark), (blue, bell(height - 1.2, 0.8) * 0.12)])
+        }),
+        "mountains" => Box::new(move |x, y| {
+            let ridge = |k: f32| {
+                let peaks = (x * (3.0 + k) + k * 2.7).sin() * 0.07 + (x * (7.3 + k * 2.0) + k).sin() * 0.03;
+                0.5 + 0.13 * k - peaks - ((x * 19.0 + k * 5.0).sin() * 0.012).abs()
+            };
+            let hill = (0..4).rev().find(|&k| y > ridge(k as f32));
+            let sun = bell((x - 1.1).hypot(y - 0.34), 0.11);
+            match hill {
+                Some(k) => blend(&[([blue, accent, cyan, pink][k], 0.24 + 0.16 * k as f32)]),
+                None => blend(&[(red, sun * 0.8), (pink, bell(y - 0.55, 0.3) * 0.3)]),
+            }
+        }),
+        "sunset" => Box::new(move |x, y| {
+            let far = (x - 0.8).hypot(y - 0.52);
+            // Bands that get wider further down cut the sun.
+            let band = ((y - 0.45) * 22.0).fract() < (y - 0.4) * 1.6;
+            let sun = if far < 0.27 && y < 0.72 && !(y > 0.45 && band) { 0.85 } else { 0.0 };
+            let warm = ((y - 0.25) * 2.2).clamp(0.0, 1.0);
+            let sky = bell(y - 0.72, 0.4) * 0.35;
+            blend(&[(yellow, sun * (1.0 - warm)), (pink, sun * warm + sky), (blue, bell(far, 0.6) * 0.12)])
+        }),
+        "bubbles" => Box::new(move |x, y| {
+            let tile = 0.2;
+            let mut lights = vec![(accent, 0.03)];
+            for (dx, dy) in (0..9).map(|i| ((i % 3 - 1) as f32, (i / 3 - 1) as f32)) {
+                let (column, row) = ((x / tile).floor() + dx, (y / tile).floor() + dy);
+                let (a, b, c) = (hash(column, row), hash(row + 5.0, column), hash(column + 9.0, row + 2.0));
+                let size = 0.03 + 0.09 * c;
+                let far = (x - (column + a) * tile).hypot(y - (row + b) * tile);
+                let inside = if far < size { 0.1 + 0.16 * (far / size).powi(3) } else { 0.0 };
+                lights.push(([accent, blue, pink, cyan][(a * 3.99) as usize], inside + bell(far - size, 0.002) * 0.3));
+            }
+            blend(&lights)
+        }),
+        "hexagons" => Box::new(move |x, y| {
+            let (w, h) = (0.075, 0.075 * 3.0_f32.sqrt());
+            let from = |ox: f32, oy: f32| {
+                let (column, row) = (((x - ox) / w).round(), ((y - oy) / h).round());
+                (x - ox - column * w, y - oy - row * h, hash(column + ox, row + oy * 3.0))
+            };
+            let (one, two) = (from(0.0, 0.0), from(w / 2.0, h / 2.0));
+            let (dx, dy, tint) = if one.0.hypot(one.1) < two.0.hypot(two.1) { one } else { two };
+            // From the middle to the nearest side.
+            let side = dx.abs().max(dx.abs() * 0.5 + dy.abs() * 0.866);
+            let near = bell((x - 1.2).hypot(y - 0.25), 0.8);
+            let full = if tint > 0.8 { 0.3 * near } else { 0.0 };
+            blend(&[
+                (accent, bell(w / 2.0 - side, 0.0016) * (0.12 + 0.4 * near)),
+                (if tint > 0.9 { pink } else { blue }, full),
+            ])
+        }),
+        "ripples" => Box::new(move |x, y| {
+            let ring = |cx: f32, cy: f32, color: Rgb| {
+                let far = (x - cx).hypot(y - cy);
+                (color, (0.5 + 0.5 * (far * 75.0).cos()).powi(3) * bell(far, 0.6) * 0.5)
+            };
+            blend(&[ring(0.35, 0.3, accent), ring(1.25, 0.8, cyan)])
         }),
         _ => return None,
     };

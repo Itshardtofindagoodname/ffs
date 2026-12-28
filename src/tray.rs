@@ -15,7 +15,7 @@ pub fn show(proxy: winit::event_loop::EventLoopProxy<crate::UserEvent>) -> Optio
     use crate::UserEvent;
     use crate::resident::Request;
 
-    let open = || Request::Open(dirs::home_dir().unwrap_or_default());
+    let open = || Request::Open(crate::config::Config::load().unwrap_or_default().start_folder());
     let menu = Menu::new();
     let new = MenuItem::with_id("new", "New window", true, None);
     let quit = MenuItem::with_id("quit", "Quit ffs", true, None);

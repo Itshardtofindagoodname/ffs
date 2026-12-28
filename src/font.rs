@@ -256,14 +256,23 @@ impl Fonts {
         (fonts, notice)
     }
 
-    pub fn cell(&self, px: f32, line_height: f32) -> Cell {
+    /// `spacing` is added to the width, in pixels.
+    pub fn cell(&self, px: f32, line_height: f32, spacing: f32) -> Cell {
         let font = self.faces[0].font();
         let m = font.metrics(&[]).scale(px);
-        let w = font.glyph_metrics(&[]).scale(px).advance_width(font.charmap().map('M'));
+        let widths = font.glyph_metrics(&[]).scale(px);
+        let wide = |c: char| widths.advance_width(font.charmap().map(c));
+        let w = if (wide('i') - wide('M')).abs() < 0.5 {
+            wide('M')
+        } else {
+            // Not made for terminals. A cell as wide as its widest letter would leave gaps between all others.
+            ('a'..='z').chain('0'..='9').map(wide).sum::<f32>() / 36.0 * 1.1
+        };
         let natural = m.ascent + m.descent + m.leading;
         let h = (px * line_height).round().max(1.0);
         Cell {
-            w: w.round().max(1.0),
+            // Letters stay readable, whatever is taken away.
+            w: (w + spacing).max(w * 0.5).round().max(1.0),
             h,
             baseline: ((h - natural) / 2.0 + m.leading / 2.0 + m.ascent).round(),
             glyph_h: (px * 0.95).round(),
@@ -347,15 +356,22 @@ impl Fonts {
         let font = face.font();
         let glyph = font.charmap().map(c);
         let mut px = px;
-        if !is_main {
-            let advance = font.glyph_metrics(&[]).scale(px).advance_width(glyph);
-            if advance > room {
-                px *= room / advance;
-            }
+        let advance = font.glyph_metrics(&[]).scale(px).advance_width(glyph);
+        // Letters of the main font stay as tall as the others, and in the middle of a cell with another width.
+        let (mut squeeze, mut shift) = (1.0, 0.0);
+        // Marks without a width of their own already know their place.
+        if is_main && advance > 0.0 {
+            let ink = advance * 0.85;
+            squeeze = if ink > room { room / ink } else { 1.0 };
+            shift = ((room - advance * squeeze) / 2.0).round();
+        } else if !is_main && advance > room {
+            px *= room / advance;
         }
         let mut scaler = self.scaler.builder(font).size(px).hint(true).build();
         Render::new(&[Ink::ColorOutline(0), Ink::ColorBitmap(StrikeWith::BestFit), Ink::Outline])
             .format(Format::Alpha)
+            .transform((squeeze < 1.0).then(|| Transform::scale(squeeze, 1.0)))
+            .offset(Vector::new(shift, 0.0))
             .render(&mut scaler, glyph)
     }
 }
@@ -383,13 +399,36 @@ mod tests {
     fn bundled_fonts_cover_text_and_prompt_icons() {
         let (mut fonts, notice) = Fonts::new("");
         assert!(notice.is_none());
-        let cell = fonts.cell(16.0, 1.7);
+        let cell = fonts.cell(16.0, 1.7, 0.0);
         assert!(cell.w >= 8.0 && cell.h > cell.baseline && cell.baseline > 0.0, "{cell:?}");
         for c in ['g', '\u{e0a0}', '\u{f09b}', '\u{f07b}'] {
             let image = fonts.raster(c, PLAIN, 16.0, cell, 1).unwrap();
             assert!(image.data.iter().any(|&p| p > 128), "{c:?} is blank");
             assert!(image.placement.width as f32 <= cell.w + 2.0, "{c:?} is too wide");
         }
+    }
+
+    #[test]
+    fn letters_can_be_closer_or_further_apart() {
+        let (mut fonts, _) = Fonts::new("");
+        let (usual, wide) = (fonts.cell(16.0, 1.7, 0.0), fonts.cell(16.0, 1.7, 4.0));
+        assert_eq!(wide.w, usual.w + 4.0);
+        let left = |fonts: &mut Fonts, cell| fonts.raster('n', PLAIN, 16.0, cell, 1).unwrap().placement.left;
+        assert_eq!(left(&mut fonts, wide), left(&mut fonts, usual) + 2);
+        let narrow = fonts.cell(16.0, 1.7, -8.0);
+        assert!(narrow.w >= 5.0 && narrow.w < usual.w);
+        let image = fonts.raster('M', PLAIN, 16.0, narrow, 1).unwrap();
+        assert!(image.placement.width as f32 <= narrow.w + 1.0, "{} in {}", image.placement.width, narrow.w);
+    }
+
+    #[test]
+    fn a_font_with_letters_of_all_widths_has_no_gaps() {
+        let (mut fonts, _) = Fonts::new("");
+        fonts.faces[0] = fonts.ui[0].clone();
+        let cell = fonts.cell(16.0, 1.7, 0.0);
+        assert!(cell.w < fonts.ui_advance('M', UiFont::Medium, 16.0).unwrap() * 0.8, "{cell:?}");
+        let image = fonts.raster('M', PLAIN, 16.0, cell, 1).unwrap();
+        assert!(image.placement.width as f32 <= cell.w + 1.0);
     }
 
     #[test]
@@ -415,7 +454,7 @@ mod tests {
         for name in ours().skip(1) {
             let (mut fonts, notice) = Fonts::new(name);
             assert!(notice.is_none() && matches!(fonts.sample(name), UiFont::Sample(_)), "{name}");
-            assert!(fonts.cell(16.0, 1.7).w >= 6.0, "{name}");
+            assert!(fonts.cell(16.0, 1.7, 0.0).w >= 6.0, "{name}");
         }
         assert!(Fonts::new("No Such Font 123").1.unwrap().contains("not installed"));
     }

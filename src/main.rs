@@ -11,7 +11,9 @@ mod config;
 mod cursor;
 mod draw;
 mod font;
+mod form;
 mod fx;
+mod git;
 mod gpu;
 #[cfg(windows)]
 mod handoff;
@@ -19,6 +21,7 @@ mod history;
 mod keys;
 mod links;
 mod marks;
+mod menu;
 mod motion;
 mod packs;
 mod page;
@@ -48,6 +51,7 @@ use std::sync::LazyLock;
 use std::time::Instant;
 
 use winit::event_loop::EventLoop;
+use winit::window::WindowId;
 
 pub enum UserEvent {
     Term(u64, alacritty_terminal::event::Event),
@@ -70,6 +74,9 @@ pub enum UserEvent {
     PageTitle(u64, String),
     /// A page wants to open another one in a new window.
     PageOpens(u64, String),
+    Git(WindowId, PathBuf, Box<git::News>),
+    /// Where new terminals open.
+    StartFolder(PathBuf),
     /// A folder for one of the pins.
     Pinned(usize, PathBuf),
     Remote(remote::Ask),
@@ -113,6 +120,7 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs wallpaper desktop ascii 60
   ffs typing blur
   ffs font ~/Downloads/Hack.ttf   add a font file and use it
+  ffs start-folder ~/code         where new terminals open
 
   ffs add <address or zip>   add a pack of themes and effects
   ffs packs                  the packs you have

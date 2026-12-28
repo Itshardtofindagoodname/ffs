@@ -63,21 +63,53 @@ pub struct Row {
     pub block: Option<u32>,
     pub head: bool,
     pub hidden: usize,
-    /// Columns that are not drawn, and how far the others move.
+    /// Columns before and after these are not drawn, and how far the others move.
     pub skip: usize,
+    pub end: usize,
     pub shift: i32,
+    /// Goes on where the row before it ends, on the same height.
+    pub joined: bool,
     /// Pixels below the top of the pane's text.
     pub y: f32,
 }
 
 impl Row {
     fn new(line: i32, block: Option<u32>) -> Self {
-        Self { line: Line(line), block, head: false, hidden: 0, skip: 0, shift: 0, y: 0.0 }
+        Self {
+            line: Line(line),
+            block,
+            head: false,
+            hidden: 0,
+            skip: 0,
+            end: usize::MAX,
+            shift: 0,
+            joined: false,
+            y: 0.0,
+        }
     }
 }
 
-/// The tallest the input box gets, in lines.
-const INPUT: usize = 12;
+/// How many lines these rows take on the screen.
+pub fn heights(rows: &[Row]) -> usize {
+    rows.iter().filter(|row| !row.joined).count()
+}
+
+/// How much of the input fits in its box.
+#[derive(Clone, Copy)]
+pub struct Field {
+    pub columns: usize,
+    pub lines: usize,
+    /// Lines that it was scrolled up, from where the cursor is.
+    pub back: i32,
+}
+
+pub struct Boxed {
+    pub rows: Vec<Row>,
+    /// Where the input starts.
+    pub first: usize,
+    /// Lines of the input that do not fit, above and below.
+    pub hidden: (usize, usize),
+}
 
 impl Blocks {
     pub fn get(&self, id: u32) -> Option<&Block> {
@@ -224,8 +256,7 @@ impl Blocks {
     }
 
     /// For the layout with an input box: commands and their output without prompts, then what is being typed.
-    /// Also returns where the second part starts.
-    pub fn boxed_rows<T: EventListener>(&self, term: &Term<T>) -> (Vec<Row>, usize) {
+    pub fn boxed_rows<T: EventListener>(&self, term: &Term<T>, field: Field) -> Boxed {
         let (grid, screen, columns) = (term.grid(), term.screen_lines() as i32, term.columns());
         let (top, cursor) = (grid.topmost_line().0, grid.cursor.point.line.0);
         let blank = |line: i32| grid[Line(line)].into_iter().all(|cell| cell.c == ' ');
@@ -242,24 +273,49 @@ impl Blocks {
             end = end.max(cursor);
         }
 
-        let mut input = Vec::new();
+        let (mut input, mut around) = (Vec::new(), (0, 0));
         if matches!(self.phase, Phase::Prompt | Phase::Input) {
             let ours = |line: i32| link(grid, Line(line)) == Some(('p', self.current));
-            let last = (top..=cursor).rev().take(screen as usize).find(|&line| ours(line));
+            let last = (top..=cursor).rev().take(10 * screen as usize).find(|&line| ours(line));
             let start = last.unwrap_or(cursor);
             let used = end.max(cursor);
             end = (top..start).rev().find(|&line| !ours(line)).unwrap_or(top - 1);
-            let most = INPUT.min(screen as usize / 2).max(1) as i32;
-            let first = if cursor < start + most { start } else { cursor + 1 - most };
-            input.extend((first..=used.min(first + most - 1)).map(|line| {
+            let most = field.lines.min(screen as usize / 2).max(1);
+            // Both count heights, not rows.
+            let (mut at, mut tall) = (0, 0);
+            for line in start..=used {
                 let skip = if line == start { prompt_end(line).unwrap_or(0) } else { 0 };
                 let shift = if skip > 0 { 2 - skip as i32 } else { 0 };
-                Row { skip, shift, ..Row::new(line, None) }
-            }));
+                let column = grid.cursor.point.column.0;
+                // The shell has cut the text at the width of the pane, which is not the end of a line here.
+                // The mark stays when the text after it is deleted.
+                let wrapped =
+                    |line: i32| line < used && grid[Line(line)][Column(columns - 1)].flags.contains(Flags::WRAPLINE);
+                let before = input.last().filter(|_| line > start && wrapped(line - 1));
+                let before = before.map(|r: &Row| columns as i32 + r.shift).filter(|&c| c < field.columns as i32);
+                let shift = if field.columns < columns { before.unwrap_or(shift) } else { shift };
+                let mut pieces = self.fold(term, line, (skip, shift), field.columns, wrapped(line));
+                pieces[0].joined = field.columns < columns && before.is_some();
+                for row in pieces {
+                    tall += !row.joined as usize;
+                    if line == cursor && row.skip <= column {
+                        at = tall - 1;
+                    }
+                    input.push(row);
+                }
+            }
+            let last = tall.saturating_sub(most);
+            let first = ((at + 1).saturating_sub(most) as i32 - field.back).clamp(0, last as i32) as usize;
+            around = (first, tall.saturating_sub(first + most));
+            let mut height = 0;
+            input.retain(|row| {
+                height += !row.joined as usize;
+                (first + 1..=first + most).contains(&height)
+            });
         }
 
         // Bottom up: a block is identified by the prompt above its output.
-        let room = screen as usize + 1 - input.len().max(1);
+        let room = screen as usize + 1 - heights(&input).max(1);
         let (mut rows, mut output) = (Vec::new(), Vec::new());
         let (mut hidden, mut edge) = (0, grid.display_offset() == 0);
         for line in (top..=end - grid.display_offset() as i32).rev() {
@@ -301,7 +357,39 @@ impl Blocks {
         rows.reverse();
         let first = rows.len();
         rows.append(&mut input);
-        (rows, first)
+        Boxed { rows, first, hidden: around }
+    }
+
+    /// A line of the input in pieces that fit in a box with this many columns.
+    fn fold<T: EventListener>(
+        &self,
+        term: &Term<T>,
+        line: i32,
+        (mut skip, mut shift): (usize, i32),
+        columns: usize,
+        wrapped: bool,
+    ) -> Vec<Row> {
+        let (row, cursor) = (&term.grid()[Line(line)], term.grid().cursor.point);
+        let all = term.columns();
+        let mut used = (skip..all).rev().find(|&c| row[Column(c)].c != ' ').map_or(skip, |c| c + 1);
+        if wrapped {
+            used = all;
+        } else if cursor.line.0 == line {
+            used = used.max(cursor.column.0 + 1).min(all);
+        }
+        let mut rows = Vec::new();
+        loop {
+            let mut end = ((columns.min(all + 2) as i32 - shift).max(0) as usize).clamp(skip + 1, all.max(skip + 1));
+            // A wide letter does not fit in half.
+            if end < all && end > skip + 1 && row[Column(end)].flags.contains(Flags::WIDE_CHAR_SPACER) {
+                end -= 1;
+            }
+            rows.push(Row { skip, end, shift, ..Row::new(line, None) });
+            if end >= used {
+                return rows;
+            }
+            (skip, shift) = (end, -(end as i32));
+        }
     }
 
     /// Shows the output a line is in again.
@@ -507,9 +595,15 @@ mod tests {
 
     /// Output and input as they are drawn, with `*` before the first line of a block.
     fn boxed(s: &Shell) -> (Vec<String>, Vec<String>) {
-        let (rows, first) = s.blocks.boxed_rows(&s.term);
+        field(s, WHOLE)
+    }
+
+    const WHOLE: Field = Field { columns: usize::MAX, lines: 12, back: 0 };
+
+    fn field(s: &Shell, field: Field) -> (Vec<String>, Vec<String>) {
+        let Boxed { rows, first, .. } = s.blocks.boxed_rows(&s.term, field);
         let text = |r: &Row| {
-            let cells = (r.skip..s.term.columns()).map(|c| s.term.grid()[r.line][Column(c)].c);
+            let cells = (r.skip..s.term.columns().min(r.end)).map(|c| s.term.grid()[r.line][Column(c)].c);
             format!("{}{}", if r.head { "*" } else { "" }, cells.collect::<String>().trim_end())
         };
         (rows[..first].iter().map(text).collect(), rows[first..].iter().map(text).collect())
@@ -548,8 +642,37 @@ mod tests {
         assert_eq!(boxed(&s).0[0], "*echo 0");
         s.term.scroll_display(Scroll::Bottom);
         s.blocks.toggle_collapsed(9);
-        let (rows, first) = s.blocks.boxed_rows(&s.term);
+        let Boxed { rows, first, .. } = s.blocks.boxed_rows(&s.term, WHOLE);
         assert_eq!((rows[first - 1].head, rows[first - 1].hidden), (true, 1));
+    }
+
+    #[test]
+    fn long_input_is_folded_and_can_be_scrolled() {
+        let mut s = Shell::new(20, 12);
+        s.print("\x1b]133;A\x07$ \x1b]133;B\x07one two three\r\n>> four\r\n>> 五六七八");
+        let narrow = Field { columns: 9, lines: 3, back: 0 };
+        // The first line has room for the sign of the box, and no letter is cut in half.
+        assert_eq!(field(&s, Field { lines: 12, ..narrow }).1, ["one two", " three", ">> four", ">> 五 六 七", "八"]);
+        assert_eq!(field(&s, narrow).1, [">> four", ">> 五 六 七", "八"]);
+        assert_eq!(field(&s, Field { back: 1, ..narrow }).1, [" three", ">> four", ">> 五 六 七"]);
+        let hidden = |back| s.blocks.boxed_rows(&s.term, Field { back, ..narrow }).hidden;
+        assert_eq!((hidden(0), hidden(1), hidden(9), hidden(-9)), ((2, 0), (1, 1), (0, 2), (2, 0)));
+        assert_eq!(boxed(&s).1.len(), 3);
+    }
+
+    #[test]
+    fn text_that_the_shell_wrapped_is_put_together_again() {
+        let mut s = Shell::new(12, 12);
+        s.print("\x1b]133;A\x07$ \x1b]133;B\x07abcdefghijklmnopqrstuvwxy");
+        let Boxed { rows, first, hidden } = s.blocks.boxed_rows(&s.term, Field { columns: 7, lines: 3, back: 0 });
+        // Of abcde fghij·kl mnopqrs tuv·wxy only the last three heights fit.
+        let place = |r: &Row| (r.line.0, r.skip, r.end, r.skip as i32 + r.shift, r.joined);
+        let places: Vec<_> = rows[first..].iter().map(place).collect();
+        assert_eq!(
+            places,
+            [(0, 7, 12, 0, false), (1, 0, 2, 5, true), (1, 2, 9, 0, false), (1, 9, 12, 0, false), (2, 0, 4, 3, true)]
+        );
+        assert_eq!((heights(&rows[first..]), hidden), (3, (1, 0)));
     }
 
     #[test]

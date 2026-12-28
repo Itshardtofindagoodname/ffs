@@ -76,7 +76,7 @@ section { position: relative; padding-block: clamp(80px, 11vw, 150px); }
 
 /* Films */
 .film { position: relative; }
-.film video { display: block; width: 100%; height: auto; border-radius: 12px; background: var(--sunk); }
+.film video, .film img { display: block; width: 100%; height: auto; border-radius: 12px; background: var(--sunk); }
 .hold { position: absolute; right: 12px; bottom: 12px; padding: 5px 14px; border-radius: 7px; background: var(--carbon); border: 1px solid var(--line); font-size: 15px; opacity: 0; transition: opacity .2s; }
 .film:hover .hold, .hold:focus-visible, .film.held .hold { opacity: 1; }
 @media (hover: none) { .hold { opacity: 1; } }

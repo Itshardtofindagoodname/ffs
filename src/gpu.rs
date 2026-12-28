@@ -626,7 +626,7 @@ impl<'a> Frame<'a> {
 
     pub fn icon(&mut self, icon: char, x: f32, y: f32, px: f32, color: Rgb) {
         let glyph = if icon >= '\u{f0000}' {
-            let cell = self.fonts.cell(px, 1.0);
+            let cell = self.fonts.cell(px, 1.0, 0.0);
             self.gpu.glyph(self.fonts, icon, PLAIN, px, cell, label_span(icon))
         } else {
             self.gpu.ui_glyph(self.fonts, icon, UiFont::Icons, px, 0)
@@ -643,7 +643,7 @@ impl<'a> Frame<'a> {
     }
 
     fn advance(&self, c: char, font: UiFont, px: f32) -> f32 {
-        self.fonts.ui_advance(c, font, px).unwrap_or_else(|| self.fonts.cell(px, 1.0).w * label_span(c) as f32)
+        self.fonts.ui_advance(c, font, px).unwrap_or_else(|| self.fonts.cell(px, 1.0, 0.0).w * label_span(c) as f32)
     }
 
     pub fn label(&mut self, text: &str, (x, y): (f32, f32), font: UiFont, px: f32, color: Rgb, room: f32) -> f32 {
@@ -662,7 +662,7 @@ impl<'a> Frame<'a> {
             let glyph = if self.fonts.ui_advance(c, font, px).is_some() {
                 self.gpu.ui_glyph(self.fonts, c, font, px, shift)
             } else {
-                let cell = self.fonts.cell(px, 1.0);
+                let cell = self.fonts.cell(px, 1.0, 0.0);
                 self.gpu.glyph(self.fonts, c, PLAIN, px, cell, label_span(c))
             };
             if let Some(g) = glyph {

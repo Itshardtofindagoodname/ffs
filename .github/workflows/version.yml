@@ -1,43 +1,18 @@
-# The website reads the newest release from GitHub by itself. This puts its pages online,
-# and turns a new version in Cargo.toml into that release once CI has passed on main.
-name: site
+# Turns a new version in Cargo.toml into a release once CI has passed on main.
+name: version
 on:
-  push:
-    branches: [main]
-    paths: ["website/**", ".github/workflows/site.yml"]
   workflow_run:
     workflows: [ci]
     types: [completed]
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  pages:
-    if: github.event_name != 'workflow_run' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    concurrency: pages
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: website
-      - id: deploy
-        uses: actions/deploy-pages@v4
-
   release:
     # A pull request from a fork can have a branch called main too, so only a push counts.
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
