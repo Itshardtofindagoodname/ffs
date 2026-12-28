@@ -47,8 +47,8 @@ const HELP: &str = "If a device cannot connect:
 /// What the server needs from the windows.
 pub enum Ask {
     Sessions(SyncSender<Vec<Info>>),
-    /// A new session in this folder.
-    Open(PathBuf, SyncSender<Result<u64, String>>),
+    /// A new session in this folder, maybe that of a pin with this key.
+    Open(PathBuf, Option<String>, SyncSender<Result<u64, String>>),
     Attach(u64, SyncSender<Option<Wire>>),
     /// The phone that uses a session sets its size. Without one, it has left.
     Size {

@@ -150,11 +150,11 @@ async function refresh() {
   } catch { /* `lost` says it, and the next round tries again */ }
 }
 
-async function start(folder) {
+async function start(folder, name = nameOf(folder), pin) {
   try {
-    const { id } = await ask('/api/open', { folder });
+    const { id } = await ask('/api/open', { folder, pin });
     while (close());
-    openTerminal({ id, name: nameOf(folder), folder });
+    openTerminal({ id, name, folder });
     refresh();
   } catch (e) {
     toast(e.message);
@@ -163,13 +163,13 @@ async function start(folder) {
 
 const COLORS = ['blue', 'yellow', 'purple', 'green', 'cyan', 'red'];
 function newSession() {
-  const recent = [...new Set((known.sessions || []).map((one) => one.folder).filter(Boolean))].filter((f) => !known.pins.some((pin) => pin.folder === f));
+  const recent = [...new Set((known.sessions || []).map((one) => one.folder).filter(Boolean))].filter((f) => !known.pins.some((pin) => pin.key === f));
   if (home && !recent.includes(home)) recent.push(home);
   const letter = (name) => (name.match(/[\p{L}\p{N}]/u)?.[0] || '/').toUpperCase();
   sheet('New session',
-    known.pins.length > 0 && [h('h2', {}, 'Pinned'), h('div', { class: 'pins' }, known.pins.map(({ folder: path, icon: sign }, i) =>
-      h('button', { class: 'card pin choice', onclick: () => start(path) },
-        sign ? h('b', { class: 'sign' }, sign) : h('b', { style: `color:var(--${COLORS[i % 6]})` }, letter(nameOf(path))), h('span', { class: 'cut', style: 'display:block' }, nameOf(path)))))],
+    known.pins.length > 0 && [h('h2', {}, 'Pinned'), h('div', { class: 'pins' }, known.pins.map(({ folder: path, icon: sign, name, key }, i) =>
+      h('button', { class: 'card pin choice', onclick: () => start(path, name, key) },
+        sign ? h('b', { class: 'sign' }, sign) : h('b', { style: `color:var(--${COLORS[i % 6]})` }, letter(name)), h('span', { class: 'cut', style: 'display:block' }, name))))],
     h('h2', {}, 'Folders'),
     h('div', { class: 'card list' },
       recent.slice(0, 5).map((path) => row('folder', nameOf(path), short(path), () => start(path), 'folder')),

@@ -1,13 +1,16 @@
 // Tells AI agents that this terminal can show files and web pages, as an MCP server on stdin and stdout.
 
-use std::io::{BufRead, Write};
+use std::ffi::{OsStr, OsString};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime};
 
 use jsonc_parser::ParseOptions;
 use jsonc_parser::cst::CstRootNode;
 use serde_json::{Value, json};
 
+use crate::config::{Pin, Shell};
 use crate::links;
 use crate::resident::{self, Request};
 
@@ -137,14 +140,387 @@ pub fn serve() {
     }
 }
 
-const AGENTS: [(&str, &str); 4] =
-    [("claude", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini CLI"), ("opencode", "opencode")];
+#[derive(Debug, PartialEq)]
+pub struct Agent {
+    pub program: &'static str,
+    pub name: &'static str,
+    /// What it needs to start a session.
+    start: &'static str,
+    /// What comes before the session to go on with, if it can.
+    resume: &'static str,
+}
+
+const fn agent(program: &'static str, name: &'static str, start: &'static str, resume: &'static str) -> Agent {
+    Agent { program, name, start, resume }
+}
+
+/// The ones that `ffs agents on` knows come first.
+pub const ALL: [Agent; 20] = [
+    agent("claude", "Claude Code", "", "--resume"),
+    agent("codex", "Codex", "", "resume"),
+    agent("gemini", "Gemini CLI", "", "--resume"),
+    agent("opencode", "opencode", "", "--session"),
+    agent("copilot", "GitHub Copilot", "", "--resume"),
+    agent("cursor-agent", "Cursor", "", ""),
+    agent("agy", "Antigravity", "", ""),
+    agent("aider", "Aider", "", ""),
+    agent("amp", "Amp", "", ""),
+    agent("auggie", "Auggie", "", ""),
+    agent("cline", "Cline", "", ""),
+    agent("crush", "Crush", "", ""),
+    agent("droid", "Droid", "", ""),
+    agent("goose", "Goose", "session", ""),
+    agent("grok", "Grok", "", ""),
+    agent("kilo", "Kilo Code", "", ""),
+    agent("kimi", "Kimi", "", ""),
+    agent("kiro-cli", "Kiro", "", ""),
+    agent("qwen", "Qwen Code", "", ""),
+    agent("vibe", "Mistral Vibe", "", ""),
+];
+const TOLD: usize = 4;
+
+pub fn by_program(program: &str) -> Option<&'static Agent> {
+    static AGENTS: [Agent; ALL.len()] = ALL;
+    AGENTS.iter().find(|agent| agent.program == program)
+}
+
+/// Whether it is safe as a part of a command, in every shell.
+pub fn is_session(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('-') && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+impl Agent {
+    /// What to type to start it.
+    pub fn line(&self, session: Option<&str>) -> String {
+        let words = match session {
+            Some(id) => [self.program, self.resume, id],
+            None => [self.program, self.start, ""],
+        };
+        words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Which agent a command starts, and the session if it says so.
+    pub fn of_command(command: &str) -> Option<(&'static Agent, Option<String>)> {
+        let mut words = command.split_whitespace();
+        let program = words.next()?.rsplit(['/', '\\']).next()?;
+        let agent = by_program(program.trim_end_matches(".exe").trim_end_matches(".cmd"))?;
+        let mut rest = words.skip_while(|word| *word != agent.resume);
+        let session = rest.nth(1).filter(|id| is_session(id));
+        Some((agent, session.map(str::to_owned)))
+    }
+}
+
+/// The folder to start an agent in, and the shell if it is not the usual one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub folder: PathBuf,
+    pub shell: Option<Shell>,
+}
+
+/// A session to go on with, or a new one.
+pub struct Past {
+    pub agent: &'static Agent,
+    pub id: Option<String>,
+    pub title: String,
+    pub at: SystemTime,
+}
+
+impl Past {
+    pub fn about(&self) -> String {
+        if self.id.is_none() { String::new() } else { format!("{}, {}", self.agent.name, ago(self.at)) }
+    }
+
+    pub fn pin(&self, folder: String) -> Pin {
+        Pin {
+            folder,
+            icon: Some("robot".into()),
+            name: Some(if self.id.is_some() { self.title.clone() } else { self.agent.name.into() }),
+            agent: Some(self.agent.program.into()),
+            session: self.id.clone(),
+        }
+    }
+}
+
+/// What was found out on a thread of its own.
+pub enum News {
+    /// For the menu that opens here.
+    Installed((f32, f32), Place, Vec<&'static Agent>),
+    /// To pin one of them, or to go on with it.
+    Sessions(Place, bool, Vec<Past>),
+    /// For the tab with this shell.
+    Pin(u64, Pin),
+}
+
+pub fn installed() -> Vec<&'static Agent> {
+    let path = path();
+    ALL.iter().filter(|a| find(a.program, &path).is_some()).filter_map(|a| by_program(a.program)).collect()
+}
+
+/// New sessions of all agents, for pins.
+pub fn fresh() -> Vec<Past> {
+    let new = |agent: &'static Agent| Past {
+        agent,
+        id: None,
+        title: format!("New {} session", agent.name),
+        at: SystemTime::now(),
+    };
+    installed().into_iter().map(new).collect()
+}
+
+/// The sessions of all agents in this folder, the newest first.
+pub fn sessions(folder: &Path) -> Vec<Past> {
+    let agents: Vec<_> = installed().into_iter().filter(|agent| !agent.resume.is_empty()).collect();
+    let mut all: Vec<Past> = std::thread::scope(|scope| {
+        let asked: Vec<_> = agents.into_iter().map(|agent| scope.spawn(|| sessions_of(agent, folder))).collect();
+        asked.into_iter().flat_map(|one| one.join().unwrap_or_default()).collect()
+    });
+    all.sort_by_key(|past| std::cmp::Reverse(past.at));
+    all
+}
+
+/// The pin for an agent that runs since then. The session it uses is the one that it saved last.
+pub fn pin_of_running(folder: &Path, agent: &'static Agent, session: Option<String>, since: SystemTime) -> Pin {
+    let all = sessions_of(agent, folder);
+    let is_it = |past: &&Past| if session.is_some() { past.id == session } else { past.at >= since };
+    let title = agent.name.to_owned();
+    let folder = folder.to_string_lossy().into_owned();
+    match all.iter().find(is_it) {
+        Some(past) => past.pin(folder),
+        None => Past { agent, id: session, title, at: since }.pin(folder),
+    }
+}
+
+/// How many sessions of one agent are listed.
+const MOST: usize = 30;
+
+/// The newest first.
+fn sessions_of(agent: &'static Agent, folder: &Path) -> Vec<Past> {
+    let home = |variable: &str, name: &str| match std::env::var_os(variable) {
+        Some(dir) => PathBuf::from(dir),
+        None => dirs::home_dir().unwrap_or_default().join(name),
+    };
+    let ask = |args: &[&str]| {
+        let path = path();
+        let mut command = Command::new(find(agent.program, &path)?);
+        crate::platform::no_window(&mut command);
+        command.args(args).env("PATH", path).current_dir(folder).stdin(Stdio::null());
+        Some(String::from_utf8_lossy(&command.output().ok()?.stdout).into_owned())
+    };
+    let found = match agent.program {
+        "claude" => of_claude(&home("CLAUDE_CONFIG_DIR", ".claude"), folder),
+        "codex" => of_codex(&home("CODEX_HOME", ".codex"), folder),
+        "copilot" => of_copilot(&home("COPILOT_HOME", ".copilot"), folder),
+        "opencode" => of_opencode(&ask(&["session", "list", "--format", "json"]).unwrap_or_default()),
+        "gemini" => of_gemini(&ask(&["--list-sessions"]).unwrap_or_default(), SystemTime::now()),
+        _ => Vec::new(),
+    };
+    let mut found: Vec<Past> = found
+        .into_iter()
+        .filter(|(id, title, _)| is_session(id) && !title.is_empty())
+        .map(|(id, title, at)| Past { agent, id: Some(id), title, at })
+        .collect();
+    found.sort_by_key(|past| std::cmp::Reverse(past.at));
+    found.truncate(MOST);
+    found
+}
+
+/// Its id, its title and when it was used last.
+type Saved = (String, String, SystemTime);
+
+fn one_line(text: &str) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    words.chars().filter(|c| !c.is_control()).take(80).collect()
+}
+
+fn same_folder(a: &str, b: &Path) -> bool {
+    let plain = |path: &str| {
+        let path = if cfg!(windows) { path.replace('\\', "/").to_lowercase() } else { path.to_owned() };
+        path.trim_end_matches('/').to_owned()
+    };
+    plain(a) == plain(&b.to_string_lossy())
+}
+
+/// The files that were changed last, with when that was.
+fn newest(files: impl Iterator<Item = PathBuf>, most: usize) -> Vec<(PathBuf, SystemTime)> {
+    let changed = |file: PathBuf| file.metadata().and_then(|m| m.modified()).ok().map(|at| (file, at));
+    let mut files: Vec<_> = files.filter_map(changed).collect();
+    files.sort_by_key(|file| std::cmp::Reverse(file.1));
+    files.truncate(most);
+    files
+}
+
+fn inside(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path())
+}
+
+/// The lines at the start and at the end of a file, which can have many megabytes.
+fn edges(file: &Path) -> Option<[Vec<Value>; 2]> {
+    const EDGE: u64 = 128 * 1024;
+    let mut file = std::fs::File::open(file).ok()?;
+    let size = file.metadata().ok()?.len();
+    let mut part = |from: u64| {
+        let mut bytes = Vec::new();
+        file.seek(SeekFrom::Start(from)).ok()?;
+        (&mut file).take(EDGE).read_to_end(&mut bytes).ok()?;
+        // Lines that were cut are no JSON.
+        Some(bytes.split(|&b| b == b'\n').filter_map(|line| serde_json::from_slice(line).ok()).collect())
+    };
+    Some([part(0)?, part(size.saturating_sub(EDGE))?])
+}
+
+/// A file for each session, in a folder that is named after the one it ran in.
+fn of_claude(home: &Path, folder: &Path) -> Vec<Saved> {
+    let name = folder.to_string_lossy();
+    let name: String =
+        name.trim_end_matches(['/', '\\']).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let files = inside(&home.join("projects").join(name)).filter(|f| f.extension().is_some_and(|e| e == "jsonl"));
+    let read = |(file, at): (PathBuf, SystemTime)| {
+        let id = file.file_stem()?.to_str()?.to_owned();
+        let [start, end] = edges(&file)?;
+        let asked = || {
+            start.iter().filter(|line| line["type"] == "user" && line["isMeta"] != true).find_map(|line| {
+                let said = &line["message"]["content"];
+                let text = said.as_str().or_else(|| said.as_array()?.iter().find_map(|part| part["text"].as_str()))?;
+                // Commands and what programs add are in tags.
+                (!text.trim_start().starts_with('<')).then_some(text)
+            })
+        };
+        // A name that the user gave wins.
+        let titled = |key: &str| last(&end, key).or_else(|| last(&start, key));
+        let title = titled("customTitle").or_else(|| titled("aiTitle")).or_else(asked);
+        Some((id, one_line(title.unwrap_or_default()), at))
+    };
+    // Some have nothing in them to go on with.
+    newest(files, 2 * MOST).into_iter().filter_map(read).collect()
+}
+
+fn last<'a>(lines: &'a [Value], key: &str) -> Option<&'a str> {
+    lines.iter().rev().find_map(|line| line[key].as_str())
+}
+
+/// A file for each session, in folders for the days.
+fn of_codex(home: &Path, folder: &Path) -> Vec<Saved> {
+    let days = inside(&home.join("sessions")).flat_map(|year| inside(&year)).flat_map(|month| inside(&month));
+    let names = std::fs::read_to_string(home.join("session_index.jsonl")).unwrap_or_default();
+    let names: Vec<Value> = names.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+    let read = |(file, at): (PathBuf, SystemTime)| {
+        let mut lines = std::io::BufReader::new(std::fs::File::open(file).ok()?).lines().map_while(Result::ok);
+        let first: Value = serde_json::from_str(&lines.next()?).ok()?;
+        let about = &first["payload"];
+        // Those that another session started say more than a word here.
+        if !about["source"].is_string() || !same_folder(about["cwd"].as_str()?, folder) {
+            return None;
+        }
+        let id = about["id"].as_str()?.to_owned();
+        let named = names.iter().rev().find(|n| n["id"] == id.as_str()).and_then(|n| n["thread_name"].as_str());
+        let title = named.map(one_line).or_else(|| {
+            lines.take(200).filter_map(|line| serde_json::from_str::<Value>(&line).ok()).find_map(|line| {
+                let said = &line["payload"];
+                (said["type"] == "user_message").then(|| one_line(said["message"].as_str().unwrap_or_default()))
+            })
+        });
+        Some((id, title?, at))
+    };
+    // shortcut: only the newest 400 sessions of all folders are looked at, enough unless someone starts dozens a day.
+    newest(days.flat_map(|day| inside(&day)), 400).into_iter().filter_map(read).collect()
+}
+
+/// A folder for each session, with a small file about it.
+fn of_copilot(home: &Path, folder: &Path) -> Vec<Saved> {
+    let files = inside(&home.join("session-state")).map(|dir| dir.join("workspace.yaml"));
+    let read = |(file, at): (PathBuf, SystemTime)| {
+        let text = std::fs::read_to_string(file).ok()?;
+        let value = |key: &str| {
+            let line = text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))?;
+            // In quotes it is written like in JSON.
+            Some(serde_json::from_str::<String>(line).unwrap_or(line.trim().to_owned()))
+        };
+        same_folder(&value("cwd")?, folder).then_some(())?;
+        Some((value("id")?, one_line(&value("name").or_else(|| value("summary"))?), at))
+    };
+    newest(files, 400).into_iter().filter_map(read).collect()
+}
+
+fn of_opencode(list: &str) -> Vec<Saved> {
+    let all: Vec<Value> = serde_json::from_str(list).unwrap_or_default();
+    let read = |one: &Value| {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_millis(one["updated"].as_u64()?);
+        Some((one["id"].as_str()?.to_owned(), one_line(one["title"].as_str()?), at))
+    };
+    all.iter().filter_map(read).collect()
+}
+
+/// It prints lines like `  1. Fix the login (2 days ago) [a1b2c3d4]`.
+fn of_gemini(list: &str, now: SystemTime) -> Vec<Saved> {
+    let read = |line: &str| {
+        let (_, rest) = line.trim().split_once(". ")?;
+        let (rest, id) = rest.strip_suffix(']')?.rsplit_once(" [")?;
+        let (title, age) = rest.strip_suffix(')')?.rsplit_once(" (")?;
+        let mut age = age.split(' ');
+        let count = age.next()?.parse().unwrap_or(0);
+        let unit = match age.next().unwrap_or_default().trim_end_matches('s') {
+            "minute" => 60,
+            "hour" => 3600,
+            "day" => 86400,
+            "week" => 7 * 86400,
+            "month" => 30 * 86400,
+            "year" => 365 * 86400,
+            _ => 1,
+        };
+        Some((id.to_owned(), one_line(title), now - Duration::from_secs((count * unit).min(1_000_000_000))))
+    };
+    list.lines().filter_map(read).collect()
+}
+
+fn ago(at: SystemTime) -> String {
+    let minutes = at.elapsed().unwrap_or_default().as_secs() / 60;
+    let (count, unit) = match minutes {
+        0 => return "just now".into(),
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
+}
+
+/// Where new shells look for programs.
+#[cfg(windows)]
+fn path() -> OsString {
+    let now = crate::platform::current_env().into_iter().find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
+    now.map(|(_, path)| path.into()).or_else(|| std::env::var_os("PATH")).unwrap_or_default()
+}
+
+/// An app that was not started from a shell does not have the folders that the shell adds.
+#[cfg(not(windows))]
+fn path() -> OsString {
+    fn of_shell() -> Option<String> {
+        let mut command = Command::new(std::env::var_os("SHELL")?);
+        command.args(["-l", "-i", "-c", "echo \"ffs-path:$PATH\""]).stdin(Stdio::null()).stderr(Stdio::null());
+        let mut shell = command.stdout(Stdio::piped()).spawn().ok()?;
+        let started = std::time::Instant::now();
+        while shell.try_wait().ok()?.is_none() {
+            if started.elapsed() > Duration::from_secs(3) {
+                let _ = shell.kill();
+                let _ = shell.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut said = String::new();
+        shell.stdout.take()?.read_to_string(&mut said).ok()?;
+        said.lines().find_map(|line| Some(line.split_once("ffs-path:")?.1.to_owned()))
+    }
+    static PATH: std::sync::LazyLock<OsString> = std::sync::LazyLock::new(|| {
+        let own = std::env::var("PATH").unwrap_or_default();
+        of_shell().map_or(own.clone(), |more| format!("{more}:{own}")).into()
+    });
+    PATH.clone()
+}
 
 /// Where a program is. Windows needs the ending, npm installs .cmd files.
-fn find(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
     let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
-    std::env::split_paths(&path)
+    std::env::split_paths(path)
         .flat_map(|dir| endings.iter().map(move |ending| dir.join(format!("{name}{ending}"))))
         .find(|file| file.is_file())
 }
@@ -192,7 +568,7 @@ fn change(agent: &str, program: &Path, us: &Path, on: bool) -> Result<(), String
     let run = |args: &[&str]| {
         let mut command = Command::new(program);
         crate::platform::no_window(&mut command);
-        command.args(args).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())
+        command.args(args).stdin(Stdio::null()).output().map_err(|e| e.to_string())
     };
     let scope: &[&str] = match agent {
         "codex" => &[],
@@ -241,8 +617,9 @@ pub fn command(value: Option<&str>) -> Result<String, String> {
     };
     let us = us()?;
     let mut lines = Vec::new();
-    for (agent, name) in AGENTS {
-        let Some(program) = find(agent) else { continue };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for &Agent { program: agent, name, .. } in &ALL[..TOLD] {
+        let Some(program) = find(agent, &path) else { continue };
         lines.push(match change(agent, &program, &us, on) {
             Ok(()) if on => format!("{name} knows about ffs from its next start."),
             Ok(()) => format!("{name} forgot about ffs."),
@@ -260,6 +637,70 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+
+    #[test]
+    fn commands_say_which_agent_and_session_they_start() {
+        for agent in &ALL {
+            let (found, session) = Agent::of_command(&agent.line(None)).unwrap();
+            assert_eq!((found, session), (agent, None));
+            if !agent.resume.is_empty() {
+                assert_eq!(Agent::of_command(&agent.line(Some("ab-1_c"))).unwrap().1.as_deref(), Some("ab-1_c"));
+            }
+        }
+        assert_eq!(by_program("goose").unwrap().line(None), "goose session");
+        assert_eq!(Agent::of_command(r"C:\bin\codex.cmd resume x;y").unwrap(), (&ALL[1], None));
+        assert!(Agent::of_command("git log claude").is_none() && Agent::of_command("").is_none());
+        assert!(!is_session("--yes") && !is_session("a b") && !is_session("$(x)") && !is_session(""));
+    }
+
+    #[test]
+    fn sessions_are_found_by_their_folder() {
+        let home = std::env::temp_dir().join(format!("ffs-agents-{}", std::process::id()));
+        let write = |name: &str, lines: &[Value]| {
+            let file = home.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        };
+        let here = Path::new("/code/my app");
+        let names = |found: Vec<Saved>| {
+            let mut names: Vec<_> = found.into_iter().map(|(id, title, _)| format!("{id} {title}")).collect();
+            names.sort();
+            names
+        };
+
+        let user = |text: &str| json!({"type": "user", "message": {"content": [{"type": "text", "text": text}]}});
+        let big = json!({"type": "x", "fill": "x".repeat(300_000)});
+        write("projects/-code-my-app/a.jsonl", &[user("<x>"), user("Hello\nyou"), big.clone()]);
+        write(
+            "projects/-code-my-app/b.jsonl",
+            &[user("Hi"), big, json!({"aiTitle": "Old"}), json!({"aiTitle": "New"})],
+        );
+        write("projects/-code-my-app/c.jsonl", &[json!({"customTitle": "Mine"}), json!({"aiTitle": "Its"})]);
+        write("projects/-code-other/d.jsonl", &[user("Hi")]);
+        assert_eq!(names(of_claude(&home, here)), ["a Hello you", "b New", "c Mine"]);
+
+        let meta = |id: &str, cwd: &str, source: Value| json!({"payload": {"id": id, "cwd": cwd, "source": source}});
+        let said = json!({"payload": {"type": "user_message", "message": "Fix it"}});
+        write("sessions/2026/12/28/a.jsonl", &[meta("a", "/code/my app/", json!("cli")), said.clone()]);
+        write("sessions/2026/12/28/b.jsonl", &[meta("b", "/code/my app", json!("cli")), said.clone()]);
+        write("sessions/2026/12/28/c.jsonl", &[meta("c", "/code", json!("cli")), said.clone()]);
+        write("sessions/2026/12/28/d.jsonl", &[meta("d", "/code/my app", json!({"subagent": "x"})), said]);
+        write("session_index.jsonl", &[json!({"id": "b", "thread_name": "Named"})]);
+        assert_eq!(names(of_codex(&home, here)), ["a Fix it", "b Named"]);
+
+        let about = home.join("session-state/a/workspace.yaml");
+        std::fs::create_dir_all(about.parent().unwrap()).unwrap();
+        std::fs::write(about, "id: a\ncwd: /code/my app\nname: \"One\\r\\ntwo\"\n").unwrap();
+        assert_eq!(names(of_copilot(&home, here)), ["a One two"]);
+        std::fs::remove_dir_all(home).unwrap();
+
+        assert_eq!(names(of_opencode(r#"[{"id": "ses_1", "title": "T", "updated": 5}, {"id": "x"}]"#)), ["ses_1 T"]);
+        let list =
+            "Available sessions for this project (2):\n  1. Fix (a) bug (2 days ago) [a1b2]\n  2. B (Just now) [c3]\n";
+        let found = of_gemini(list, SystemTime::now());
+        assert_eq!(ago(found[0].2), "2 days ago");
+        assert_eq!(names(found), ["a1b2 Fix (a) bug", "c3 B"]);
+    }
 
     #[test]
     fn opencode_forgets_only_us() {

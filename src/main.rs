@@ -75,6 +75,7 @@ pub enum UserEvent {
     /// A page wants to open another one in a new window.
     PageOpens(u64, String),
     Git(WindowId, PathBuf, Box<git::News>),
+    Agents(WindowId, agents::News),
     /// Where new terminals open.
     StartFolder(PathBuf),
     /// A folder for one of the pins.

@@ -17,6 +17,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId};
 
+use crate::agents::{self, Agent, Past, Place};
 use crate::blocks::{Boxed, Field, Row};
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
@@ -96,7 +97,7 @@ struct Tab {
     part: f32,
     /// The preview was clicked last and gets the keys.
     reading: bool,
-    /// The folder of the pin it belongs to.
+    /// The key of the pin it belongs to.
     pin: Option<String>,
 }
 
@@ -155,6 +156,8 @@ struct Pane {
     back: i32,
     alert: bool,
     messaged: Option<Instant>,
+    /// To type at the first prompt.
+    start: Option<String>,
     fx: Effects,
     typed: Option<Typed>,
     ghost: Option<(String, Instant)>,
@@ -179,6 +182,10 @@ struct Palette {
     peers: Option<Vec<Peer>>,
     /// Lists the branches of the repository in this folder.
     branches: Option<(PathBuf, Want, Vec<git::Branch>)>,
+    /// The server is being asked for more of them.
+    refreshing: bool,
+    /// Lists agents and their sessions, to pin one or to go on with it.
+    agents: Option<(Place, bool, Vec<Past>)>,
 }
 
 struct Suggest {
@@ -409,6 +416,10 @@ impl Win {
                 preview.place(&self.window, place, scale);
             }
         }
+    }
+
+    fn tab_of_pin(&self, pin: &Pin) -> Option<usize> {
+        self.tabs.iter().position(|t| t.pin.as_ref() == Some(&pin.key()))
     }
 
     fn select_tab(&mut self, i: usize) {
@@ -870,9 +881,9 @@ impl Win {
         let covered = self.palette.is_some() || self.menu.is_some() || self.form.is_some();
         let in_use = self.focused && !covered && !self.panel.as_ref().is_some_and(|p| p.focused);
         let pins = config.pins.iter().enumerate().map(|(i, pin)| {
-            let tab = self.tabs.iter().position(|t| t.pin.as_ref() == Some(&pin.folder));
+            let tab = self.tab_of_pin(pin);
             let icon = pin.icon.as_deref().and_then(ui::pin_icon);
-            ui::Pin { name: pin_name(&pin.folder), icon, color: pin_color(i, pin, theme), tab }
+            ui::Pin { name: pin_name(pin), icon, color: pin_color(i, pin, theme), tab }
         });
         let pins = pins.collect();
         let mut view = ui::View {
@@ -913,12 +924,15 @@ impl Win {
                     Some((_, Want::Switch, _)) => "Change to which branch?",
                     Some((_, Want::Merge, _)) => "Merge which branch into this one?",
                     Some((_, Want::Look, _)) => "Branches, the newest first",
+                    None if p.agents.as_ref().is_some_and(|a| a.1) => "Pin which one?",
+                    None if p.agents.is_some() => "Go on with which session?",
                     None if p.links.is_some() || p.shells => "Which one?",
                     None => "Type a command...",
                 },
                 query: p.query.clone(),
                 selected: p.selected,
                 entries: self.entries(p, config).into_iter().map(|(icon, name, keys, _)| (icon, name, keys)).collect(),
+                refresh: p.branches.as_ref().map(|_| p.refreshing),
             }),
             notice: notice.map(|(text, bad)| (text.to_owned(), bad)),
         };
@@ -1181,6 +1195,18 @@ impl Win {
                 .filter(|(_, name, ..)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
                 .collect();
         }
+        if let Some((.., all)) = &palette.agents {
+            let query = palette.query.to_lowercase();
+            return all
+                .iter()
+                .enumerate()
+                .map(|(i, past)| (ui::icon::ROBOT, past.title.clone(), past.about(), Command::Agent(i)))
+                .filter(|(_, name, about, _)| {
+                    let text = format!("{name} {about}").to_lowercase();
+                    query.split_whitespace().all(|word| text.contains(word))
+                })
+                .collect();
+        }
         if let Some(peers) = &palette.peers {
             let query = palette.query.to_lowercase();
             let all = peers.iter().enumerate();
@@ -1425,6 +1451,7 @@ impl App {
                 back: 0,
                 alert: false,
                 messaged: None,
+                start: None,
                 fx: Effects::default(),
                 typed: None,
                 ghost: None,
@@ -1502,9 +1529,28 @@ impl App {
     }
 
     fn open_tab(&mut self, id: WindowId, dir: &Path, env: HashMap<String, String>, shell: Option<Shell>) {
+        self.open_tab_with(id, dir, env, shell, None, None);
+    }
+
+    /// Types `line` as soon as the shell is ready, and makes it the tab of a pin.
+    fn open_tab_with(
+        &mut self,
+        id: WindowId,
+        dir: &Path,
+        env: HashMap<String, String>,
+        shell: Option<Shell>,
+        line: Option<String>,
+        pin: Option<String>,
+    ) {
         let Some(area) = self.windows.get(&id).map(Win::area) else { return };
-        if let Some(pane) = self.start_session(id, dir, area, env, shell) {
-            self.add_tab(id, Tab::new(Some(pane), None));
+        if let Some(mut pane) = self.start_session(id, dir, area, env, shell) {
+            // A shell without marks does not say when it is ready, but it reads what was typed before.
+            let ready = !pane.session.marked || pane.session.blocks().at_prompt();
+            pane.start = line;
+            if ready {
+                pane.begin();
+            }
+            self.add_tab(id, Tab { pin, ..Tab::new(Some(pane), None) });
         }
     }
 
@@ -1751,7 +1797,7 @@ impl App {
             self.notice = Some(format!("Could not change what starts when you sign in: {e}"));
         }
         for tab in self.windows.values_mut().flat_map(|w| &mut w.tabs) {
-            tab.pin = tab.pin.take().filter(|tab| self.config.pins.iter().any(|pin| pin.folder == *tab));
+            tab.pin = tab.pin.take().filter(|tab| self.config.pins.iter().any(|pin| pin.key() == *tab));
         }
         let picture = |c: &Config| (c.wallpaper.image.clone(), c.wallpaper.style, c.wallpaper.blur, c.theme.clone());
         if picture(&old) != picture(&self.config) {
@@ -1800,15 +1846,31 @@ impl App {
                 all.sort_by_key(|info| info.id);
                 let _ = reply.try_send(all);
             }
-            Ask::Open(dir, reply) => {
+            Ask::Open(dir, pin, reply) => {
+                let pin = pin.and_then(|key| self.config.pins.iter().find(|pin| pin.key() == key).cloned());
+                let line = pin.as_ref().and_then(Pin::line);
+                let key = pin.as_ref().filter(|_| line.is_some()).map(Pin::key);
+                // An agent cannot use the same session twice.
+                let there = self.windows.values().flat_map(|w| &w.tabs).find(|t| key.is_some() && t.pin == key);
+                if let Some(pane) = there.and_then(|t| t.panes.get(t.focus)) {
+                    let _ = reply.try_send(Ok(pane.session.id));
+                    return;
+                }
                 let all = |app: &Self| -> Vec<u64> {
                     let panes = app.windows.values().flat_map(|w| &w.tabs).flat_map(|t| &t.panes);
                     panes.map(|p| p.session.id).collect()
                 };
                 let before = all(self);
+                if self.windows.is_empty() && line.is_some() {
+                    self.new_window(event_loop);
+                }
                 match self.windows.iter().max_by_key(|(_, w)| w.typed).map(|(id, w)| (*id, w.active)) {
                     Some((id, active)) => {
-                        self.open_tab(id, &dir, platform::current_env(), None);
+                        self.open_tab_with(id, &dir, platform::current_env(), None, line, key);
+                        let new = self.windows.get(&id).is_some_and(|win| !win.drawn);
+                        if new {
+                            self.present(id);
+                        }
                         // Whoever sits here keeps the tab they are in.
                         if let Some(win) = self.windows.get_mut(&id) {
                             win.select_tab(active);
@@ -1923,22 +1985,16 @@ impl App {
 
     /// To the tab of a pin, which is opened if it is not there.
     fn open_pin(&mut self, id: WindowId, i: usize) {
-        let (Some(folder), Some(win)) =
-            (self.config.pins.get(i).map(|pin| pin.folder.clone()), self.windows.get_mut(&id))
-        else {
-            return;
-        };
-        if let Some(tab) = win.tabs.iter().position(|t| t.pin.as_ref() == Some(&folder)) {
+        let (Some(pin), Some(win)) = (self.config.pins.get(i).cloned(), self.windows.get_mut(&id)) else { return };
+        if let Some(tab) = win.tab_of_pin(&pin) {
             return win.select_tab(tab);
         }
-        let count = win.tabs.len();
-        if !Path::new(&folder).is_dir() {
-            return self.complain(&format!("The folder {folder} is gone. Choose another one in the settings."));
+        let folder = Path::new(&pin.folder);
+        if !folder.is_dir() {
+            let text = format!("The folder {} is gone. Choose another one in the settings.", pin.folder);
+            return self.complain(&text);
         }
-        self.open_tab(id, Path::new(&folder), platform::current_env(), None);
-        if let Some(tab) = self.windows.get_mut(&id).filter(|w| w.tabs.len() > count).and_then(|w| w.tabs.last_mut()) {
-            tab.pin = Some(folder);
-        }
+        self.open_tab_with(id, folder, platform::current_env(), None, pin.line(), Some(pin.key()));
     }
 
     /// Pins a tab, or takes its pin away.
@@ -1946,26 +2002,74 @@ impl App {
         let Some(tab) = self.windows.get_mut(&id).and_then(|w| w.tabs.get_mut(i)) else { return };
         let mut pins = self.config.pins.clone();
         if let Some(pin) = tab.pin.take() {
-            pins.retain(|p| p.folder != pin);
+            pins.retain(|p| p.key() != pin);
             return self.set_pins(&pins);
         }
-        let Some(folder) = tab.panes.get(tab.focus).and_then(|p| p.session.folder.as_ref()) else {
+        let pane = tab.panes.get(tab.focus);
+        let Some((pane, place)) = pane.and_then(|pane| Some((pane, pane.place()?))) else {
             return self.say("Only a tab with a shell that says its folder can be pinned.");
         };
-        let folder = folder.to_string_lossy();
-        let folder = if cfg!(windows) { folder.replace('/', "\\") } else { folder.into_owned() };
-        if !pins.iter().any(|p| p.folder == folder) {
+        let session = pane.session.id;
+        let Some((agent, known, since)) = pane.agent() else {
+            let folder = place.folder.to_string_lossy().into_owned();
+            return self.add_pin(Some(session), Pin { folder, ..Pin::default() });
+        };
+        self.ask_agents(id, move || {
+            agents::News::Pin(session, agents::pin_of_running(&place.folder, agent, known, since))
+        });
+    }
+
+    /// For the tab with this shell, or without a tab so far.
+    fn add_pin(&mut self, session: Option<u64>, pin: Pin) {
+        let (key, mut pins) = (pin.key(), self.config.pins.clone());
+        if !pins.iter().any(|p| p.key() == key) {
             if pins.len() >= PINS {
                 return self.say(&format!("There is room for {PINS} pins. Take one away in the settings, under Tabs."));
             }
-            pins.push(Pin { folder: folder.clone(), icon: None });
+            pins.push(pin);
         }
-        let win = self.windows.get_mut(&id).expect("it was there");
-        // Another tab may have this pin already.
-        if !win.tabs.iter().any(|t| t.pin.as_ref() == Some(&folder)) {
-            win.tabs[i].pin = Some(folder);
+        if let Some((id, i, _)) = session.and_then(|session| self.find(session)) {
+            let tabs = &mut self.windows.get_mut(&id).expect("it was found").tabs;
+            // Another tab may have this pin already.
+            if !tabs.iter().any(|t| t.pin.as_ref() == Some(&key)) {
+                tabs[i].pin = Some(key);
+            }
         }
         self.set_pins(&pins);
+    }
+
+    /// Looking for agents and their sessions takes a moment.
+    fn ask_agents(&self, id: WindowId, ask: impl FnOnce() -> agents::News + Send + 'static) {
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || drop(proxy.send_event(UserEvent::Agents(id, ask()))));
+    }
+
+    fn agent_news(&mut self, id: WindowId, news: agents::News) {
+        if let agents::News::Pin(session, pin) = news {
+            if pin.session.is_none() {
+                self.say("Pinned. It has no saved session yet, so the pin starts a new one.");
+            }
+            return self.add_pin(Some(session), pin);
+        }
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        // Something else was opened in the meantime.
+        if win.menu.is_some() || win.palette.is_some() || win.form.is_some() {
+            return;
+        }
+        match news {
+            agents::News::Installed(at, place, all) => {
+                win.menu = Some(Menu::of_agents(at, place, all, self.config.pins.len()));
+            }
+            agents::News::Sessions(_, _, all) if all.is_empty() => {
+                return self.say("No agent has an old session in this folder.");
+            }
+            agents::News::Sessions(place, pin, all) => {
+                win.palette = Some(Palette { agents: Some((place, pin, all)), ..Palette::default() });
+                self.news = None;
+            }
+            agents::News::Pin(..) => {}
+        }
+        self.redraw_all();
     }
 
     fn set_pins(&mut self, pins: &[Pin]) {
@@ -2012,15 +2116,17 @@ impl App {
                     tab: i,
                     others: others(&win.tabs, i).len(),
                     pinned: tab.pin.is_some(),
-                    has_folder: pane.and_then(own_folder).is_some(),
+                    place: pane.and_then(Pane::place),
+                    agent: pane.and_then(Pane::agent).map(|(agent, ..)| agent),
                     has_shell: pane.is_some(),
                     pins: self.config.pins.len(),
                 };
-                Menu::of_tab(at, &clicked)
+                Menu::of_tab(at, clicked)
             }
             Action::Pin(i) => {
                 let Some(pin) = self.config.pins.get(i) else { return };
-                Menu::of_pin(at, i, win.tabs.iter().position(|t| t.pin.as_ref() == Some(&pin.folder)))
+                let place = Place { folder: PathBuf::from(&pin.folder), shell: None };
+                Menu::of_pin(at, i, win.tab_of_pin(pin), place)
             }
             Action::Pane(j) | Action::PaneHead(j) | Action::ClosePane(j) => {
                 win.select_pane(j);
@@ -2028,7 +2134,8 @@ impl App {
                 let Some(pane) = win.pane() else { return };
                 let selected = pane.session.term.lock().selection_to_string().is_some_and(|text| !text.is_empty());
                 let branch = pane.session.branch.as_deref();
-                Menu::of_pane(at, j, (selected, split, branch), |id| command::chord_of(id, &self.config.keys))
+                let chord = |id: &str| command::chord_of(id, &self.config.keys);
+                Menu::of_pane(at, j, (selected, split, branch), pane.place(), chord)
             }
             Action::Git(j) => {
                 win.select_pane(j);
@@ -2046,7 +2153,6 @@ impl App {
         let Some(act) = win.menu.as_ref().and_then(|menu| menu.act(i)) else { return };
         let Some(menu) = win.menu.take() else { return };
         win.window.request_redraw();
-        let branch = win.pane().and_then(|p| p.session.branch.clone()).unwrap_or_default();
         let repo = menu.repo.clone().unwrap_or_default();
         match act {
             Act::Run(name) => {
@@ -2071,6 +2177,18 @@ impl App {
                 panel.pin = Some(i);
                 win.panel = Some(panel);
             }
+            Act::Agents(place) => {
+                self.ask_agents(id, move || agents::News::Installed(menu.at, place, agents::installed()));
+            }
+            Act::Agent(agent, place) => self.open_agent(id, &place, agent, None),
+            Act::Sessions(place, pin) => {
+                self.say("Looking for sessions...");
+                self.ask_agents(id, move || {
+                    let mut all = if pin { agents::fresh() } else { Vec::new() };
+                    all.extend(agents::sessions(&place.folder));
+                    agents::News::Sessions(place, pin, all)
+                });
+            }
             Act::Unpin(i) => drop(self.unpin(id, i)),
             Act::DropPin(i) => {
                 if let Some(tab) = self.unpin(id, i) {
@@ -2083,11 +2201,11 @@ impl App {
             }
             Act::GitMenu => self.git_menu(id, menu.at),
             Act::Commit(push) => self.ask_git(id, repo, git::Ask::Commit(push)),
-            Act::Branches(want) => self.ask_git(id, repo, git::Ask::Branches(want)),
+            Act::Branches(want) => self.ask_git(id, repo, git::Ask::Branches(want, false)),
             Act::Draft => self.ask_git(id, repo, git::Ask::Draft),
             Act::Changes => self.ask_git(id, repo, git::Ask::Changes),
             Act::History => self.ask_git(id, repo, git::Ask::History),
-            Act::NewBranch => win.form = Some(Form::branch(repo, &branch)),
+            Act::NewBranch => self.ask_git(id, repo, git::Ask::NewBranch),
             Act::Rename(name) => win.form = Some(Form::rename(repo, name)),
             Act::AskDelete(name) => win.form = Some(Form::delete(repo, name, false)),
             Act::AskDiscard => win.form = Some(Form::discard(repo)),
@@ -2095,11 +2213,17 @@ impl App {
         }
     }
 
+    /// In a tab of its own.
+    fn open_agent(&mut self, id: WindowId, place: &Place, agent: &'static Agent, session: Option<&str>) {
+        let (shell, line) = (place.shell.clone(), agent.line(session));
+        self.open_tab_with(id, &place.folder, platform::current_env(), shell, Some(line), None);
+    }
+
     /// Takes a pin away. Returns the tab that it had.
     fn unpin(&mut self, id: WindowId, i: usize) -> Option<usize> {
         let mut pins = self.config.pins.clone();
         let gone = (i < pins.len()).then(|| pins.remove(i))?;
-        let tab = self.windows.get(&id)?.tabs.iter().position(|t| t.pin.as_ref() == Some(&gone.folder));
+        let tab = self.windows.get(&id)?.tab_of_pin(&gone);
         self.set_pins(&pins);
         tab
     }
@@ -2152,12 +2276,26 @@ impl App {
                     form.insert(&text);
                 }
             }
+            Next::Refresh(there) => {
+                if let Some(repo) = win.form.as_ref().map(|form| form.repo.clone()) {
+                    self.ask_git(id, repo, git::Ask::Names(there));
+                }
+            }
             Next::Go(what) => {
                 if let Some(repo) = win.form.as_ref().map(|form| form.repo.clone()) {
                     self.ask_git(id, repo, git::Ask::Do(what));
                 }
             }
         }
+    }
+
+    /// Asks the server for the branches that the palette lists.
+    fn refresh_branches(&mut self, id: WindowId) {
+        let Some(palette) = self.windows.get_mut(&id).and_then(|w| w.palette.as_mut()) else { return };
+        let Some((repo, want, _)) = palette.branches.as_ref().filter(|_| !palette.refreshing) else { return };
+        let (repo, want) = (repo.clone(), *want);
+        palette.refreshing = true;
+        self.ask_git(id, repo, git::Ask::Branches(want, true));
     }
 
     fn git_news(&mut self, id: WindowId, repo: PathBuf, news: News) {
@@ -2191,11 +2329,33 @@ impl App {
                     "Nothing has changed since the last commit."
                 });
             }
+            News::Names(there, names) => {
+                if let Some(form) = win.form.as_mut().filter(|form| form.repo == repo) {
+                    form.refreshed(there, names);
+                }
+            }
+            News::Branches(want, true, branches) => {
+                // Not if the list was closed in the meantime.
+                let Some(palette) = &mut win.palette else { return };
+                let Some((_, _, old)) = palette.branches.as_mut().filter(|b| b.0 == repo && b.1 == want) else {
+                    return;
+                };
+                palette.refreshing = false;
+                match branches {
+                    Ok(mut branches) => {
+                        branches.retain(|b| want != Want::Merge || !b.current);
+                        *old = branches;
+                        palette.selected = 0;
+                    }
+                    Err(e) => self.complain(&e),
+                }
+            }
             // Something else was opened in the meantime.
-            News::Commit(..) | News::Branches(..) | News::Draft(_) if win.form.is_some() => {}
+            News::Commit(..) | News::Branches(..) | News::Draft(_) | News::NewBranch(_) if win.form.is_some() => {}
+            News::NewBranch(Ok((here, all))) => win.form = Some(Form::branch(repo, here, all)),
             News::Commit(push, Ok(status)) => win.form = Some(Form::commit(repo, status, push)),
             News::Draft(Ok(draft)) => win.form = Some(Form::request(repo, draft)),
-            News::Branches(want, Ok(mut branches)) => {
+            News::Branches(want, _, Ok(mut branches)) => {
                 if want == Want::Merge {
                     branches.retain(|b| !b.current);
                 }
@@ -2226,7 +2386,8 @@ impl App {
             }
             News::Status(Err(e))
             | News::Commit(_, Err(e))
-            | News::Branches(_, Err(e))
+            | News::Branches(_, _, Err(e))
+            | News::NewBranch(Err(e))
             | News::Draft(Err(e))
             | News::Show(Err(e))
             | News::Done(Err(e)) => self.complain(&e),
@@ -2429,7 +2590,7 @@ impl App {
                 win.window.request_redraw();
             }
             // Only the palette knows which one, see `choose`.
-            Command::Link(_) | Command::Join(_) | Command::Branch(_) => {}
+            Command::Link(_) | Command::Join(_) | Command::Branch(_) | Command::Agent(_) => {}
             Command::MovePreview => self.move_preview(id),
             Command::Palette => {
                 win.palette = match win.palette {
@@ -2811,6 +2972,7 @@ impl App {
                 win.select_pane(j);
                 self.run(event_loop, id, Command::Git);
             }
+            Action::Refresh => self.refresh_branches(id),
             Action::Menu(i) => self.choose_entry(event_loop, id, i),
             Action::Form(part) => {
                 win.window.request_redraw();
@@ -3152,6 +3314,15 @@ impl App {
                     }
                 }
             }
+            Some(&(.., Command::Agent(n))) => {
+                let Some((place, pin, all)) = palette.agents else { return };
+                let Some(past) = all.get(n) else { return };
+                if pin {
+                    self.add_pin(None, past.pin(place.folder.to_string_lossy().into_owned()));
+                } else {
+                    self.open_agent(id, &place, past.agent, past.id.as_deref());
+                }
+            }
             Some(&(.., Command::Join(n))) => {
                 if let Some(peer) = palette.peers.and_then(|mut peers| peers.drain(..).nth(n)) {
                     self.join(event_loop, peer);
@@ -3177,6 +3348,7 @@ impl App {
                 let i = palette.selected;
                 return self.choose(event_loop, id, i);
             }
+            Key::Named(NamedKey::F5) => return self.refresh_branches(id),
             Key::Named(NamedKey::Backspace) => {
                 palette.query.pop();
                 palette.selected = 0;
@@ -3334,7 +3506,7 @@ impl App {
                 (Some(Action::Tab(i)), MouseButton::Middle) => return self.close_tab(event_loop, id, i),
                 (Some(Action::Pin(i)), MouseButton::Middle) => {
                     let pin = self.config.pins.get(i);
-                    let tab = pin.and_then(|pin| win.tabs.iter().position(|t| t.pin.as_ref() == Some(&pin.folder)));
+                    let tab = pin.and_then(|pin| win.tab_of_pin(pin));
                     return tab.map_or((), |tab| self.close_tab(event_loop, id, tab));
                 }
                 (Some(action), MouseButton::Left) => return self.click(event_loop, id, action, clicks == 2),
@@ -3628,6 +3800,7 @@ impl App {
         match event {
             ShellEvent::Prompt { folder, branch } => {
                 (pane.session.folder, pane.session.branch) = (Some(folder), branch);
+                pane.begin();
                 win.seen();
                 trace("prompt");
                 if self.history.is_none() {
@@ -3690,7 +3863,11 @@ fn info(pane: &Pane) -> Info {
     }
 }
 
-pub fn pin_name(folder: &str) -> String {
+pub fn pin_name(pin: &Pin) -> String {
+    if let Some(name) = &pin.name {
+        return name.clone();
+    }
+    let folder = &pin.folder;
     let name = Path::new(folder).file_name().map(|name| name.to_string_lossy().into_owned());
     name.unwrap_or(folder.trim_end_matches(['/', '\\']).to_owned())
 }
@@ -3698,6 +3875,31 @@ pub fn pin_name(folder: &str) -> String {
 /// For letters the colors of the theme in turn, so neighbors differ. Icons have that of the text.
 pub fn pin_color(i: usize, pin: &Pin, theme: &Theme) -> Rgb {
     if pin.icon.is_some() { theme.fg } else { theme.ansi[[4, 3, 5, 2, 6, 1][i % PINS]] }
+}
+
+impl Pane {
+    /// Types what it was opened for.
+    fn begin(&mut self) {
+        if let Some(line) = self.start.take() {
+            self.session.write(format!("{line}\r").into_bytes());
+        }
+    }
+
+    /// The folder and the shell, for another one like it.
+    fn place(&self) -> Option<Place> {
+        let folder = own_folder(self)?;
+        // Shells do not agree on the slash.
+        let folder = if cfg!(windows) { folder.to_string_lossy().replace('/', "\\").into() } else { folder };
+        Some(Place { folder, shell: self.shell.clone() })
+    }
+
+    /// The agent that runs in it, the session if the command says so, and since when.
+    fn agent(&self) -> Option<(&'static Agent, Option<String>, SystemTime)> {
+        let blocks = self.session.blocks();
+        let (command, at) = blocks.current()?;
+        let (agent, session) = Agent::of_command(command)?;
+        Some((agent, session, SystemTime::now() - at.elapsed()))
+    }
 }
 
 /// Where the shell of a pane is. The folders of another computer are not here.
@@ -3939,15 +4141,21 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Request(request) => self.request(event_loop, request),
             UserEvent::Remote(ask) => self.remote(event_loop, ask),
             UserEvent::Git(id, repo, news) => self.git_news(id, repo, *news),
+            UserEvent::Agents(id, news) => self.agent_news(id, news),
             UserEvent::StartFolder(folder) => self.set("start-folder", &folder.to_string_lossy(), true),
             UserEvent::Pinned(i, folder) => {
                 let (folder, mut pins) = (folder.to_string_lossy().into_owned(), self.config.pins.clone());
-                if pins.iter().any(|pin| pin.folder == folder) {
+                let mut new = Pin { folder, ..pins.get(i).cloned().unwrap_or_default() };
+                // A session belongs to its folder, so there it is a new one.
+                if new.session.take().is_some() {
+                    new.name = new.agent.as_deref().and_then(agents::by_program).map(|agent| agent.name.into());
+                }
+                if pins.iter().any(|pin| pin.key() == new.key()) {
                     return self.say("This folder is pinned already.");
                 }
                 match pins.get_mut(i) {
-                    Some(pin) => pin.folder = folder,
-                    None => pins.push(Pin { folder, icon: None }),
+                    Some(pin) => *pin = new,
+                    None => pins.push(new),
                 }
                 self.set_pins(&pins);
             }

@@ -19,6 +19,11 @@ pub enum Part {
     AllFiles,
     Amend,
     Button(usize),
+    /// One of the branches in the open list.
+    Choice(usize),
+    /// Next to the open list.
+    Shut,
+    Refresh,
     Close,
 }
 
@@ -30,11 +35,13 @@ struct Field {
     at: usize,
     /// Lines that are shown. With more than one, Enter starts a new one.
     lines: usize,
+    /// Then it is chosen from these, not typed.
+    choices: Option<Vec<String>>,
 }
 
 impl Field {
     fn new(label: &'static str, hint: &str, text: &str) -> Self {
-        Self { label, hint: hint.into(), text: text.into(), at: text.len(), lines: 1 }
+        Self { label, hint: hint.into(), text: text.into(), at: text.len(), lines: 1, choices: None }
     }
 
     fn insert(&mut self, text: &str) {
@@ -79,9 +86,19 @@ impl Field {
     }
 }
 
+/// The open list of a field with choices.
+#[derive(Default)]
+struct Pick {
+    /// Only what has these words in it is listed.
+    query: String,
+    selected: usize,
+    first: usize,
+}
+
 enum What {
     Commit,
-    Branch,
+    /// The branch in use, which it starts from unless another one is chosen.
+    Branch(String),
     Rename(String),
     Request,
     /// Only a question.
@@ -106,6 +123,9 @@ pub struct Form {
     wrong: String,
     /// git works on it.
     pub busy: bool,
+    pick: Option<Pick>,
+    /// What became of asking the server for new branches.
+    news: &'static str,
 }
 
 /// What a key or a click leads to.
@@ -114,18 +134,43 @@ pub enum Next {
     Stay,
     Close,
     Paste,
+    /// Ask the server for its branches. Those there are wanted, or all.
+    Refresh(bool),
     Go(Do),
 }
 
 const SHOWN: usize = 6;
 const FILE: f32 = 28.0;
+const CHOICE: f32 = 30.0;
+const CHOICES: usize = 7;
+const REFRESHING: &str = "Looking for new branches...";
+/// For a commit without a branch.
+const HERE: &str = "this commit";
 
 impl Form {
     fn new(repo: PathBuf, what: What, title: String, about: String, buttons: Vec<&'static str>) -> Self {
         let (fields, files, wrong) = Default::default();
         let (focus, first, file) = (0, 0, 0);
         let (merging, amend, busy) = (false, false, false);
-        Self { repo, what, title, about, fields, focus, files, first, file, merging, amend, buttons, wrong, busy }
+        let (pick, news) = (None, "");
+        Self {
+            repo,
+            what,
+            title,
+            about,
+            fields,
+            focus,
+            files,
+            first,
+            file,
+            merging,
+            amend,
+            buttons,
+            wrong,
+            busy,
+            pick,
+            news,
+        }
     }
 
     pub fn commit(repo: PathBuf, status: Status, push: bool) -> Self {
@@ -146,11 +191,111 @@ impl Form {
         form
     }
 
-    pub fn branch(repo: PathBuf, from: &str) -> Self {
-        let about = format!("It starts from {from}, and your changes come along.");
-        let mut form = Self::new(repo, What::Branch, "New branch".into(), about, vec!["Make the branch"]);
-        form.fields = vec![Field::new("Name", "feature/something", "")];
+    pub fn branch(repo: PathBuf, here: String, all: Vec<String>) -> Self {
+        let here = if here.is_empty() { HERE.into() } else { here };
+        let about = "Your changes come along.".into();
+        let mut form = Self::new(repo, What::Branch(here.clone()), "New branch".into(), about, vec!["Make the branch"]);
+        form.fields = vec![Field::new("Name", "feature/something", ""), Field::new("From the branch", "", &here)];
+        form.set_choices(all);
         form
+    }
+
+    /// For the field with choices, which is always the last one.
+    fn set_choices(&mut self, mut all: Vec<String>) {
+        // One without commits is not among them.
+        if let What::Branch(here) = &self.what
+            && !all.contains(here)
+        {
+            all.insert(0, here.clone());
+        }
+        if let Some(field) = self.fields.last_mut() {
+            field.choices = Some(all);
+        }
+        if self.pick.as_ref().is_some_and(|pick| pick.query.is_empty()) {
+            self.open_list();
+        } else if let Some(pick) = &mut self.pick {
+            (pick.selected, pick.first) = (0, 0);
+        }
+    }
+
+    /// The server was asked. `there` says for which dialog.
+    pub fn refreshed(&mut self, there: bool, names: Result<Vec<String>, String>) {
+        if there != matches!(self.what, What::Request) || self.news != REFRESHING {
+            return;
+        }
+        (self.news, self.wrong) = match names {
+            Ok(names) => {
+                self.set_choices(names);
+                ("Up to date", String::new())
+            }
+            Err(e) => ("", e),
+        };
+    }
+
+    fn refresh(&mut self) -> Next {
+        if self.news == REFRESHING || self.fields.last().is_none_or(|f| f.choices.is_none()) {
+            return Next::Stay;
+        }
+        self.news = REFRESHING;
+        Next::Refresh(matches!(self.what, What::Request))
+    }
+
+    /// What the open list shows.
+    fn listed(&self) -> Vec<&String> {
+        let Some(pick) = &self.pick else { return Vec::new() };
+        let query = pick.query.to_lowercase();
+        let fits = |name: &&String| query.split_whitespace().all(|word| name.to_lowercase().contains(word));
+        self.fields.last().and_then(|f| f.choices.as_ref()).into_iter().flatten().filter(fits).collect()
+    }
+
+    /// At the one that is chosen.
+    fn open_list(&mut self) {
+        self.pick = Some(Pick::default());
+        let now = self.fields.last().map(|f| &f.text);
+        let selected = self.listed().iter().position(|name| Some(*name) == now).unwrap_or(0);
+        self.pick = Some(Pick { selected, first: (selected + 1).saturating_sub(CHOICES), ..Pick::default() });
+    }
+
+    fn choose(&mut self, i: usize) {
+        let chosen = self.listed().get(i).map(|name| name.to_string());
+        if let (Some(chosen), Some(field)) = (chosen, self.fields.last_mut()) {
+            field.text = chosen;
+            self.pick = None;
+        }
+    }
+
+    /// The keys of a field with choices. False if they mean what they do elsewhere.
+    fn pick_key(&mut self, key: &NamedKey) -> bool {
+        let count = self.listed().len();
+        let Some(pick) = &mut self.pick else {
+            let opens = matches!(key, NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Space);
+            if opens {
+                self.open_list();
+            }
+            return opens;
+        };
+        match key {
+            NamedKey::Escape => self.pick = None,
+            NamedKey::Enter => {
+                let i = pick.selected;
+                self.choose(i);
+            }
+            NamedKey::Tab => {
+                self.pick = None;
+                return false;
+            }
+            NamedKey::ArrowDown => pick.selected = (pick.selected + 1).min(count.saturating_sub(1)),
+            NamedKey::ArrowUp => pick.selected = pick.selected.saturating_sub(1),
+            NamedKey::Backspace => {
+                pick.query.pop();
+                (pick.selected, pick.first) = (0, 0);
+            }
+            _ => return false,
+        }
+        if let Some(pick) = &mut self.pick {
+            pick.first = pick.first.min(pick.selected).max((pick.selected + 1).saturating_sub(CHOICES));
+        }
+        true
     }
 
     pub fn rename(repo: PathBuf, name: String) -> Self {
@@ -166,8 +311,9 @@ impl Form {
         form.fields = vec![
             Field::new("Title", "", &draft.title),
             Field { lines: 4, ..Field::new("Description", "What reviewers should know (optional)", "") },
-            Field::new("Into the branch", "main", &draft.base),
+            Field::new("Into the branch", "", &draft.base),
         ];
+        form.set_choices(draft.bases);
         form
     }
 
@@ -204,7 +350,7 @@ impl Form {
         let wrong = match &self.what {
             What::Commit if text(0).is_empty() && !self.amend => "A commit needs a message.",
             What::Commit if files().is_empty() && !self.amend && !self.merging => "Choose at least one file.",
-            What::Branch | What::Rename(_) if text(0).is_empty() => "A branch needs a name.",
+            What::Branch(_) | What::Rename(_) if text(0).is_empty() => "A branch needs a name.",
             What::Request if text(0).is_empty() => "A pull request needs a title.",
             _ => "",
         };
@@ -220,20 +366,25 @@ impl Form {
                 let push = self.buttons.get(button) == Some(&"Commit and push");
                 Do::Commit { message: text(0), about: text(1), files: files(), amend: self.amend, push }
             }
-            What::Branch => Do::Create(name()),
+            What::Branch(here) => {
+                Do::Create { name: name(), from: if text(1) == *here { String::new() } else { text(1) } }
+            }
             What::Rename(old) => Do::Rename(old.clone(), name()),
-            What::Request => Do::Request {
-                title: text(0),
-                about: text(1),
-                base: if text(2).is_empty() { "main".into() } else { text(2) },
-            },
+            What::Request => Do::Request { title: text(0), about: text(1), base: text(2) },
             What::Sure(what) => what.clone(),
         })
     }
 
     pub fn insert(&mut self, text: &str) {
-        if let Some(field) = self.fields.get_mut(self.focus).filter(|_| !self.busy) {
-            field.insert(text);
+        let Some(field) = self.fields.get_mut(self.focus).filter(|_| !self.busy) else { return };
+        if field.choices.is_none() {
+            return field.insert(text);
+        }
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        if !text.is_empty() {
+            let pick = self.pick.get_or_insert_default();
+            pick.query += &text;
+            (pick.selected, pick.first) = (0, 0);
         }
     }
 
@@ -241,12 +392,22 @@ impl Form {
         // Ctrl+Alt is AltGr.
         let ctrl = (mods.control_key() && !mods.alt_key()) || mods.super_key();
         let on_files = self.focus == self.fields.len() && !self.files.is_empty();
+        let choices = self.fields.get(self.focus).is_some_and(|f| f.choices.is_some());
+        if let Key::Named(named) = key
+            && choices
+            && !self.busy
+            && !(ctrl && *named == NamedKey::Enter)
+            && self.pick_key(named)
+        {
+            return Next::Stay;
+        }
         let field = self.fields.get_mut(self.focus);
         let long = field.as_ref().is_some_and(|f| f.lines > 1);
         match key {
             Key::Named(NamedKey::Escape) => return Next::Close,
             Key::Named(NamedKey::Enter) if ctrl || !long => return self.submit(0),
             _ if self.busy => {}
+            Key::Named(NamedKey::F5) => return self.refresh(),
             Key::Named(NamedKey::Enter) => self.insert("\n"),
             Key::Named(NamedKey::Tab) => {
                 let n = self.stops().max(1);
@@ -260,7 +421,7 @@ impl Form {
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("v") => return Next::Paste,
             Key::Named(NamedKey::Space) => self.insert(" "),
             Key::Named(key) => {
-                if let Some(field) = field {
+                if let Some(field) = field.filter(|_| !choices) {
                     field.key(key, ctrl);
                 }
             }
@@ -276,6 +437,11 @@ impl Form {
     }
 
     pub fn scroll(&mut self, lines: i32) {
+        let listed = self.listed().len();
+        if let Some(pick) = &mut self.pick {
+            pick.first = (pick.first as i32 - lines).clamp(0, listed.saturating_sub(CHOICES) as i32) as usize;
+            return;
+        }
         let last = self.files.len().saturating_sub(SHOWN) as i32;
         self.first = (self.first as i32 - lines).clamp(0, last) as usize;
     }
@@ -285,8 +451,15 @@ impl Form {
             Part::Close => return Next::Close,
             _ if self.busy => {}
             Part::Button(i) => return self.submit(i),
+            Part::Refresh => return self.refresh(),
+            Part::Choice(i) => self.choose(i),
+            Part::Shut => self.pick = None,
             Part::Field(i) => {
                 self.focus = i;
+                self.pick = None;
+                if self.fields.get(i).is_some_and(|f| f.choices.is_some()) {
+                    self.open_list();
+                }
                 if let Some(field) = self.fields.get_mut(i) {
                     field.at = field.text.len();
                 }
@@ -346,10 +519,25 @@ impl Form {
             }
             top += u(10.0);
         }
+        let mut chosen = [0.0; 4];
         for (i, field) in self.fields.iter().enumerate() {
             frame.label(field.label, (left, top + u(8.0)), SemiBold, 12.0 * s, ui.muted, inner);
             let area = [left, top + u(22.0), inner, field.lines as f32 * u(19.0) + u(16.0)];
+            let area = if field.choices.is_some() {
+                let refresh = [right - area[3], area[1], area[3], area[3]];
+                let working = self.news == REFRESHING;
+                frame.veil(refresh, 9.0 * s, theme.fg, if working { 0.02 } else { 0.05 });
+                ui::button(frame, icon::REFRESH, 16.0, refresh, Action::Form(Part::Refresh), mouse, look, hits);
+                let news_w = frame.label_width(self.news, Medium, 11.5 * s);
+                frame.label(self.news, (right - news_w, top + u(8.0)), Medium, 11.5 * s, ui.muted, f32::MAX);
+                [left, area[1], inner - area[3] - u(6.0), area[3]]
+            } else {
+                area
+            };
             self.draw_field(frame, i, field, area, look, hits);
+            if field.choices.is_some() {
+                chosen = area;
+            }
             top += field_h(field);
         }
         if commit {
@@ -390,7 +578,61 @@ impl Form {
             hits.push((rect, Action::Form(Part::Button(i))));
             end = rect[0] - u(8.0);
         }
+        if self.pick.is_some() && !self.busy {
+            hits.push(([0.0, 0.0, width, height], Action::Form(Part::Shut)));
+            let [x, y, w, h] = chosen;
+            hits.push(([x + w + u(6.0), y, h, h], Action::Form(Part::Refresh)));
+            self.draw_choices(frame, chosen, mouse, look, hits);
+        }
         frame.arrive(from, part, (0.0, 14.0 * s));
+    }
+
+    /// The open list, below its field or above it if there is more room.
+    fn draw_choices(
+        &self,
+        frame: &mut Frame,
+        [x, y, w, h]: Rect,
+        mouse: (f32, f32),
+        (theme, ui, s): (&Theme, &Ui, f32),
+        hits: &mut Vec<(Rect, Action)>,
+    ) {
+        let Some(pick) = &self.pick else { return };
+        let u = |v: f32| (v * s).round();
+        let listed = self.listed();
+        let (below, above) = (frame.size.1 - y - h - u(12.0), y - u(12.0));
+        let down = below >= above || below >= CHOICES as f32 * u(CHOICE) + u(12.0);
+        let room = ((if down { below } else { above } - u(12.0)) / u(CHOICE)).max(1.0) as usize;
+        let shown = listed.len().clamp(1, CHOICES.min(room));
+        let tall = shown as f32 * u(CHOICE) + u(12.0);
+        let top = if down { y + h + u(4.0) } else { y - tall - u(4.0) };
+        frame.float([x, top, w, tall], 10.0 * s, ui.field, ui.line, 20.0 * s);
+        hits.push(([x, top, w, tall], Action::Nothing));
+        if listed.is_empty() {
+            let at = (x + u(16.0), top + u(6.0 + CHOICE / 2.0));
+            frame.label("Nothing matches", at, Medium, 12.5 * s, ui.muted, w - u(32.0));
+            return;
+        }
+        // In a low window fewer fit than the keys count with.
+        let first = pick.first.max((pick.selected + 1).saturating_sub(shown).min(pick.first + CHOICES - shown));
+        let first = first.min(listed.len() - shown);
+        let now = self.fields.last().map(|f| &f.text);
+        for (i, name) in listed.iter().enumerate().skip(first).take(shown) {
+            let rect = [x + u(6.0), top + u(6.0) + (i - first) as f32 * u(CHOICE), w - u(12.0), u(CHOICE)];
+            let mid = rect[1] + u(CHOICE / 2.0);
+            let over = ui::hover(frame, Action::Form(Part::Choice(i)), rect, mouse);
+            frame.veil(rect, 7.0 * s, theme.fg, 0.08 * over.max((i == pick.selected) as u8 as f32));
+            frame.icon(icon::BRANCH, x + u(20.0), mid, 14.0 * s, ui.muted);
+            frame.label(name, (x + u(34.0), mid), Medium, 13.0 * s, theme.fg, w - u(72.0));
+            if now == Some(*name) {
+                frame.icon(icon::CHECK, x + w - u(22.0), mid, 14.0 * s, theme.accent);
+            }
+            hits.push((rect, Action::Form(Part::Choice(i))));
+        }
+        if listed.len() > shown {
+            let (all, track) = (listed.len() as f32, tall - u(12.0));
+            let bar = [x + w - u(5.0), top + u(6.0) + track * first as f32 / all, u(3.0), track * shown as f32 / all];
+            frame.veil(bar, 1.5 * s, theme.fg, 0.25);
+        }
     }
 
     fn draw_field(
@@ -410,6 +652,17 @@ impl Form {
         frame.fill(area, 9.0 * s, mix(ui.field, theme.fg, 0.03));
         hits.push((area, Action::Form(Part::Field(i))));
         let (px, room) = (13.0 * s, w - u(24.0));
+        if field.choices.is_some() {
+            let mid = y + h / 2.0;
+            let query = self.pick.as_ref().map(|pick| pick.query.as_str()).filter(|query| !query.is_empty());
+            let end =
+                frame.label(query.unwrap_or(&field.text), (x + u(12.0), mid), Medium, px, theme.fg, room - u(24.0));
+            if query.is_some() {
+                let caret = [end + 1.0, mid - u(8.0), (1.5 * s).round().max(1.0), u(16.0)];
+                frame.fill(caret, 0.0, theme.accent);
+            }
+            return frame.icon(icon::DOWN, x + w - u(18.0), mid, 17.0 * s, ui.muted);
+        }
         let (lines, (line, at)) = rows(frame, field, px, room);
         let first = (line + 1).saturating_sub(field.lines);
         let mid = |row: usize| y + u(8.0) + u(19.0) * (row as f32 + 0.5);
@@ -599,6 +852,48 @@ mod tests {
         let files = vec![change("a", '.', 'M'), change("b", 'M', '.')];
         let form = Form::commit("x".into(), Status { files, ..Status::default() }, false);
         assert_eq!(form.files.iter().map(|f| f.1).collect::<Vec<_>>(), [false, true]);
+    }
+
+    #[test]
+    fn a_branch_is_chosen_from_a_list() {
+        let all = || ["main", "work/one", "origin/two"].map(String::from).to_vec();
+        let mut form = Form::branch("x".into(), "main".into(), all());
+        form.insert("my branch");
+        let mut same = Form::branch("x".into(), "main".into(), all());
+        same.insert("a");
+        assert_eq!(press(&mut same, NamedKey::Enter), Next::Go(Do::Create { name: "a".into(), from: "".into() }));
+
+        press(&mut form, NamedKey::Tab);
+        form.insert("TWO");
+        assert_eq!(form.listed(), ["origin/two"]);
+        assert_eq!((press(&mut form, NamedKey::Enter), form.fields[1].text.as_str()), (Next::Stay, "origin/two"));
+        press(&mut form, NamedKey::ArrowDown);
+        assert_eq!(form.pick.as_ref().map(|pick| pick.selected), Some(2), "it opens at the chosen one");
+        press(&mut form, NamedKey::ArrowUp);
+        assert_eq!((press(&mut form, NamedKey::Escape), form.pick.is_none()), (Next::Stay, true));
+
+        // Once is enough, and only an answer to this dialog counts.
+        assert_eq!(press(&mut form, NamedKey::F5), Next::Refresh(false));
+        assert_eq!(form.click(Part::Refresh), Next::Stay);
+        form.refreshed(true, Ok(vec!["other".into()]));
+        form.refreshed(false, Ok(vec!["new".into()]));
+        form.click(Part::Field(1));
+        assert_eq!(form.listed(), ["main", "new"]);
+        form.click(Part::Choice(1));
+        assert_eq!(
+            press(&mut form, NamedKey::Enter),
+            Next::Go(Do::Create { name: "my-branch".into(), from: "new".into() })
+        );
+
+        let draft = Draft { head: "a".into(), base: "main".into(), bases: all(), title: "T".into() };
+        let mut form = Form::request("x".into(), draft);
+        assert_eq!(form.click(Part::Refresh), Next::Refresh(true));
+        form.refreshed(true, Err("no network".into()));
+        assert_eq!(form.wrong, "no network");
+        assert_eq!(form.click(Part::Refresh), Next::Refresh(true));
+        form.click(Part::Field(2));
+        form.click(Part::Choice(1));
+        assert!(matches!(form.click(Part::Button(0)), Next::Go(Do::Request { base, .. }) if base == "work/one"));
     }
 
     #[test]

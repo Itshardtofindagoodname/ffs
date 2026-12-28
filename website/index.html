@@ -149,7 +149,7 @@
     <div class="says">
       <h2>Pin terminals</h2>
       <p>Keep up to six folders above your tabs. One click goes to the terminal that is open there, or starts one.</p>
-      <p>Pin the folder you are in with <kbd>Ctrl+Shift+I</kbd>, and give it a letter or an icon.</p>
+      <p>Pin the folder you are in, or the agent that runs there, with <kbd>Ctrl+Shift+I</kbd>. Give it a letter or an icon.</p>
     </div>
     <div class="film">
         <video src="films/pins.mp4" poster="films/pins.jpg" width="1280" height="760" muted loop playsinline preload="none" aria-label="Three folders are pinned, clicked one after the other, and one gets to choose an icon"></video>
@@ -271,12 +271,13 @@ ffs remote remove &lt;device&gt;</code></pre>
         </article>
         <article id="git-docs">
           <h3>Git</h3>
-          <p>Click the branch at the top right, or press <kbd>Ctrl+Shift+G</kbd>. Commit opens a small dialog with the message and the files, and can push in the same step. Change branch lists all of them, the newest first, to switch to, merge, rename or delete.</p>
+          <p>Click the branch at the top right, or press <kbd>Ctrl+Shift+G</kbd>. Commit opens a small dialog with the message and the files, and can push in the same step. Change branch lists all of them, the newest first, to switch to, merge, rename or delete. A new branch and a pull request let you choose the other branch from a list, and the button next to it asks the server for new ones.</p>
           <p>Pull requests use the <a href="https://cli.github.com">GitHub CLI</a> if you have it, otherwise the page for it opens in your browser. The menu also shows the changes and the history next to the shell, stashes, and undoes the last commit.</p>
           <p>ffs runs your own git, with your name and keys. If a remote asks for a password, sign in to it once in the shell.</p>
         </article>
         <article id="agent-docs">
           <h3>Agents</h3>
+          <p>Right-click a tab, a pin or a pane and choose Open with agent. It lists the agents you have installed, goes on with their old sessions, and pins one above your tabs.</p>
           <p>Run <code>ffs agents on</code> once. From their next start, Claude Code, Codex, Gemini CLI and opencode know that this terminal can show files and pages. Ask for the report and it opens next to the conversation, and follows every change.</p>
           <p>For any other agent, add the MCP server <code>ffs mcp</code>. <code>ffs agents off</code> takes it back.</p>
         </article>
@@ -289,7 +290,7 @@ ffs font "Fira Code" 14
 ffs letter-spacing -1        closer letters, for wide fonts
 ffs input-width 60           the input box, in percent
 ffs start-folder ~/code      where new tabs open
-ffs wallpaper contours       or mountains, sunset, bubbles, hexagons
+ffs wallpaper contours       or mountains, sunset, hexagons
 ffs opacity 85
 ffs default-terminal on      programs open in ffs, Windows 11
 ffs settings                 everything there is</code></pre>

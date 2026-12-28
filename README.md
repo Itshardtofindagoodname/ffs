@@ -251,7 +251,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+G | the git menu |
 | Ctrl+Shift+Y, or the arrow next to + | new tab with another shell |
 | Ctrl+Tab, Ctrl+Shift+Tab | next tab, previous tab |
-| Ctrl+Shift+I | pin the folder of this tab, or unpin it |
+| Ctrl+Shift+I | pin this tab or the agent in it, or unpin it |
 | Ctrl+Shift+W | close the pane, preview or tab |
 | Ctrl+Shift+D, Ctrl+Shift+S | split to the right, split down |
 | Ctrl+Shift+J, Ctrl+Shift+Z | next pane, show only this pane (and all again) |
@@ -263,7 +263,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+R | type the command again |
 | Ctrl+Shift+C, Ctrl+Shift+V | copy, paste |
 | Ctrl+V | paste, on Windows |
-| right click | a menu for the tab, the pinned folder or the pane, with copy, paste, close and git |
+| right click | a menu for the tab, the pin or the pane, with copy, paste, close, git and your agents |
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | text size |
 | Shift+PageUp, Shift+PageDown | scroll |
 | Ctrl+click, Ctrl+Shift+click | open a link or file next to the shell, or outside of ffs |
@@ -345,10 +345,14 @@ or Ctrl+Shift+G opens the menu:
 | Commit changes | a dialog with the message, a description and the files to include. It can also add to the last commit |
 | Push, pull, look for new changes | with changes that are not committed, Push opens the dialog first |
 | Change branch, see active branches | a list to search, the newest first. From there a branch can be merged, renamed or deleted |
-| New branch, merge a branch into this one | a merge with conflicts says how many files have one, and can be stopped |
-| Make a pull request | with the [GitHub CLI](https://cli.github.com) if you have it, otherwise the page for it opens in the browser |
+| New branch | from the branch in use, or another one from the list |
+| Merge a branch into this one | a merge with conflicts says how many files have one, and can be stopped |
+| Make a pull request | into a branch from the list, with the [GitHub CLI](https://cli.github.com) if you have it, otherwise the page for it opens in the browser |
 | Show the changes, show the history | next to the shell |
 | Stash, undo the last commit, discard | discarding asks first |
+
+Every list of branches has a button that asks the server for new ones, also F5, so a branch that you made in the
+browser or that somebody else pushed is there without a `git fetch`.
 
 In a folder without git, the menu offers to start a repository. None of this goes through an agent, so a commit or a
 push costs no tokens.
@@ -371,6 +375,11 @@ contain words like `password`, `token` or `secret` are not kept. bash hides the 
 out of the way when the shell suggests commands on its own.
 
 ### AI agents
+
+A right click on a tab, a pin or a pane has "Open with agent", which lists the agents that are installed: Claude Code,
+Codex, Gemini CLI, opencode, GitHub Copilot, Cursor, Aider, Amp, Goose, Qwen Code and more. A click starts one in that
+folder, in a tab of its own. "Go on with an old session" lists what Claude Code, Codex, Gemini CLI, opencode and
+Copilot have saved for the folder, and "Pin an agent or a session" keeps one [above the tabs](#pins).
 
 ![Claude Code in ffs has opened report.pdf next to the conversation](docs/images/agent-pdf.png)
 
@@ -441,13 +450,16 @@ share the left side, C has the right one.
 
 A right click on a tab opens a menu to copy it, pin it, close it or close the others.
 
-#### Pinned folders
+#### Pins
 
 Folders you go to often can stay above the tabs, up to six of them, three in a row. A click goes to the tab of that
 folder, or opens one. Pin the folder of a tab with the pin that appears when the mouse is over it, with Ctrl+Shift+I
 or from the command palette. The Tabs page of the settings shows all six places: click an empty one to choose a
 folder, the x takes a pin away. Click a pin there to show an icon instead of its first letter, or to change its
-folder. A right click on a pinned folder closes its terminal, removes the pin, or both. In `ffs.toml` they are `pins`.
+folder. A right click on a pin closes its terminal, removes the pin, or both. In `ffs.toml` they are `pins`.
+
+An agent can be pinned too, as a new session or an old one. While it runs, pin its tab like any other: the pin goes on
+with that session, also after a restart. Or right-click, choose "Open with agent" and then "Pin an agent or a session".
 
 ### ffs remote, your sessions on a phone or another computer
 
@@ -663,6 +675,7 @@ updates = true
 remote = false           # let paired phones and computers connect
 sign_in = false          # start in the background when you sign in
 pins = []                # up to 6 folders above the tabs, like ["C:/code/ffs", { folder = "C:/code/app", icon = "rocket" }]
+                         # or an agent: { folder = "C:/code/ffs", agent = "opencode", session = "ses_..." }, new without a session
 shell_integration = true
 suggestions = "ghost"    # keycap, off
 cursor_blink = true
@@ -701,7 +714,7 @@ power = true
 [wallpaper]
 image = ""               # a picture, "desktop" (Windows), or painted by ffs in the colors of the theme:
                          # aurora, gradient, haze, waves, ripples, mountains, sunset, stars,
-                         # bubbles, contours, hexagons, grid, dots, rain
+                         # contours, hexagons, grid, dots, rain
 style = "image"          # or "ascii", "ascii-theme"
 transparency = 70
 fit = "fill"             # or "whole"

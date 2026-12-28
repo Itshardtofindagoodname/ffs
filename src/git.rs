@@ -76,7 +76,11 @@ pub enum Do {
         name: String,
         remote: bool,
     },
-    Create(String),
+    /// Without a name to start from it is where the user is.
+    Create {
+        name: String,
+        from: String,
+    },
     Rename(String, String),
     /// Also when its commits are nowhere else.
     Delete(String, bool),
@@ -112,7 +116,12 @@ pub enum Ask {
     Status,
     /// For the dialog, that pushes too or not.
     Commit(bool),
-    Branches(Want),
+    /// After asking the server for new ones, or not.
+    Branches(Want, bool),
+    /// For the dialog of a new branch.
+    NewBranch,
+    /// The branches to choose from once more, after asking the server. For a pull request they are those there.
+    Names(bool),
     /// What a pull request would say.
     Draft,
     Changes,
@@ -123,7 +132,10 @@ pub enum Ask {
 pub enum News {
     Status(Result<Status, String>),
     Commit(bool, Result<Status, String>),
-    Branches(Want, Result<Vec<Branch>, String>),
+    Branches(Want, bool, Result<Vec<Branch>, String>),
+    /// The branch in use, and all to start from.
+    NewBranch(Result<(String, Vec<String>), String>),
+    Names(bool, Result<Vec<String>, String>),
     Draft(Result<Draft, String>),
     Show(Result<PathBuf, String>),
     /// This branch has commits that would be lost.
@@ -135,6 +147,8 @@ pub enum News {
 pub struct Draft {
     pub head: String,
     pub base: String,
+    /// What it can go into.
+    pub bases: Vec<String>,
     pub title: String,
 }
 
@@ -147,7 +161,13 @@ pub fn ask(folder: &Path, ask: Ask) -> News {
     match ask {
         Ask::Status => News::Status(git.status()),
         Ask::Commit(push) => News::Commit(push, git.status()),
-        Ask::Branches(want) => News::Branches(want, git.branches()),
+        Ask::Branches(want, fresh) => {
+            let fetched = if fresh { git.fetch() } else { Ok(()) };
+            News::Branches(want, fresh, fetched.and_then(|()| git.branches()))
+        }
+        // Without a branch the commit itself is checked out.
+        Ask::NewBranch => News::NewBranch(git.names(false).map(|all| (git.current().unwrap_or_default(), all))),
+        Ask::Names(there) => News::Names(there, git.fetch().and_then(|()| git.names(there))),
         Ask::Draft => News::Draft(git.draft()),
         Ask::Changes => News::Show(git.changes().and_then(|text| page("changes.diff", &text))),
         Ask::History => News::Show(git.history().and_then(|text| page("history.txt", &text))),
@@ -239,6 +259,29 @@ impl Git<'_> {
             "--format=%(refname)%00%(HEAD)%00%(committerdate:relative)%00%(upstream:track,nobracket)%00%(symref)";
         let list = self.git(&["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"])?;
         Ok(parse_branches(&list))
+    }
+
+    fn fetch(&self) -> Result<(), String> {
+        self.far(&["fetch", "--all"]).map(drop)
+    }
+
+    /// The names of all branches, the newest first and those here before those on the server.
+    /// Or only what the server calls its own.
+    fn names(&self, there: bool) -> Result<Vec<String>, String> {
+        let format = "--format=%(refname)%00%(symref)";
+        let list = self.git(&["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"])?;
+        // Those with a second name, like origin/HEAD, are only that.
+        let names = || list.lines().filter_map(|line| line.strip_suffix('\0'));
+        if there {
+            let (server, head) = (format!("refs/remotes/{}/", self.remote()?), self.current()?);
+            return Ok(names()
+                .filter_map(|n| n.strip_prefix(&server))
+                .filter(|n| *n != head)
+                .map(Into::into)
+                .collect());
+        }
+        let of = |kind: &'static str| names().filter_map(move |name| name.strip_prefix(kind));
+        Ok(of("refs/heads/").chain(of("refs/remotes/")).map(Into::into).collect())
     }
 
     fn current(&self) -> Result<String, String> {
@@ -350,13 +393,19 @@ impl Git<'_> {
                 Ok(if said.contains("Already up to date") { "Nothing new to pull." } else { "Pulled." }.into())
             }
             Do::Fetch => {
-                self.far(&["fetch", "--all"]).map(done("Fetched. The git menu says if there is something new.".into()))
+                self.fetch()?;
+                Ok("Fetched. The git menu says if there is something new.".into())
             }
             Do::Switch { name, remote: false } => self.git(&["switch", name]).map(done(format!("Now on {name}."))),
             Do::Switch { name, remote: true } => {
                 self.git(&["switch", "--track", name]).map(done(format!("Now on a branch that follows {name}.")))
             }
-            Do::Create(name) => self.git(&["switch", "-c", name]).map(done(format!("Now on the new branch {name}."))),
+            Do::Create { name, from } => {
+                // It must not push to the branch that it starts from.
+                let start = ["switch", "--no-track", "-c", name, from];
+                let args = if from.is_empty() { &["switch", "-c", name][..] } else { &start };
+                self.git(args).map(done(format!("Now on the new branch {name}.")))
+            }
             Do::Rename(old, new) => {
                 self.git(&["branch", "-m", old, new]).map(done(format!("{old} is now called {new}.")))
             }
@@ -408,7 +457,11 @@ impl Git<'_> {
             return Err(format!("A pull request goes from another branch into {base}. Make a new branch first."));
         }
         let title = self.git(&["log", "-1", "--format=%s"])?.trim().to_owned();
-        Ok(Draft { head, base, title })
+        let mut bases = self.names(true)?;
+        if !bases.contains(&base) {
+            bases.insert(0, base.clone());
+        }
+        Ok(Draft { head, base, bases, title })
     }
 
     fn request(&self, title: &str, about: &str, base: &str) -> Result<String, String> {
@@ -688,7 +741,7 @@ mod tests {
         let repo = Repo::new("branches");
         repo.write("a", "1\n");
         repo.commit("first", &["a"]).unwrap();
-        repo.git().run(&Do::Create("work/one".into())).unwrap();
+        repo.git().run(&Do::Create { name: "work/one".into(), from: String::new() }).unwrap();
         repo.write("a", "theirs\n");
         repo.commit("theirs", &["a"]).unwrap();
         repo.git().run(&Do::Switch { name: "main".into(), remote: false }).unwrap();
@@ -761,8 +814,9 @@ mod tests {
         assert_eq!((status.upstream.as_deref(), status.ahead, status.behind), (Some("origin/main"), 1, 1));
         assert_eq!(one.git().run(&Do::Pull).unwrap(), "Pulled.");
         assert_eq!(one.git().run(&Do::Pull).unwrap(), "Nothing new to pull.");
-        one.git().run(&Do::Create("feature".into())).unwrap();
+        one.git().run(&Do::Create { name: "feature".into(), from: String::new() }).unwrap();
         let draft = one.git().draft().unwrap();
+        assert_eq!(draft.bases, ["main"]);
         assert_eq!((draft.head.as_str(), draft.base.as_str()), ("feature", "main"));
         one.git().run(&Do::Push).unwrap();
         two.sh(&["fetch", "-q"]);
@@ -771,6 +825,19 @@ mod tests {
         assert_eq!((there.name.as_str(), there.remote), ("origin/feature", true));
         two.git().run(&Do::Switch { name: there.name.clone(), remote: true }).unwrap();
         assert_eq!(two.git().current().unwrap(), "feature");
+
+        // A branch that somebody else made shows up after asking the server.
+        two.git().run(&Do::Create { name: "theirs".into(), from: "origin/main".into() }).unwrap();
+        assert!(two.git().git(&["rev-parse", "--abbrev-ref", "@{upstream}"]).is_err());
+        assert_eq!(two.sh(&["rev-parse", "HEAD"]), two.sh(&["rev-parse", "origin/main"]));
+        two.git().run(&Do::Push).unwrap();
+        assert!(!one.git().names(true).unwrap().contains(&"theirs".to_owned()));
+        let News::Names(true, Ok(mut names)) = ask(&one.0, Ask::Names(true)) else { panic!("no names") };
+        names.sort();
+        assert_eq!(names, ["main", "theirs"], "without the one in use");
+        let News::NewBranch(Ok((here, names))) = ask(&one.0, Ask::NewBranch) else { panic!("no names") };
+        assert_eq!((here.as_str(), names.len()), ("feature", 5));
+        assert!(names[..2].contains(&"main".to_owned()) && names.contains(&"origin/theirs".to_owned()));
     }
 
     #[test]

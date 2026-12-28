@@ -6,9 +6,9 @@ use crate::fx::hash;
 use crate::theme::{Rgb, Theme};
 
 #[rustfmt::skip]
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 13] = [
     "aurora", "gradient", "haze", "waves", "ripples", "mountains", "sunset",
-    "stars", "bubbles", "contours", "hexagons", "grid", "dots", "rain",
+    "stars", "contours", "hexagons", "grid", "dots", "rain",
 ];
 const SIZE: (u32, u32) = (1600, 1000);
 
@@ -113,19 +113,6 @@ pub fn paint(name: &str, theme: &Theme) -> Option<RgbaImage> {
             let warm = ((y - 0.25) * 2.2).clamp(0.0, 1.0);
             let sky = bell(y - 0.72, 0.4) * 0.35;
             blend(&[(yellow, sun * (1.0 - warm)), (pink, sun * warm + sky), (blue, bell(far, 0.6) * 0.12)])
-        }),
-        "bubbles" => Box::new(move |x, y| {
-            let tile = 0.2;
-            let mut lights = vec![(accent, 0.03)];
-            for (dx, dy) in (0..9).map(|i| ((i % 3 - 1) as f32, (i / 3 - 1) as f32)) {
-                let (column, row) = ((x / tile).floor() + dx, (y / tile).floor() + dy);
-                let (a, b, c) = (hash(column, row), hash(row + 5.0, column), hash(column + 9.0, row + 2.0));
-                let size = 0.03 + 0.09 * c;
-                let far = (x - (column + a) * tile).hypot(y - (row + b) * tile);
-                let inside = if far < size { 0.1 + 0.16 * (far / size).powi(3) } else { 0.0 };
-                lights.push(([accent, blue, pink, cyan][(a * 3.99) as usize], inside + bell(far - size, 0.002) * 0.3));
-            }
-            blend(&lights)
         }),
         "hexagons" => Box::new(move |x, y| {
             let (w, h) = (0.075, 0.075 * 3.0_f32.sqrt());

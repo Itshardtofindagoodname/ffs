@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::agents;
 use crate::command::Keys;
 use crate::complete::Suggestions;
 use crate::cursor::Cursor;
@@ -111,35 +112,63 @@ impl Tabs {
 pub const PINS: usize = 6;
 
 /// In the file it is the folder alone, or `{ folder = "~/code", icon = "rocket" }`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+/// With `agent = "opencode"` it starts that in the folder, with `session = "..."` an old session of it.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(from = "PinText", into = "PinText")]
 pub struct Pin {
     pub folder: String,
     pub icon: Option<String>,
+    /// Shown instead of the name of the folder.
+    pub name: Option<String>,
+    /// The program of one of `agents::ALL`.
+    pub agent: Option<String>,
+    pub session: Option<String>,
+}
+
+impl Pin {
+    /// What a tab remembers of the pin it belongs to. The look can change.
+    pub fn key(&self) -> String {
+        match &self.agent {
+            Some(agent) => format!("{}\n{agent} {}", self.folder, self.session.as_deref().unwrap_or_default()),
+            None => self.folder.clone(),
+        }
+    }
+
+    /// What to type into its shell.
+    pub fn line(&self) -> Option<String> {
+        Some(agents::by_program(self.agent.as_deref()?)?.line(self.session.as_deref()))
+    }
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum PinText {
     Folder(String),
-    Icon { folder: String, icon: String },
+    Full {
+        folder: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+    },
 }
 
 impl From<PinText> for Pin {
     fn from(text: PinText) -> Self {
         match text {
-            PinText::Folder(folder) => Self { folder, icon: None },
-            PinText::Icon { folder, icon } => Self { folder, icon: Some(icon) },
+            PinText::Folder(folder) => Self { folder, ..Self::default() },
+            PinText::Full { folder, icon, name, agent, session } => Self { folder, icon, name, agent, session },
         }
     }
 }
 
 impl From<Pin> for PinText {
-    fn from(Pin { folder, icon }: Pin) -> Self {
-        match icon {
-            Some(icon) => Self::Icon { folder, icon },
-            None => Self::Folder(folder),
-        }
+    fn from(Pin { folder, icon, name, agent, session }: Pin) -> Self {
+        Self::Full { folder, icon, name, agent, session }
     }
 }
 
@@ -318,6 +347,20 @@ impl Config {
             let names = crate::ui::PIN_ICONS.map(|i| i.0).join(", ");
             return Err(format!("ffs.toml: there is no icon \"{icon}\" for a pin. Choose one of: {names}"));
         }
+        for pin in &config.pins {
+            if let Some(agent) = pin.agent.as_ref().filter(|agent| agents::by_program(agent).is_none()) {
+                let names = agents::ALL.map(|a| a.program).join(", ");
+                return Err(format!("ffs.toml: there is no agent \"{agent}\" for a pin. Choose one of: {names}"));
+            }
+            // It becomes part of a command.
+            if let Some(session) = pin.session.as_ref().filter(|session| !agents::is_session(session)) {
+                return Err(format!("ffs.toml: \"{session}\" cannot be the session of a pin"));
+            }
+        }
+        // This backdrop was there until 4.0.
+        if config.wallpaper.image == "bubbles" {
+            config.wallpaper.image.clear();
+        }
         let moves = &config.animations;
         for (name, style, allowed) in [
             ("typing", moves.typing, fx::TYPING),
@@ -365,7 +408,6 @@ impl Config {
     }
 
     pub fn theme(&self) -> &'static Theme {
-        // The pack may have been removed since.
         // The pack may have been removed since.
         Theme::find(&self.theme).unwrap_or(&THEMES[0])
     }
@@ -423,6 +465,11 @@ mod tests {
     }
 
     #[test]
+    fn a_backdrop_that_is_gone_is_no_mistake() {
+        assert_eq!(Config::parse("[wallpaper]\nimage = \"bubbles\"").unwrap(), Config::default());
+    }
+
+    #[test]
     fn mistakes_are_reported() {
         for (text, want) in [
             ("theme = \"nope\"", "no theme named"),
@@ -433,6 +480,8 @@ mod tests {
             ("opacity = 5", "opacity"),
             ("pins = [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\"]", "room for 6"),
             ("pins = [{ folder = \"a\", icon = \"nope\" }]", "no icon"),
+            ("pins = [{ folder = \"a\", agent = \"rm\" }]", "no agent"),
+            ("pins = [{ folder = \"a\", agent = \"claude\", session = \"x; rm\" }]", "cannot be the session"),
             ("[animations]\ntyping = \"wipe\"", "animations.typing must be one of glitch, blink"),
             ("[animations]\ntyping = \"nope\"", "line 2"),
             ("[wallpaper]\nstyle = \"ascii-art\"", "line 2"),

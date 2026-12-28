@@ -30,6 +30,8 @@ pub enum Command {
     Link(usize),
     /// One of the branches that the palette lists.
     Branch(usize),
+    /// One of the agents or their sessions that the palette lists.
+    Agent(usize),
     /// One of the sessions of another computer that the palette lists.
     Join(usize),
     MovePreview,

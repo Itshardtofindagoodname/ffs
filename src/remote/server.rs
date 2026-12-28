@@ -369,7 +369,8 @@ fn sessions(remote: &Remote, files: bool) -> Result<Value, String> {
         "name": crate::platform::computer_name(),
         "home": dirs::home_dir().as_deref().map(show),
         "pins": config.pins.iter().map(|pin| {
-            json!({ "folder": pin.folder, "icon": pin.icon.as_deref().and_then(crate::ui::pin_icon) })
+            let icon = pin.icon.as_deref().and_then(crate::ui::pin_icon);
+            json!({ "folder": pin.folder, "icon": icon, "name": crate::app::pin_name(pin), "key": pin.key() })
         }).collect::<Vec<_>>(),
         "sessions": all.collect::<Vec<_>>(),
         "files": files,
@@ -383,7 +384,7 @@ fn open(remote: &Remote, body: &[u8]) -> Result<Value, String> {
         return Err(format!("There is no folder {}", folder.display()));
     }
     let (reply, answer) = sync_channel(1);
-    (remote.ask)(Ask::Open(folder, reply));
+    (remote.ask)(Ask::Open(folder, asked["pin"].as_str().map(str::to_owned), reply));
     let id = answer.recv_timeout(ANSWER).map_err(|_| "ffs does not answer.")??;
     Ok(json!({ "id": id }))
 }

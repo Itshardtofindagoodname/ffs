@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::agents::{Agent, Place};
 use crate::config::PINS;
 use crate::font::UiFont::{Medium, SemiBold};
 use crate::fx::ease_out;
@@ -24,6 +25,11 @@ pub enum Act {
     PinTab(usize),
     OpenPin(usize),
     LookOfPin(usize),
+    /// The menu of agents, to start one here.
+    Agents(Place),
+    Agent(&'static Agent, Place),
+    /// The list of their sessions, to pin one or to go on with it.
+    Sessions(Place, bool),
     Unpin(usize),
     /// Closes the terminal of a pin, and takes the pin away.
     DropPin(usize),
@@ -97,8 +103,10 @@ pub struct Clicked {
     /// How many tabs would be closed with "Close the other tabs".
     pub others: usize,
     pub pinned: bool,
-    /// It says its folder, so it can be pinned.
-    pub has_folder: bool,
+    /// Where it is. Without one it cannot be pinned.
+    pub place: Option<Place>,
+    /// The agent that runs in it.
+    pub agent: Option<&'static Agent>,
     pub has_shell: bool,
     pub pins: usize,
 }
@@ -107,20 +115,31 @@ const ROW: f32 = 32.0;
 const APART: f32 = 9.0;
 const TITLE: f32 = 50.0;
 
+fn open_with(place: Option<Place>) -> Entry {
+    let possible = place.is_some();
+    let place = place.unwrap_or(Place { folder: PathBuf::new(), shell: None });
+    Entry::new(icon::ROBOT, "Open with agent...", Act::Agents(place)).only_if(possible)
+}
+
 impl Menu {
     fn new(at: (f32, f32), entries: Vec<Entry>) -> Self {
         let (title, about) = Default::default();
         Self { at, title, about, entries, selected: None, first: 0, shown: 1, repo: None }
     }
 
-    pub fn of_tab(at: (f32, f32), clicked: &Clicked) -> Self {
+    pub fn of_tab(at: (f32, f32), clicked: Clicked) -> Self {
         let i = clicked.tab;
-        let pin = if clicked.pinned { "Remove the pin" } else { "Pin this terminal" };
-        let can_pin = clicked.pinned || clicked.has_folder && clicked.pins < PINS;
+        let pin = match clicked.agent {
+            _ if clicked.pinned => "Remove the pin".into(),
+            Some(agent) => format!("Pin this {} session", agent.name),
+            None => "Pin this terminal".into(),
+        };
+        let can_pin = clicked.pinned || clicked.place.is_some() && clicked.pins < PINS;
         Self::new(
             at,
             vec![
                 Entry::new(icon::ADD, "New terminal in this folder", Act::CopyTab(i)).only_if(clicked.has_shell),
+                open_with(clicked.place),
                 Entry::new(if clicked.pinned { icon::UNPIN } else { icon::PIN }, pin, Act::PinTab(i)).only_if(can_pin),
                 Entry::new(icon::CLOSE, "Close the other tabs", Act::CloseOthers(i))
                     .only_if(clicked.others > 0)
@@ -131,10 +150,11 @@ impl Menu {
     }
 
     /// `tab` is the terminal of the pin, if it is open.
-    pub fn of_pin(at: (f32, f32), pin: usize, tab: Option<usize>) -> Self {
+    pub fn of_pin(at: (f32, f32), pin: usize, tab: Option<usize>, place: Place) -> Self {
         let close = Entry::new(icon::CLOSE, "Close the terminal", Act::CloseTab(tab.unwrap_or(0)));
         let mut entries = vec![
             Entry::new(icon::SHELL, if tab.is_some() { "Go to it" } else { "Open" }, Act::OpenPin(pin)),
+            open_with(Some(place)),
             Entry::new(icon::SETTINGS, "Change its icon or folder", Act::LookOfPin(pin)),
             close.only_if(tab.is_some()).apart(),
             Entry::new(icon::UNPIN, "Remove the pin", Act::Unpin(pin)),
@@ -145,11 +165,27 @@ impl Menu {
         Self::new(at, entries)
     }
 
+    /// The agents that are installed.
+    pub fn of_agents(at: (f32, f32), place: Place, agents: Vec<&'static Agent>, pins: usize) -> Self {
+        let about = match agents.is_empty() {
+            true => "None was found on the PATH".into(),
+            false => place.folder.to_string_lossy().into_owned(),
+        };
+        let any = !agents.is_empty();
+        let start = |agent: &'static Agent| Entry::new(icon::ROBOT, agent.name, Act::Agent(agent, place.clone()));
+        let mut entries: Vec<_> = agents.into_iter().map(start).collect();
+        let old = Entry::new(icon::HISTORY, "Go on with an old session...", Act::Sessions(place.clone(), false));
+        let pin = Entry::new(icon::PIN, "Pin an agent or a session...", Act::Sessions(place.clone(), true));
+        entries.extend([old.only_if(any).apart(), pin.only_if(any && pins < PINS)]);
+        Self { title: "Open with agent".into(), about, ..Self::new(at, entries) }
+    }
+
     /// `chord` says the shortcut of a command.
     pub fn of_pane(
         at: (f32, f32),
         pane: usize,
         (selected, split, branch): (bool, bool, Option<&str>),
+        place: Option<Place>,
         chord: impl Fn(&str) -> String,
     ) -> Self {
         let run = |icon, name: &str, id: &'static str| Entry::new(icon, name, Act::Run(id)).note(chord(id));
@@ -163,6 +199,7 @@ impl Menu {
                 .apart(),
             run(icon::ADD, "New terminal", "new-default-tab").apart(),
             run(icon::ADD, "New terminal in this folder", "new-tab"),
+            open_with(place),
             run(icon::SPLIT, "Split to the right", "split"),
             run(icon::SPLIT, "Split down", "split-down"),
         ];
@@ -369,17 +406,18 @@ mod tests {
 
     #[test]
     fn keys_skip_what_is_not_possible() {
-        let mut menu = Menu::of_pin((0.0, 0.0), 0, None);
+        let place = Place { folder: "x".into(), shell: None };
+        let mut menu = Menu::of_pin((0.0, 0.0), 0, None, place.clone());
         menu.shown = 9;
         let mut seen = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..5 {
             menu.select(true);
             seen.push(menu.act(menu.selected.unwrap()).unwrap());
         }
-        assert_eq!(seen, [Act::OpenPin(0), Act::LookOfPin(0), Act::Unpin(0), Act::OpenPin(0)]);
-        assert!(menu.act(2).is_none(), "there is no terminal to close");
+        assert_eq!(seen, [Act::OpenPin(0), Act::Agents(place), Act::LookOfPin(0), Act::Unpin(0), Act::OpenPin(0)]);
+        assert!(menu.act(3).is_none(), "there is no terminal to close");
         menu.select(false);
-        assert_eq!(menu.selected, Some(3));
+        assert_eq!(menu.selected, Some(4));
     }
 
     #[test]

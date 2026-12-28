@@ -225,9 +225,13 @@ pub fn write_shell(text: &str, shell: Option<&Shell>) -> Result<String, String> 
 }
 
 pub fn write_pins(text: &str, pins: &[Pin]) -> Result<String, String> {
-    let value = |pin: &Pin| match &pin.icon {
-        Some(icon) => Value::from_iter([("folder", pin.folder.as_str()), ("icon", icon)]),
-        None => Value::from(pin.folder.as_str()),
+    let value = |pin: &Pin| {
+        let more = [("icon", &pin.icon), ("name", &pin.name), ("agent", &pin.agent), ("session", &pin.session)];
+        let more: Vec<_> = more.into_iter().filter_map(|(key, value)| Some((key, value.as_deref()?))).collect();
+        match more.is_empty() {
+            true => Value::from(pin.folder.as_str()),
+            false => Value::from_iter([("folder", pin.folder.as_str())].into_iter().chain(more)),
+        }
     };
     edit(text, &["pins"], Value::from_iter(pins.iter().map(value)))
 }
@@ -513,10 +517,7 @@ impl Panel {
                 let mut pins = vec![Row::Pins(config.pins.clone())];
                 pins.extend(self.pin.and_then(|k| Some(Row::PinLook(k, config.pins.get(k)?.clone()))));
                 let place = section("Layout", named(&["tabs", "sidebar", "tab-style"]));
-                place
-                    .chain(section("Pinned folders", pins))
-                    .chain(section("Names", named(&["tab-label", "tab-width"])))
-                    .collect()
+                place.chain(section("Pins", pins)).chain(section("Names", named(&["tab-label", "tab-width"]))).collect()
             }
             3 => {
                 let ours = crate::font::ours().map(|f| {
@@ -921,7 +922,7 @@ impl Panel {
                 frame.label("Pin a folder", (at + u(20.0), mid), Medium, 12.0 * s, color, f32::MAX);
                 continue;
             };
-            let (name, color) = (pin_name(&pin.folder), pin_color(k, pin, theme));
+            let (name, color) = (pin_name(pin), pin_color(k, pin, theme));
             let open = if self.pin == Some(k) { 0.05 } else { 0.0 };
             frame.veil(tile, 12.0 * s, theme.fg, 0.045 + 0.03 * over + open);
             if chosen {
@@ -957,7 +958,7 @@ impl Panel {
         let u = |v: f32| (v * s).round();
         let y = y + u(10.0);
         frame.veil([left, y, right - left, h - u(10.0)], 12.0 * s, theme.fg, 0.04);
-        let name = pin_name(&pin.folder);
+        let name = pin_name(pin);
         let chosen = |at: usize| self.focused && self.selected == i && self.column.min(PIN_ICONS.len() + 1) == at;
 
         let other = PIN_ICONS.len() + 1;
@@ -1569,8 +1570,18 @@ mod tests {
 
     #[test]
     fn pins_are_saved() {
-        let pin = |folder: &str, icon: Option<&str>| Pin { folder: folder.into(), icon: icon.map(Into::into) };
-        let pins = [pin(r"D:\code\ffs", None), pin("/home/a b", Some("rocket"))];
+        let pin = |folder: &str, icon: Option<&str>| Pin {
+            folder: folder.into(),
+            icon: icon.map(Into::into),
+            ..Pin::default()
+        };
+        let agent = Pin {
+            name: Some("Fix \"it\"".into()),
+            agent: Some("opencode".into()),
+            session: Some("ses_1".into()),
+            ..pin("/home/a b", None)
+        };
+        let pins = [pin(r"D:\code\ffs", None), pin("/home/a b", Some("rocket")), agent];
         let text = write_pins("# mine\nremote = true\n[font]\nsize = 12.0\n", &pins).unwrap();
         let config = Config::parse(&text).unwrap();
         assert!(text.starts_with("# mine") && config.remote && config.pins == pins, "{text}");

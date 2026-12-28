@@ -69,6 +69,8 @@ pub mod icon {
     pub const STASH: char = '\u{f003c}';
     pub const UNDO: char = '\u{f054c}';
     pub const DELETE: char = '\u{f01b4}';
+    pub const REFRESH: char = '\u{f0450}';
+    pub const ROBOT: char = '\u{f06a9}';
     /// Of the logo, see `font`.
     pub const SMILE: char = '\u{f8fe}';
     pub const OS: char = if cfg!(windows) {
@@ -123,6 +125,8 @@ pub enum Action {
     /// An entry of the open menu.
     Menu(usize),
     Form(crate::form::Part),
+    /// Asks the server for new branches, for the open list.
+    Refresh,
 }
 
 /// In the preview.
@@ -237,6 +241,8 @@ pub struct Palette {
     pub query: String,
     pub selected: usize,
     pub entries: Vec<(char, String, String)>,
+    /// Whether the server is being asked for more, if it can be.
+    pub refresh: Option<bool>,
 }
 
 pub struct View {
@@ -1181,7 +1187,15 @@ fn draw_palette(
 
     let mid = y + u(QUERY / 2.0);
     frame.icon(icon::SEARCH, x + u(28.0), mid, 19.0 * s, ui.muted);
-    let (text_x, room) = (x + u(48.0), w - u(110.0));
+    let mut right = keycaps(frame, "Esc", (x + w - u(16.0), mid), (theme, ui, s));
+    if let Some(working) = palette.refresh {
+        let rect = [right - u(38.0), mid - u(15.0), u(30.0), u(30.0)];
+        frame.veil(rect, 8.0 * s, theme.fg, 0.06);
+        frame.icon(icon::REFRESH, rect[0] + u(15.0), mid, 17.0 * s, if working { ui.line } else { theme.fg });
+        hits.push((rect, Action::Refresh));
+        right = rect[0];
+    }
+    let (text_x, room) = (x + u(48.0), right - x - u(58.0));
     let end = if palette.query.is_empty() {
         frame.label(palette.hint, (text_x, mid), Medium, 16.0 * s, ui.muted, room);
         text_x - 1.0
@@ -1189,7 +1203,6 @@ fn draw_palette(
         frame.label(&palette.query, (text_x, mid), Medium, 16.0 * s, theme.fg, room)
     };
     frame.fill([end + 1.0, mid - u(10.0), (1.5 * s).round(), u(20.0)], 0.0, theme.accent);
-    keycaps(frame, "Esc", (x + w - u(16.0), mid), (theme, ui, s));
     frame.veil([x, y + u(QUERY) - 1.0, w, 1.0], 0.0, theme.fg, 0.08);
 
     let top = y + u(QUERY) + u(8.0);
