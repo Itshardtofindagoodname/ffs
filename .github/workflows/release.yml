@@ -26,6 +26,16 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  # Next to the build and not before it, so Windows is out minutes earlier.
+  windows-checks:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
   windows:
     needs: version
     runs-on: windows-latest
@@ -35,8 +45,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
       - run: cargo build --release --locked
       - shell: pwsh
         run: |
@@ -61,7 +69,8 @@ jobs:
 
   publish-windows:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: windows
+    # Only what is of Windows. Never add another system here.
+    needs: [windows, windows-checks]
     uses: ./.github/workflows/publish.yml
     with:
       system: Windows
