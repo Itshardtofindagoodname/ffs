@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use image::{DynamicImage, GenericImageView, Rgba, RgbaImage, imageops::FilterType};
 use serde::{Deserialize, Serialize};
@@ -40,11 +40,13 @@ pub fn load(wallpaper: &Wallpaper, theme: &Theme) -> Result<RgbaImage, String> {
     if let Some(picture) = crate::backdrop::paint(&wallpaper.image, theme) {
         return Ok(finish(DynamicImage::from(picture), wallpaper, theme));
     }
-    let path = path(&wallpaper.image)?;
+    Ok(finish(read(&path(&wallpaper.image)?)?, wallpaper, theme))
+}
+
+pub fn read(path: &Path) -> Result<DynamicImage, String> {
     let problem = |e: &dyn std::fmt::Display| format!("Wallpaper {}: {e}", path.display());
-    let reader = image::ImageReader::open(&path).and_then(|r| r.with_guessed_format()).map_err(|e| problem(&e))?;
-    let picture = reader.decode().map_err(|e| problem(&e))?;
-    Ok(finish(picture, wallpaper, theme))
+    let reader = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| problem(&e))?;
+    reader.decode().map_err(|e| problem(&e))
 }
 
 /// The file behind a name in the settings.

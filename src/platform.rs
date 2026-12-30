@@ -74,6 +74,110 @@ pub fn desktop_picture() -> Option<std::path::PathBuf> {
     None
 }
 
+/// The window that Wallpaper Engine, Lively and others put behind the icons of the desktop.
+#[cfg(windows)]
+fn live_window() -> Option<windows_sys::Win32::Foundation::HWND> {
+    use std::ptr::null;
+
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetClassNameW, IsWindowVisible};
+    use windows_sys::core::w;
+
+    let all = |parent: HWND, class: *const u16| {
+        // SAFETY: windows that are gone are allowed, and the names end with a zero.
+        let next = move |after: HWND| unsafe { FindWindowExW(parent, after, class, null()) };
+        std::iter::successors(Some(next(std::ptr::null_mut())), move |&w| Some(next(w))).take_while(|w| !w.is_null())
+    };
+    let is = |window: HWND, class: &str| {
+        let mut name = [0u16; 32];
+        // SAFETY: the length is the one of the array.
+        let long = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+        String::from_utf16_lossy(&name[..long.max(0) as usize]) == class
+    };
+    // The icons are in a window of their own.
+    let live = |window: &HWND| unsafe { IsWindowVisible(*window) } != 0 && !is(*window, "SHELLDLL_DefView");
+    let holds = |window: HWND| all(window, null()).any(|inside| live(&inside));
+    // Since Windows 11 24H2 it is inside of Progman, before that next to it.
+    let inside = |desktop: HWND| all(desktop, null()).filter(live).find(|&w| !is(w, "WorkerW") || holds(w));
+    let desktops = |class| all(std::ptr::null_mut(), class);
+    desktops(w!("Progman")).find_map(inside).or_else(|| desktops(w!("WorkerW")).filter(live).find(|&w| holds(w)))
+}
+
+/// What a live wallpaper shows right now on the main screen. None if there is none.
+#[cfg(windows)]
+pub fn live_desktop() -> Option<image::RgbaImage> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, SelectObject,
+    };
+    use windows_sys::Win32::Storage::Xps::PrintWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, GetWindowRect, PW_RENDERFULLCONTENT, SM_CXSCREEN, SM_CYSCREEN,
+    };
+
+    let window = live_window()?;
+    let mut area = RECT::default();
+    // SAFETY: the pixels are read before the picture they belong to is deleted, and there are w * h * 4 bytes of them.
+    unsafe {
+        if GetWindowRect(window, &mut area) == 0 {
+            return None;
+        }
+        let (w, h) = (area.right - area.left, area.bottom - area.top);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let about = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            // The first line on top.
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        };
+        let about = BITMAPINFO { bmiHeader: about, ..Default::default() };
+        let (none, mut pixels) = (std::ptr::null_mut(), std::ptr::null_mut());
+        let screen = CreateCompatibleDC(none);
+        let bitmap = CreateDIBSection(screen, &about, DIB_RGB_COLORS, &mut pixels, none, 0);
+        let mut picture = None;
+        if !bitmap.is_null() {
+            let before = SelectObject(screen, bitmap);
+            if PrintWindow(window, screen, PW_RENDERFULLCONTENT) != 0 {
+                let pixels = std::slice::from_raw_parts(pixels.cast::<u8>(), w as usize * h as usize * 4);
+                // The window can go over all screens. The main one starts at 0, 0.
+                let main = (-area.left, -area.top, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+                picture = cut(pixels, (w, h), main);
+            }
+            SelectObject(screen, before);
+            DeleteObject(bitmap);
+        }
+        DeleteDC(screen);
+        picture
+    }
+}
+
+#[cfg(not(windows))]
+pub fn live_desktop() -> Option<image::RgbaImage> {
+    None
+}
+
+/// A part of a picture that Windows made, which has blue first and nothing in alpha.
+#[cfg(windows)]
+fn cut(pixels: &[u8], (w, h): (i32, i32), (x, y, wide, tall): (i32, i32, i32, i32)) -> Option<image::RgbaImage> {
+    let (left, top, right, bottom) = (x.max(0), y.max(0), (x + wide).min(w), (y + tall).min(h));
+    if left >= right || top >= bottom {
+        return None;
+    }
+    let mut part = Vec::with_capacity(((right - left) * (bottom - top) * 4) as usize);
+    for line in pixels.chunks_exact(w as usize * 4).take(bottom as usize).skip(top as usize) {
+        let line = &line[left as usize * 4..right as usize * 4];
+        part.extend(line.as_chunks::<4>().0.iter().flat_map(|&[b, g, r, _]| [r, g, b, 255]));
+    }
+    image::RgbaImage::from_raw((right - left) as u32, (bottom - top) as u32, part)
+}
+
 pub fn reduced_motion() -> bool {
     #[cfg(windows)]
     unsafe {
@@ -397,6 +501,15 @@ mod tests {
     fn env_has_path() {
         let env = super::current_env();
         assert!(env.iter().any(|(k, v)| k.eq_ignore_ascii_case("path") && v.contains('\\')));
+    }
+
+    #[test]
+    fn only_the_main_screen_is_cut_out() {
+        // Two screens of 2x1 next to each other, the main one on the right.
+        let pixels: Vec<u8> = (0..4).flat_map(|i| [i, 10, 20, 0]).collect();
+        let main = super::cut(&pixels, (4, 1), (2, 0, 2, 1)).unwrap();
+        assert_eq!((main.dimensions(), main.into_raw()), ((2, 1), vec![20, 10, 2, 255, 20, 10, 3, 255]));
+        assert!(super::cut(&pixels, (4, 1), (4, 0, 2, 1)).is_none());
     }
 
     #[test]

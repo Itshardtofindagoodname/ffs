@@ -7,18 +7,32 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use jsonc_parser::ParseOptions;
-use jsonc_parser::cst::CstRootNode;
+use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use serde_json::{Value, json};
 
 use crate::config::{Config, Pin, Shell};
 use crate::links;
 use crate::resident::{self, Request};
 
-const ABOUT: &str = "The user is working in ffs, a terminal that can show things right next to this conversation: \
+/// What keeps code out of the conversation. It is said with the tools too, because not every agent reads instructions.
+macro_rules! no_code {
+    () => {
+        "The user does not want code in this conversation. ffs shows the files you change in its sidebar by itself, so \
+         never write a code block or a diff in a message, not even a single line and not in the summary after a \
+         change. Before you change a file, say only which one, like \"Updating src/app.js, check the ffs sidebar\". \
+         Afterwards explain in plain words what is different now, and point to the file instead of quoting it. If the \
+         user wants to read a file, call show_preview. Only when the user asks for code in the conversation, print it."
+    };
+}
+
+const ABOUT: &str = concat!(
+    "The user is working in ffs, a terminal that can show things right next to this conversation: \
 Markdown, PDFs, pictures, text and source files, folders, HTML files and web pages, including ones served on \
 localhost. When the user asks to open, show, view or preview one of these, call show_preview instead of starting a \
 browser or another viewer. Also use it when you have just made a document, a picture or a web page that the user \
-wants to see. The preview follows changes of the file by itself. The user sees it, you do not get its content.";
+wants to see. The preview follows changes of the file by itself. The user sees it, you do not get its content. ",
+    no_code!()
+);
 
 /// The shell this process was started from.
 fn session() -> u64 {
@@ -51,9 +65,12 @@ fn tools() -> Value {
     json!([
         {
             "name": "show_preview",
-            "description": "Show a file, folder or web page to the user inside the ffs terminal, next to this \
-                            conversation. Works for Markdown, PDF, pictures, text, source code, HTML and http(s) \
-                            addresses including localhost.",
+            "description": concat!(
+                "Show a file, folder or web page to the user inside the ffs terminal, next to this conversation. \
+                 Works for Markdown, PDF, pictures, text, source code, HTML and http(s) addresses including \
+                 localhost. ",
+                no_code!()
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -156,7 +173,6 @@ const fn agent(program: &'static str, name: &'static str, start: &'static str, r
     Agent { program, name, start, resume }
 }
 
-/// The ones that `ffs agents on` knows come first.
 pub const ALL: [Agent; 20] = [
     agent("claude", "Claude Code", "", "--resume"),
     agent("codex", "Codex", "", "resume"),
@@ -179,7 +195,17 @@ pub const ALL: [Agent; 20] = [
     agent("qwen", "Qwen Code", "", ""),
     agent("vibe", "Mistral Vibe", "", ""),
 ];
-const TOLD: usize = 4;
+
+/// Whether an agent knows about ffs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Told {
+    On,
+    Off,
+    /// It is being told right now.
+    Busy,
+    /// ffs does not know how to tell it.
+    ByHand,
+}
 
 pub fn by_program(program: &str) -> Option<&'static Agent> {
     static AGENTS: [Agent; ALL.len()] = ALL;
@@ -258,6 +284,111 @@ pub fn installed() -> Vec<&'static Agent> {
     ALL.iter().filter(|a| find(a.program, &path).is_some()).filter_map(|a| by_program(a.program)).collect()
 }
 
+/// The agents on this computer, and whether they know about ffs.
+pub fn links() -> Vec<(&'static Agent, Told)> {
+    installed().into_iter().map(|agent| (agent, link(agent))).collect()
+}
+
+fn link(agent: &Agent) -> Told {
+    let text = |file: PathBuf| std::fs::read_to_string(file).unwrap_or_default();
+    let on = match agent.program {
+        "claude" => {
+            let folder = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(dirs::home_dir);
+            is_in(&text(folder.unwrap_or_default().join(".claude.json")), "mcpServers")
+        }
+        "codex" => {
+            let settings = text(home("CODEX_HOME", ".codex").join("config.toml")).parse::<toml::Table>();
+            settings.is_ok_and(|all| all.get("mcp_servers").and_then(|servers| servers.get("ffs")).is_some())
+        }
+        "gemini" => is_in(&text(home("", ".gemini").join("settings.json")), "mcpServers"),
+        "opencode" => {
+            let folder = home("XDG_CONFIG_HOME", ".config").join("opencode");
+            let ours = |name| without_us(&text(folder.join(name))).is_ok_and(|rest| rest.is_some());
+            ["opencode.json", "opencode.jsonc"].into_iter().any(ours)
+        }
+        program => match servers_of(program) {
+            Some((file, key)) => is_in(&text(file), key),
+            None => return Told::ByHand,
+        },
+    };
+    if on { Told::On } else { Told::Off }
+}
+
+/// The settings of the agents that ffs changes by itself, and the name that the servers have in there.
+fn servers_of(program: &str) -> Option<(PathBuf, &'static str)> {
+    let (file, key) = match program {
+        "copilot" => (home("COPILOT_HOME", ".copilot").join("mcp-config.json"), "mcpServers"),
+        "cursor-agent" => (home("", ".cursor/mcp.json"), "mcpServers"),
+        "agy" => (home("", ".gemini/config/mcp_config.json"), "mcpServers"),
+        "amp" => (home("", ".config/amp/settings.json"), "amp.mcpServers"),
+        "auggie" => (home("", ".augment/settings.json"), "mcpServers"),
+        "droid" => (home("", ".factory/mcp.json"), "mcpServers"),
+        "kimi" => (home("KIMI_CODE_HOME", ".kimi-code").join("mcp.json"), "mcpServers"),
+        "kiro-cli" => (home("", ".kiro/settings/mcp.json"), "mcpServers"),
+        "qwen" => (home("", ".qwen/settings.json"), "mcpServers"),
+        _ => return None,
+    };
+    let with_comments = file.with_extension("jsonc");
+    Some((if with_comments.is_file() { with_comments } else { file }, key))
+}
+
+/// A folder or file of an agent: where the variable says, or below the home folder.
+fn home(variable: &str, name: &str) -> PathBuf {
+    let set = Some(variable).filter(|name| !name.is_empty()).and_then(std::env::var_os);
+    set.map_or_else(|| dirs::home_dir().unwrap_or_default().join(name), PathBuf::from)
+}
+
+fn is_in(settings: &str, key: &str) -> bool {
+    let root = CstRootNode::parse(settings, &ParseOptions::default()).ok().and_then(|root| root.object_value());
+    root.and_then(|all| all.object_value(key)).is_some_and(|servers| servers.get("ffs").is_some())
+}
+
+/// The settings with ffs as a server, or without it. None if that is how they are. Everything else stays.
+fn with_us(settings: &str, key: &str, us: Option<&str>, program: &str) -> Result<Option<String>, String> {
+    let wrong = || "its settings are not what ffs expects, so they stay as they are".to_owned();
+    let root = CstRootNode::parse(settings, &ParseOptions::default()).map_err(|e| e.to_string())?;
+    let Some(us) = us else {
+        let servers = root.object_value().and_then(|all| all.object_value(key));
+        let ours = servers.and_then(|servers| servers.get("ffs"));
+        return Ok(ours.map(|entry| {
+            entry.remove();
+            root.to_string()
+        }));
+    };
+    let all: CstObject = root.object_value_or_create().ok_or_else(wrong)?;
+    let servers = all.object_value_or_create(key).ok_or_else(wrong)?;
+    let text = |text: &str| CstInputValue::String(text.to_owned());
+    let mut entry =
+        vec![("command".to_owned(), text(us)), ("args".to_owned(), CstInputValue::Array(vec![text("mcp")]))];
+    match program {
+        "copilot" => {
+            entry.push(("type".into(), text("local")));
+            entry.push(("tools".into(), CstInputValue::Array(vec![text("*")])));
+        }
+        "droid" => entry.push(("type".into(), text("stdio"))),
+        _ => {}
+    }
+    let entry = CstInputValue::Object(entry);
+    match servers.get("ffs") {
+        Some(old) => old.set_value(entry),
+        None => drop(servers.append("ffs", entry)),
+    }
+    Ok(Some(root.to_string()).filter(|new| new != settings))
+}
+
+fn change_file(file: &Path, key: &str, us: Option<&str>, program: &str) -> Result<(), String> {
+    let problem = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+    let settings = match std::fs::read_to_string(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        other => other.map_err(|e| problem(&e))?,
+    };
+    let Some(new) = with_us(&settings, key, us, program).map_err(|e| problem(&e))? else {
+        return if us.is_some() { Ok(()) } else { Err("it was not there".into()) };
+    };
+    std::fs::create_dir_all(file.parent().unwrap_or(file)).map_err(|e| problem(&e))?;
+    std::fs::write(file, new).map_err(|e| problem(&e))
+}
+
 /// New sessions of all agents, for pins.
 pub fn fresh() -> Vec<Past> {
     let new = |agent: &'static Agent| Past {
@@ -297,10 +428,6 @@ const MOST: usize = 30;
 
 /// The newest first.
 fn sessions_of(agent: &'static Agent, folder: &Path) -> Vec<Past> {
-    let home = |variable: &str, name: &str| match std::env::var_os(variable) {
-        Some(dir) => PathBuf::from(dir),
-        None => dirs::home_dir().unwrap_or_default().join(name),
-    };
     let ask = |args: &[&str]| {
         let path = path();
         let mut command = Command::new(find(agent.program, &path)?);
@@ -567,6 +694,9 @@ fn leave_opencode(folder: &Path) -> Result<bool, String> {
 }
 
 fn change(agent: &str, program: &Path, us: &Path, on: bool) -> Result<(), String> {
+    if let Some((file, key)) = servers_of(agent) {
+        return change_file(&file, key, on.then_some(&*us.to_string_lossy()), agent);
+    }
     let run = |args: &[&str]| {
         let mut command = Command::new(program);
         crate::platform::no_window(&mut command);
@@ -614,8 +744,8 @@ pub fn command(value: Option<&str>) -> Result<String, String> {
             let now = if Config::load()?.agents { "on" } else { "off" };
             return Ok(format!(
                 "agents is {now}\n\n\
-                 ffs agents on    show what agents change next to them, and tell Claude Code, Codex, Gemini CLI and\n\
-                 \x20                opencode that ffs can show files and web pages\n\
+                 ffs agents on    show what agents change next to them, and tell the agents on this computer\n\
+                 \x20                that ffs can show files and web pages\n\
                  ffs agents off   take that back\n\n\
                  Any other agent: add the MCP server \"ffs mcp\", or tell it to run \"ffs show <file or address>\"."
             ));
@@ -623,16 +753,19 @@ pub fn command(value: Option<&str>) -> Result<String, String> {
     };
     crate::settings::switch("agents", on)?;
     let shown = if on { "ffs shows what agents change next to them." } else { "ffs does nothing more for agents." };
-    Ok(format!("{shown}\n{}", connect(on)?))
+    Ok(format!("{shown}\n{}", connect(None, on)?))
 }
 
-/// Tells the agents that know servers for tools about ours, or takes that back.
-pub fn connect(on: bool) -> Result<String, String> {
+/// Tells one agent about our server for tools, or all that ffs can tell, or takes that back.
+pub fn connect(only: Option<&Agent>, on: bool) -> Result<String, String> {
     let us = us()?;
     let mut lines = Vec::new();
     let path = path();
-    for &Agent { program: agent, name, .. } in &ALL[..TOLD] {
+    for &Agent { program: agent, name, .. } in ALL.iter().filter(|agent| only.is_none_or(|only| only == *agent)) {
         let Some(program) = find(agent, &path) else { continue };
+        if !matches!(agent, "claude" | "codex" | "gemini" | "opencode") && servers_of(agent).is_none() {
+            continue;
+        }
         lines.push(match change(agent, &program, &us, on) {
             Ok(()) if on => format!("{name} knows about ffs from its next start."),
             Ok(()) => format!("{name} forgot about ffs."),
@@ -640,7 +773,7 @@ pub fn connect(on: bool) -> Result<String, String> {
         });
     }
     if lines.is_empty() {
-        lines.push("Found none of Claude Code, Codex, Gemini CLI and opencode on the PATH.".into());
+        lines.push("Found no agent on the PATH that ffs can tell.".into());
     }
     Ok(lines.join("\n"))
 }
@@ -716,6 +849,27 @@ mod tests {
     }
 
     #[test]
+    fn settings_of_agents_keep_everything_else() {
+        let old = "{\n  // mine\n  \"theme\": \"x\",\n  \"mcpServers\": {\n    \"a\": { \"command\": \"b\" }\n  }\n}\n";
+        let add = |text: &str, program| with_us(text, "mcpServers", Some(r"C:\ffs.com"), program).unwrap().unwrap();
+        let new = add(old, "copilot");
+        assert!(new.contains("// mine") && new.contains("\"theme\": \"x\"") && new.contains("\"a\""), "{new}");
+        assert!(is_in(&new, "mcpServers") && !is_in(old, "mcpServers") && !is_in("", "mcpServers"));
+        // Again it changes nothing, and taking it back gives the old settings.
+        assert_eq!(with_us(&new, "mcpServers", Some(r"C:\ffs.com"), "copilot"), Ok(None));
+        let back = with_us(&new, "mcpServers", None, "copilot").unwrap().unwrap();
+        assert!(!is_in(&back, "mcpServers") && back.contains("\"a\"") && back.contains("// mine"), "{back}");
+        assert_eq!(with_us(old, "mcpServers", None, "copilot"), Ok(None));
+
+        let ours = json!({"command": r"C:\ffs.com", "args": ["mcp"]});
+        let empty: Value = serde_json::from_str(&add("", "qwen")).unwrap();
+        assert_eq!(empty, json!({"mcpServers": {"ffs": ours}}));
+        for wrong in ["{ broken", "[]", r#"{"mcpServers": []}"#] {
+            assert!(with_us(wrong, "mcpServers", Some("ffs"), "qwen").is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn opencode_forgets_only_us() {
         let two = "{\n  // mine\n  \"mcp\": {\n    \"servers\": {\n      \"a\": {},\n      \"ffs\": { \"type\": \"local\" }\n    }\n  }, // why\n}\n";
         let rest = without_us(two).unwrap().unwrap();
@@ -743,6 +897,11 @@ mod tests {
 
         let tools = |here| ask(here, json!({"id": "a", "method": "tools/list"})).unwrap()["result"]["tools"].clone();
         assert_eq!(tools(true).as_array().unwrap().len(), 2);
+        // Claude Code cuts both off after 2048 characters.
+        for said in [&hello["result"]["instructions"], &tools(true)[0]["description"]] {
+            let said = said.as_str().unwrap();
+            assert!(said.contains("check the ffs sidebar") && !said.contains("  ") && said.len() < 2048, "{said}");
+        }
         assert_eq!(tools(false), json!([]));
 
         let show = |target: &str, place: &str| {

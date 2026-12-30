@@ -71,6 +71,8 @@ pub enum UserEvent {
     Video(Result<PathBuf, String>),
     /// The agent in this session has changed files, with the documents among them.
     Edited(u64, Vec<PathBuf>),
+    /// Which agents there are, and whether they know about ffs.
+    Links(Vec<(&'static agents::Agent, agents::Told)>),
     /// What came out of telling the agents about ffs.
     Connected(Result<String, String>),
     Fonts(Vec<PathBuf>),
@@ -114,8 +116,8 @@ const HELP: &str = "ffs, a fast, animated terminal
                                pictures, text, folders, HTML, web pages
   ffs show --tab <...>         in a tab of its own
   ffs show --close
-  ffs agents on                show what AI agents change next to them, and tell Claude
-                               Code, Codex, Gemini CLI and opencode about ffs show
+  ffs agents on                show what AI agents change next to them, and tell the
+                               agents on this computer about ffs show
   ffs default-terminal on      open programs and scripts in ffs (Windows 11)
 
   ffs remote on                let your phone or another ffs use your sessions, in the same network
@@ -129,7 +131,7 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs settings               every setting and its value
   ffs theme dracula          change one, in all open windows too
   ffs theme                  what there is to choose from
-  ffs wallpaper desktop ascii 60
+  ffs wallpaper desktop ascii 60   on Windows it moves with a live wallpaper
   ffs wallpaper night-city   a video, also your own: .mp4, .gif
   ffs cursor-animation fire
   ffs typing blur

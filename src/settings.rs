@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use toml_edit::{DocumentMut, Item, Table, Value};
 
+use crate::agents::{Agent, Told};
 use crate::app::{pin_color, pin_name};
 use crate::command::{self, Keys};
 use crate::config::{Config, PINS, Pin, Shell};
@@ -404,7 +405,7 @@ pub const TABS: usize = 2;
 const CURSOR: usize = 4;
 const MOTION: usize = 6;
 const BACKGROUND: usize = 5;
-const AGENTS: usize = 8;
+pub const AGENTS: usize = 8;
 pub const PHONE: usize = 9;
 pub const GENERAL: usize = 10;
 /// Pins in a row.
@@ -444,10 +445,11 @@ pub enum Row {
     Sample,
     /// Videos for the background, and at last one to add more.
     Videos(Vec<Tile>),
-    /// To tell the agents about ffs.
-    Connect,
-    /// One of `SHOTS`.
+    /// An agent on this computer that can be told about ffs, or all of them.
+    Agent(Option<&'static Agent>, Told),
+    /// The picture of one of `SHOTS`, and what it says.
     Shot(usize),
+    About(usize),
     Note(&'static str),
 }
 
@@ -461,7 +463,8 @@ pub struct Tile {
 
 impl Row {
     fn can_be_chosen(&self) -> bool {
-        !matches!(self, Row::Head(_) | Row::Note(_) | Row::Sample | Row::Shot(_))
+        !matches!(self, Row::Head(_) | Row::Note(_) | Row::Sample | Row::Shot(_) | Row::About(_))
+            && !matches!(self, Row::Agent(_, Told::ByHand))
     }
 }
 
@@ -488,6 +491,8 @@ pub struct Panel {
     phones: RefCell<Option<(Instant, Rc<Status>)>>,
     /// The videos the user has added.
     videos: Vec<PathBuf>,
+    /// The agents on this computer. None until they are found.
+    pub agents: Option<Vec<(&'static Agent, Told)>>,
     /// By the name of a video or of a shot. None if it cannot be read.
     drawings: HashMap<String, Option<Drawing>>,
 }
@@ -512,12 +517,26 @@ impl Panel {
             families: crate::font::families(),
             phones: RefCell::default(),
             videos: video::added(),
+            agents: None,
             drawings: HashMap::new(),
         }
     }
 
     pub fn find_videos(&mut self) {
         self.videos = video::added();
+    }
+
+    pub fn is_connecting(&self) -> bool {
+        self.agents.iter().flatten().any(|(_, link)| *link == Told::Busy)
+    }
+
+    /// Shows that this agent, or all of them, are being told.
+    pub fn connecting(&mut self, only: Option<&Agent>) {
+        for (agent, link) in self.agents.iter_mut().flatten() {
+            if *link != Told::ByHand && only.is_none_or(|only| only == *agent) {
+                *link = Told::Busy;
+            }
+        }
     }
 
     pub fn lose_gpu(&mut self) {
@@ -639,8 +658,21 @@ impl Panel {
             }
             AGENTS => {
                 let mut rows: Vec<Row> = section("In ffs", named(&["agents"])).collect();
-                rows.push(Row::Connect);
-                rows.extend(section("What that gives you", (0..SHOTS.len()).map(Row::Shot).collect()));
+                rows.push(Row::Head("On this computer"));
+                let agents = self.agents.as_deref().unwrap_or_default();
+                let can: Vec<Told> = agents.iter().map(|a| a.1).filter(|link| *link != Told::ByHand).collect();
+                if can.len() > 1 {
+                    let all = [Told::Busy, Told::Off].into_iter().find(|link| can.contains(link));
+                    rows.push(Row::Agent(None, all.unwrap_or(Told::On)));
+                }
+                rows.extend(agents.iter().map(|&(agent, link)| Row::Agent(Some(agent), link)));
+                match &self.agents {
+                    None => rows.push(Row::Note("Looking for agents...")),
+                    Some(all) if all.is_empty() => rows.push(Row::Note("Found no agent on the PATH.")),
+                    Some(_) => {}
+                }
+                rows.push(Row::Head("What that gives you"));
+                rows.extend((0..SHOTS.len()).flat_map(|n| [Row::Shot(n), Row::About(n)]));
                 rows
             }
             PHONE => {
@@ -831,7 +863,7 @@ impl Panel {
                 let end = (i..last).take_while(|&k| in_card(k)).last().unwrap_or(i);
                 let tall = tops[end - self.first] + heights[end] - y;
                 frame.veil([left, y, right - left, tall], 12.0 * s, theme.fg, 0.04);
-            } else if in_card(i) {
+            } else if in_card(i) && !matches!(row, Row::About(_)) {
                 frame.veil([from, y, to - from, 1.0], 0.0, theme.fg, 0.07);
             }
             let chosen = self.focused && self.selected == i;
@@ -994,25 +1026,58 @@ impl Panel {
                     hits.push((area, Action::Row(i, k)));
                 }
             }
-            Row::Connect => {
-                let end = small_button(frame, theme, "Connect", false, (i, 0), (to, mid), space, hits);
-                let room = end - from - u(12.0);
-                frame.label("Let them open previews", (from, mid - u(9.0)), Medium, 13.0 * s, theme.fg, room);
-                let about = "Adds ffs to Claude Code, Codex, Gemini CLI and opencode";
-                frame.label(about, (from, mid + u(10.0)), Medium, 11.5 * s, ui.muted, room);
+            Row::Agent(agent, link) => {
+                let button = match (link, agent) {
+                    (Told::On, _) => "Connected",
+                    (Told::Off, Some(_)) => "Connect",
+                    (Told::Off, None) => "Connect all",
+                    (Told::Busy, _) => "One moment...",
+                    (Told::ByHand, _) => "",
+                };
+                let mut end = to;
+                if *link == Told::On {
+                    // It is a button too, and says so once the mouse is there.
+                    let w = frame.label_width("Disconnect", SemiBold, 12.0 * s).ceil() + u(24.0);
+                    let area = [to - w, mid - u(14.0), w, u(28.0)];
+                    let over = contains(area, mouse);
+                    frame.veil(area, 8.0 * s, if over { ui.danger } else { theme.accent }, 0.14);
+                    let text = if over { "Disconnect" } else { button };
+                    let x = area[0] + (w - frame.label_width(text, SemiBold, 12.0 * s)) / 2.0;
+                    let color = if over { ui.danger } else { theme.accent };
+                    frame.label(text, (x, mid), SemiBold, 12.0 * s, color, f32::MAX);
+                    hits.push((area, Action::Row(i, 0)));
+                    end = area[0];
+                } else if !button.is_empty() {
+                    end = small_button(frame, theme, button, false, (i, 0), (to, mid), space, hits);
+                }
+                let room = end - from - u(38.0);
+                let (name, about) = match agent {
+                    None => ("All agents", "Lets each of them open files and pages next to it"),
+                    Some(agent) if *link == Told::ByHand => {
+                        (agent.name, "Add the MCP server \"ffs mcp\" to it by hand")
+                    }
+                    Some(agent) => (agent.name, ""),
+                };
+                frame.icon(icon::AGENT, from + u(8.0), mid, 17.0 * s, ui.muted);
+                let up = if about.is_empty() { 0.0 } else { u(9.0) };
+                frame.label(name, (from + u(26.0), mid - up), Medium, 13.0 * s, theme.fg, room);
+                frame.label(about, (from + u(26.0), mid + u(10.0)), Medium, 11.5 * s, ui.muted, room);
             }
             Row::Shot(n) => {
-                let (title, text, picture) = SHOTS[*n];
-                let (top, tall) = (y + u(14.0), h - u(28.0));
-                let shot = [from, top, (tall * 1.6).round(), tall];
+                let (title, _, picture) = SHOTS[*n];
+                let tall = h - u(16.0);
+                let wide = (tall * 1.6).round().min(to - from);
+                let shot = [from + ((to - from - wide) / 2.0).round(), y + u(16.0), wide, tall];
                 frame.fill([shot[0] - 1.0, shot[1] - 1.0, shot[2] + 2.0, shot[3] + 2.0], 8.0 * s + 1.0, ui.line);
                 if let Some(drawing) = self.drawing(title, || image::load_from_memory(picture).ok()) {
                     drawing.draw(frame, shot, 8.0 * s);
                 }
-                let x = from + shot[2] + u(16.0);
-                frame.label(title, (x, top + u(10.0)), SemiBold, 13.0 * s, theme.fg, to - x);
-                for (n, line) in fold(frame, text, 11.5 * s, to - x).iter().enumerate() {
-                    let at = (x, top + u(32.0) + n as f32 * u(17.0));
+            }
+            Row::About(n) => {
+                let (title, text, _) = SHOTS[*n];
+                frame.label(title, (from, y + u(22.0)), SemiBold, 13.0 * s, theme.fg, to - from);
+                for (n, line) in fold(frame, text, 11.5 * s, to - from).iter().enumerate() {
+                    let at = (from, y + u(44.0) + n as f32 * u(17.0));
                     frame.label(line, at, Medium, 11.5 * s, ui.muted, f32::MAX);
                 }
             }
@@ -1217,7 +1282,8 @@ impl Panel {
                 let w = frame.label_width(name, Medium, 12.0 * s).min(room);
                 frame.label(name, (to - w, mid), Medium, 12.0 * s, ui.muted, room);
             }
-            Folder if value != "home" => {
+            Folder => {
+                let value = if value == "home" { "Home folder" } else { value };
                 let room = to - end - u(12.0);
                 let w = frame.label_width(value, Medium, 12.0 * s).min(room);
                 frame.label(value, (to - w, mid), Medium, 12.0 * s, ui.muted, room + 1.0);
@@ -1529,8 +1595,10 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
         Row::Themes(_) => (whole * 0.175).round().max(u(76.0)) + u(12.0),
         // The picture and its name.
         Row::Videos(_) => ((whole - u(24.0)) / 3.0 * 0.5625).round() + u(24.0) + u(12.0),
-        Row::Connect => u(58.0),
-        Row::Shot(_) => u(170.0),
+        Row::Agent(agent, link) => u(if agent.is_none() || *link == Told::ByHand { 58.0 } else { 46.0 }),
+        // Low enough for the first one to fit below a few agents.
+        Row::Shot(_) => (inside / 1.6).min(u(236.0)).min(frame.size.1 * 0.5).round() + u(16.0),
+        Row::About(n) => u(50.0) + fold(frame, SHOTS[*n].1, 11.5 * s, inside).len() as f32 * u(17.0),
         Row::Pins(_) => u(2.0 * 64.0 + 2.0 * 10.0),
         Row::PinLook(..) => u(60.0) + (PIN_ICONS.len() / ICONS_ACROSS + 1) as f32 * u(36.0) + u(8.0),
         Row::Pair(code, _) => u(if code.is_some() { 224.0 } else { 54.0 }),
@@ -1598,6 +1666,9 @@ fn hint(name: &str) -> &'static str {
         "tab-label" => "What a tab says while no program runs",
         "cursor-glow" => "A soft light around it",
         "cursor-motion" => "On the way to the next letter",
+        "wallpaper" if cfg!(windows) => {
+            "Desktop moves too with Wallpaper Engine or Lively. Or paint one, or use your own"
+        }
         "wallpaper" => "Paint one in the colors of the theme, or use your own picture or video",
         "cursor-animation" => "Plays around the cursor while you type",
         "agents" => "Shows what they change, and lets them show you things",
@@ -1622,7 +1693,7 @@ fn chips(frame: &Frame, setting: &Setting, value: &str, width: f32, s: f32) -> (
     let mut choices: Vec<(String, bool)> = match setting.kind {
         Kind::Style(_) | Choice(_) => setting.choices().into_iter().map(|c| (pretty(&c), c == value)).collect(),
         Picture => pictures().iter().map(|&c| (pretty(c), c == value)).collect(),
-        Folder => vec![("Home folder".into(), value == "home"), ("Choose a folder...".into(), value != "home")],
+        Folder => vec![("Revert to default".into(), false), ("Choose a folder".into(), false)],
         _ => return (Vec::new(), true),
     };
     if matches!(setting.kind, Picture) {

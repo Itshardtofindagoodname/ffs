@@ -279,7 +279,8 @@ ffs remote remove &lt;device&gt;</code></pre>
         <article id="agent-docs">
           <h3>Agents</h3>
           <p>Right-click a tab, a pin or a pane and choose Open with agent. It lists the agents you have installed, goes on with their old sessions, and pins one above your tabs.</p>
-          <p>Run <code>ffs agents on</code> once. From their next start, Claude Code, Codex, Gemini CLI and opencode know that this terminal can show files and pages. Ask for the report and it opens next to the conversation, and follows every change.</p>
+          <p>Run <code>ffs agents on</code> once, or choose the agents in the settings. From their next start they know that this terminal can show files and pages. Ask for the report and it opens next to the conversation, and follows every change.</p>
+          <p>Connected agents are asked to keep code out of the conversation. They say which file they update, and the change is in the sidebar next to them.</p>
           <p>For any other agent, add the MCP server <code>ffs mcp</code>. <code>ffs agents off</code> takes it back.</p>
           <p>While an agent works, the files it changes open next to it with green and red lines. Close it and it stays closed; <kbd>Ctrl+Shift+A</kbd> brings it back.</p>
         </article>

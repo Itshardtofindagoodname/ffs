@@ -401,15 +401,23 @@ repository, and watches the files. So it shows what changes in the folder while 
 yourself. Files that git ignores are left out. It needs the shell integration, and does not follow an agent that runs
 in your home folder or at the root of a drive. The agent still prints in the conversation what it prints elsewhere.
 
-`ffs agents on`, or Connect on that page, adds ffs to Claude Code, Codex, Gemini CLI and opencode. From their next start they know that this
-terminal can show files and web pages, so "open the report", "show me the page you just made" or "open
+The page Agents lists the agents on this computer. Connect adds ffs to one of them, Connect all to every one, and a click
+on Connected takes it back. `ffs agents on` does the same as Connect all. This works with Claude Code, Codex, Gemini CLI,
+opencode, GitHub Copilot, Cursor, Antigravity, Amp, Auggie, Droid, Kimi, Kiro and Qwen Code. From their next start they
+know that this terminal can show files and web pages, so "open the report", "show me the page you just made" or "open
 localhost:3000" opens it right next to the conversation. The preview follows changes of the file, so a page an agent is
 writing updates as it writes. `ffs agents off` takes it back.
 
-For any other agent, add the MCP server `ffs mcp`, or write into its instructions: *Run `ffs show <file or address>`
-to show the user a document, a picture or a web page.*
+**The conversation stays text.** ffs also asks connected agents not to print code. Instead they say something like
+"Updating src/app.js, check the ffs sidebar", and the change is in the diff next to them. Ctrl+click (Cmd+click on macOS)
+the name to open the whole file there, or ask for the code and the agent prints it. It is a request, so how strictly an
+agent follows it is up to the agent, and the diffs that some print by themselves after an edit are not ffs's to hide.
 
-**How it works.** `ffs agents on` runs each agent's own `mcp add` command to register `ffs mcp` for your user.
+For any other agent, add the MCP server `ffs mcp`, or write into its instructions: *Run `ffs show <file or address>`
+to show the user a document, a picture or a web page. Do not print code, name the file you change instead.*
+
+**How it works.** Claude Code, Codex, Gemini CLI and opencode have a command `mcp add`, which ffs runs to register
+`ffs mcp` for your user. For the others it adds the server to their settings file and leaves everything else in there.
 `ffs mcp` speaks the Model Context Protocol on stdin and stdout and offers two tools, `show_preview` and
 `close_preview`. Each shell ffs starts gets the variable `FFS_SESSION`, the agent passes it on to the server it
 starts, and the server hands the request to the running ffs, which opens the preview next to exactly that pane. The
@@ -673,6 +681,14 @@ start with `glass` show what is behind the window, frosted, with light on the ed
 a colorful desktop, or with a background of their own: `ffs theme glass-ocean`, `ffs wallpaper aurora`. The blur
 needs Windows 11 or macOS, on Linux it depends on the desktop.
 
+On Windows, `ffs wallpaper desktop` uses the wallpaper of the desktop. If Wallpaper Engine or Lively plays a live one, it
+moves in ffs too, whether it is a video, a scene or a web page.
+
+**How it works.** ffs copies what these programs draw behind the icons, up to 25 times a second, from the main screen.
+When they pause, the picture in ffs stands still as well. Both can pause while a window is maximized, so to see it move
+in a maximized ffs, let them keep running: in Wallpaper Engine under Settings, Performance, "Other application
+maximized", in Lively under Settings, Performance.
+
 ### All settings and their defaults
 
 ```toml
@@ -731,7 +747,7 @@ reveal = true
 power = true
 
 [wallpaper]
-image = ""               # a picture, "desktop" (Windows), or painted by ffs in the colors of the theme:
+image = ""               # a picture, "desktop" (Windows, also a live one), or painted by ffs in the colors of the theme:
                          # aurora, gradient, haze, waves, ripples, mountains, sunset, stars,
                          # contours, hexagons, grid, dots, rain
                          # or a video: northern-lights, canyon, summer-meadow, night-city, dunes, drift,

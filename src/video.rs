@@ -55,6 +55,11 @@ const LARGEST: u32 = 1920;
 const MOST: u64 = 512 * 1024 * 1024;
 
 pub fn is_video(name: &str) -> bool {
+    // The one of the desktop can be a live one, also later.
+    (cfg!(windows) && name == "desktop") || is_file(name)
+}
+
+fn is_file(name: &str) -> bool {
     SAMPLES.iter().any(|s| s.name == name) || FILES.contains(&crate::preview::extension(Path::new(name)).as_str())
 }
 
@@ -65,7 +70,7 @@ pub fn folder() -> Option<PathBuf> {
 
 pub fn added() -> Vec<PathBuf> {
     let files = folder().and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten();
-    let mut files: Vec<_> = files.map(|f| f.path()).filter(|f| is_video(&f.to_string_lossy())).collect();
+    let mut files: Vec<_> = files.map(|f| f.path()).filter(|f| is_file(&f.to_string_lossy())).collect();
     files.sort();
     files
 }
@@ -192,6 +197,9 @@ fn play(name: &str, show: &mut Show) -> Result<(), String> {
     if let Some(sample) = SAMPLES.iter().find(|s| s.name == name) {
         return h264(sample.video, show).map(drop);
     }
+    if name == "desktop" {
+        return desktop(show);
+    }
     let path = wallpaper::path(name)?;
     let extension = crate::preview::extension(&path);
     if extension == "gif" {
@@ -205,6 +213,49 @@ fn play(name: &str, show: &mut Show) -> Result<(), String> {
         }
     }
     ffmpeg(&path, show)
+}
+
+/// What a live wallpaper shows, or the picture of the desktop while there is none.
+// shortcut: Windows copies each frame through memory, 20 ms of work for a Full HD screen. Windows.Graphics.Capture could
+// keep it on the GPU when that is too slow for larger ones.
+fn desktop(show: &mut Show) -> Result<(), String> {
+    const REST: Duration = Duration::from_millis(250);
+    let start = Instant::now();
+    let (mut last, mut same, mut resting) = (None::<RgbaImage>, 0, false);
+    loop {
+        let now = Instant::now();
+        // All black from the start is a window that cannot be copied.
+        let seen = |picture: &RgbaImage| last.is_some() || picture.pixels().any(|p| p.0[..3] != [0; 3]);
+        let Some(live) = crate::platform::live_desktop().filter(seen) else {
+            if !resting {
+                match wallpaper::path("desktop").and_then(|path| wallpaper::read(&path)) {
+                    Ok(picture) if !show(start.elapsed(), &mut || picture.to_rgba8()) => return Ok(()),
+                    // Then the last frame stays.
+                    Err(e) if last.is_none() => return Err(e),
+                    _ => {}
+                }
+                (last, resting) = (None, true);
+            } else if !show(Duration::ZERO, &mut RgbaImage::default) {
+                // Too early to be shown, so this only asks whether to go on.
+                return Ok(());
+            }
+            std::thread::sleep(4 * REST);
+            continue;
+        };
+        resting = false;
+        // These programs pause behind large windows. Now and then it is shown anyway, to rest while ffs is hidden too.
+        if last.as_ref() == Some(&live) && same < 4 {
+            same += 1;
+            std::thread::sleep(REST);
+            continue;
+        }
+        same = 0;
+        if !show(start.elapsed(), &mut || live.clone()) {
+            return Ok(());
+        }
+        last = Some(live);
+        std::thread::sleep(Duration::from_millis(40).saturating_sub(now.elapsed()));
+    }
 }
 
 fn gif(path: &Path, show: &mut Show) -> Result<(), String> {

@@ -17,7 +17,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId};
 
-use crate::agents::{self, Agent, Past, Place};
+use crate::agents::{self, Agent, Past, Place, Told};
 use crate::blocks::{Boxed, Field, Row};
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
@@ -3050,7 +3050,10 @@ impl App {
         panel.focused = true;
         panel.capturing = None;
         match action {
-            Action::Page(page) => panel.show(page),
+            Action::Page(page) => {
+                panel.show(page);
+                self.look_for_agents(id);
+            }
             Action::Slide(i) => {
                 let Some([left, top, width, height]) = hit else { return };
                 let side = (8.0 * scale).round();
@@ -3114,10 +3117,15 @@ impl App {
                     None => self.choose_video(),
                 }
             }
-            Some(SettingRow::Connect) => {
-                self.say("Telling your agents about ffs...");
+            // One at a time, because they change files.
+            Some(SettingRow::Agent(..)) if panel.is_connecting() => {}
+            Some(&SettingRow::Agent(agent, link)) if matches!(link, Told::On | Told::Off) => {
+                self.windows.values_mut().filter_map(|w| w.panel.as_mut()).for_each(|p| p.connecting(agent));
                 let proxy = self.proxy.clone();
-                std::thread::spawn(move || drop(proxy.send_event(UserEvent::Connected(agents::connect(true)))));
+                std::thread::spawn(move || {
+                    let _ = proxy.send_event(UserEvent::Connected(agents::connect(agent, link == Told::Off)));
+                    let _ = proxy.send_event(UserEvent::Links(agents::links()));
+                });
             }
             Some(SettingRow::Pins(_)) => {
                 let k = choice.unwrap_or(panel.column);
@@ -3210,7 +3218,17 @@ impl App {
                 State::Looking | State::Installing(_) => {}
             },
             Some(&SettingRow::Key(command, ..)) => panel.capturing = Some(command),
-            Some(SettingRow::Note(_) | SettingRow::Head(_) | SettingRow::Sample | SettingRow::Shot(_)) | None => {}
+            Some(SettingRow::Note(_) | SettingRow::Head(_) | SettingRow::Sample) | None => {}
+            Some(SettingRow::Shot(_) | SettingRow::About(_) | SettingRow::Agent(..)) => {}
+        }
+    }
+
+    /// For the page that lists them. It takes a moment.
+    fn look_for_agents(&self, id: WindowId) {
+        let panel = self.windows.get(&id).and_then(|w| w.panel.as_ref());
+        if panel.is_some_and(|panel| panel.page == settings::AGENTS && !panel.is_connecting()) {
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || drop(proxy.send_event(UserEvent::Links(agents::links()))));
         }
     }
 
@@ -3319,6 +3337,7 @@ impl App {
             Key::Named(NamedKey::Tab) => {
                 let step = if mods.shift_key() { panel.pages() - 1 } else { 1 };
                 panel.show(panel.page + step);
+                self.look_for_agents(id);
             }
             Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) => {
                 panel.select(*key == NamedKey::ArrowDown, &rows);
@@ -4243,6 +4262,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Video(Ok(path)) => {
                 self.set("wallpaper", &path.to_string_lossy(), true);
                 self.windows.values_mut().filter_map(|w| w.panel.as_mut()).for_each(Panel::find_videos);
+            }
+            UserEvent::Links(links) => {
+                self.windows.values_mut().filter_map(|w| w.panel.as_mut()).for_each(|p| p.agents = Some(links.clone()));
+                self.redraw_all();
             }
             UserEvent::Connected(Ok(text)) => self.say(&text.replace('\n', " ")),
             UserEvent::Video(Err(e)) | UserEvent::Connected(Err(e)) => self.complain(&e),
