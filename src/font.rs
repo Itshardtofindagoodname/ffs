@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use fontdb::{Database, FaceInfo, Family, Query, Source, Stretch, Style, Weight};
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source as Ink, StrikeWith};
+use swash::shape::ShapeContext;
 use swash::zeno::{Format, Mask, Transform, Vector};
 use swash::{CacheKey, FontRef};
 
@@ -157,6 +159,15 @@ pub struct Variant {
     pub italic: bool,
 }
 
+impl Variant {
+    fn index(self) -> usize {
+        self.bold as usize + 2 * self.italic as usize
+    }
+}
+
+/// No font has this glyph.
+const EMPTY: u16 = u16::MAX;
+
 pub const PLAIN: Variant = Variant { bold: false, italic: false };
 
 /// The fonts that come with ffs. The first one is the usual one.
@@ -201,7 +212,14 @@ pub struct Fonts {
     symbols: Face,
     fallbacks: HashMap<char, Option<Face>>,
     scaler: ScaleContext,
+    shaper: ShapeContext,
+    /// Whether signs are joined, and how, for every variant.
+    pub ligatures: bool,
+    joined: [HashMap<String, Joined>; 4],
 }
+
+/// The glyph for every sign that looks different next to the others. Some are empty, their neighbor draws for them.
+pub type Joined = Option<Rc<[Option<u16>]>>;
 
 impl Fonts {
     pub fn new(family: &str) -> (Self, Option<String>) {
@@ -252,6 +270,9 @@ impl Fonts {
             symbols: Face::new(symbols, 0).expect("bundled font"),
             fallbacks: HashMap::new(),
             scaler: ScaleContext::new(),
+            shaper: ShapeContext::new(),
+            ligatures: true,
+            joined: Default::default(),
         };
         (fonts, notice)
     }
@@ -332,6 +353,50 @@ impl Fonts {
         Render::new(&[Ink::Outline]).format(Format::Alpha).offset(at).render(&mut scaler, glyph)
     }
 
+    /// How the font joins these signs, None if it does not.
+    pub fn join(&mut self, text: &str, variant: Variant) -> Joined {
+        if !self.ligatures {
+            return None;
+        }
+        let i = variant.index();
+        if let Some(joined) = self.joined[i].get(text) {
+            return joined.clone();
+        }
+        let font = self.faces[i].font();
+        let mut glyphs: Vec<Option<u16>> = vec![None; text.len()];
+        let mut shaper = self.shaper.builder(font).build();
+        shaper.add_str(text);
+        shaper.shape_with(|cluster| {
+            let (from, to) = (cluster.source.start as usize, cluster.source.end as usize);
+            for (n, at) in (from..to.min(text.len())).enumerate() {
+                let plain = font.charmap().map(text.as_bytes()[at] as char);
+                let glyph = cluster.glyphs.get(n).map_or(EMPTY, |g| g.id);
+                glyphs[at] = (glyph != plain && plain != 0).then_some(glyph);
+            }
+        });
+        let joined: Joined = glyphs.iter().any(Option::is_some).then(|| glyphs.into());
+        if self.joined[i].len() > 5000 {
+            self.joined[i].clear();
+        }
+        self.joined[i].insert(text.to_owned(), joined.clone());
+        joined
+    }
+
+    pub fn joined_raster(&mut self, glyph: u16, variant: Variant, px: f32, cell: Cell) -> Option<Image> {
+        if glyph == EMPTY {
+            return None;
+        }
+        let face = self.faces[variant.index()].clone();
+        let font = face.font();
+        let widths = font.glyph_metrics(&[]).scale(px);
+        let (one, own) = (widths.advance_width(font.charmap().map('M')), widths.advance_width(glyph));
+        // One glyph for several signs goes to the middle of their cells.
+        let cells = if one > 0.0 { (own / one).round().max(1.0) } else { 1.0 };
+        let shift = ((cell.w * cells - own) / 2.0).round();
+        let mut scaler = self.scaler.builder(font).size(px).hint(true).build();
+        Render::new(&[Ink::Outline]).format(Format::Alpha).offset(Vector::new(shift, 0.0)).render(&mut scaler, glyph)
+    }
+
     pub fn raster(&mut self, c: char, variant: Variant, px: f32, cell: Cell, span: u32) -> Option<Image> {
         let room = cell.w * span as f32;
         if let Some(data) = crate::boxdraw::draw(c, room as u32, cell.h as u32) {
@@ -342,7 +407,7 @@ impl Fonts {
             return Some(image);
         }
 
-        let main = &self.faces[variant.bold as usize + 2 * variant.italic as usize];
+        let main = &self.faces[variant.index()];
         let is_main = span == 1 && main.font().charmap().map(c) != 0;
         let face = if is_main {
             main.clone()
@@ -406,6 +471,22 @@ mod tests {
             assert!(image.data.iter().any(|&p| p > 128), "{c:?} is blank");
             assert!(image.placement.width as f32 <= cell.w + 2.0, "{c:?} is too wide");
         }
+    }
+
+    #[test]
+    fn fonts_that_can_join_signs() {
+        let (mut fonts, _) = Fonts::new("JetBrains Mono");
+        let cell = fonts.cell(16.0, 1.7, 0.0);
+        for text in ["->", "!=", "=>", "<=", "&&", "|>", "::"] {
+            let joined = fonts.join(text, PLAIN).unwrap_or_else(|| panic!("{text} is not joined"));
+            assert_eq!(joined.len(), text.len());
+            let images = joined.iter().flatten().filter_map(|&g| fonts.joined_raster(g, PLAIN, 16.0, cell));
+            assert!(images.filter(|i| i.placement.width > 0).count() > 0, "{text} is blank");
+        }
+        assert!(fonts.join("()", PLAIN).is_none());
+        fonts.ligatures = false;
+        assert!(fonts.join("->", PLAIN).is_none());
+        assert!(Fonts::new("").0.join("->", PLAIN).is_none(), "Spline Sans Mono has none");
     }
 
     #[test]

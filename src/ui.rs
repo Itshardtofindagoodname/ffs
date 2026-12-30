@@ -141,6 +141,10 @@ pub enum Show {
     Move,
     Close,
     Link(usize),
+    /// The scrollbar at the right.
+    Down,
+    /// The one at the bottom.
+    Across,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

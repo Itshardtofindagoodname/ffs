@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compare, ffs</title>
+<meta name="description" content="ffs next to Windows Terminal, WezTerm, Alacritty, kitty, Ghostty, Warp and iTerm2: speed, memory and features.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="Compare, ffs">
+<meta property="og:description" content="ffs next to Windows Terminal, WezTerm, Alacritty, kitty, Ghostty, Warp and iTerm2: speed, memory and features.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="fx.js" defer></script>
+<script src="site.js" data-root="" defer></script>
+</head>
+<body class="">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="effects.html">Effects</a><a href="agents.html">Agents</a><a href="remote.html">Remote</a><a href="workspace.html">Workspace</a><a href="themes.html">Themes</a><a href="docs/index.html">Docs</a><a href="compare.html" aria-current="page">Compare</a><a href="download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<section class="sheet" id="speed">
+  <h1>Your shell is ready first</h1>
+  <ol class="chart"><li class="own"><b>ffs 5.3.0<small>from the background</small></b><span class="dim shell" style="--to:28.0%"><i></i><em>120 ms shell</em></span><span class="dim window" style="--to:13.1%"><i></i><em>56 ms window</em></span></li><li class="own"><b>ffs 5.3.0<small>cold</small></b><span class="dim shell" style="--to:29.6%"><i></i><em>127 ms shell</em></span><span class="dim window" style="--to:58.5%"><i></i><em>251 ms window</em></span></li><li><b>Windows Terminal 1.25<small>already running</small></b><span class="dim shell" style="--to:51.0%"><i></i><em>219 ms shell</em></span><span class="dim window" style="--to:44.5%"><i></i><em>191 ms window</em></span></li><li><b>Alacritty 0.17.0<small>cold</small></b><span class="dim shell" style="--to:66.4%"><i></i><em>285 ms shell</em></span><span class="dim window" style="--to:40.1%"><i></i><em>172 ms window</em></span></li><li><b>WezTerm 20240203<small>cold</small></b><span class="dim shell" style="--to:70.2%"><i></i><em>301 ms shell</em></span><span class="dim window" style="--to:80.9%"><i></i><em>347 ms window</em></span></li><li><b>Windows Terminal 1.25<small>cold</small></b><span class="dim shell" style="--to:100.0%"><i></i><em>429 ms shell</em></span><span class="dim window" style="--to:92.8%"><i></i><em>398 ms window</em></span></li></ol>
+  <details class="prose"><summary>How it was measured</summary><p>Measured on one Windows 11 laptop (Core i5-11400H, 1920×1080) on 30 December 2026, with the current release of each
+project. Each terminal starts <code>cmd.exe</code>, which writes a file and stays open. Every number is the median of 7 runs, and
+the terminals took turns.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>terminal</th>
+<th>start</th>
+<th align="right">window</th>
+<th align="right">shell</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>ffs 5.3.0</td>
+<td>from the background</td>
+<td align="right"><strong>56 ms</strong></td>
+<td align="right"><strong>120 ms</strong></td>
+</tr>
+<tr>
+<td>ffs 5.3.0</td>
+<td>cold</td>
+<td align="right">251 ms</td>
+<td align="right"><strong>127 ms</strong></td>
+</tr>
+<tr>
+<td>Windows Terminal 1.25</td>
+<td>already running</td>
+<td align="right">191 ms</td>
+<td align="right">219 ms</td>
+</tr>
+<tr>
+<td>Windows Terminal 1.25</td>
+<td>cold</td>
+<td align="right">398 ms</td>
+<td align="right">429 ms</td>
+</tr>
+<tr>
+<td>Alacritty 0.17.0</td>
+<td>cold</td>
+<td align="right">172 ms</td>
+<td align="right">285 ms</td>
+</tr>
+<tr>
+<td>WezTerm 20240203</td>
+<td>cold</td>
+<td align="right">347 ms</td>
+<td align="right">301 ms</td>
+</tr>
+</tbody></table></div>
+<p>A new ffs window from the background is there in less than a third of the time Windows Terminal takes for one, and your
+shell is ready first in every case, because ffs starts it while the window is still being made.</p>
+<ul>
+<li><strong>Window</strong> is the time from starting the program until its window is on screen.</li>
+<li><strong>Shell</strong> is the time until the shell in it has run its first command.</li>
+<li>kitty, Ghostty and iTerm2 do not run on Windows and Warp was not measured, so they are compared on features only.</li>
+</ul>
+</details>
+</section>
+<section class="sheet ink split" id="memory-with-a-page-and-a-pdf-open">
+  <img src="images/beside.webp" width="1438" height="898" loading="lazy" alt="A shell in ffs with report.pdf open next to it">
+  <div class="say">
+    <h2>One window instead of a terminal and a browser</h2>
+    <ol class="chart memory"><li><b>With a web page</b><span class="dim own" style="--to:64.3%"><i></i><em>492 MB in ffs</em></span><span class="dim" style="--to:99.9%"><i></i><em>764 MB in Windows Terminal and Edge</em></span></li><li><b>With a PDF as well</b><span class="dim own" style="--to:82.1%"><i></i><em>628 MB in ffs</em></span><span class="dim" style="--to:100.0%"><i></i><em>765 MB in Windows Terminal and Edge</em></span></li></ol>
+    <details class="prose"><summary>How it was measured</summary><p>Work in a terminal rarely stays in the terminal: there is a page of the documentation, and a PDF. ffs shows them next to
+the shell. With another terminal, a browser does. The same laptop and day, PowerShell 7 in both, each row on top of the one before:</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>open</th>
+<th align="right">ffs 5.3.0</th>
+<th align="right">Windows Terminal 1.25 and Edge 159</th>
+<th align="right">saved</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>the shell and a web page</td>
+<td align="right"><strong>492 MB</strong></td>
+<td align="right">764 MB</td>
+<td align="right">272 MB</td>
+</tr>
+<tr>
+<td>and a PDF</td>
+<td align="right"><strong>628 MB</strong></td>
+<td align="right">765 MB</td>
+<td align="right">137 MB</td>
+</tr>
+</tbody></table></div>
+<ul>
+<li>This is private memory of all processes involved, the median of 3 runs, which were within 2 % of each other. ffs
+includes the WebView2 processes that show its pages.</li>
+<li>The page is a long one of the Rust documentation, the PDF was printed from it, and both are on the laptop. Edge ran as a guest, with a new
+profile and without extensions.</li>
+</ul>
+</details>
+  </div>
+</section>
+<section class="sheet" id="features">
+  <h2>What each does without add-ons</h2>
+  <div class="prose compare"><p>What each terminal does without add-ons, from its own documentation in December 2026.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th></th>
+<th>ffs</th>
+<th>Windows Terminal</th>
+<th>WezTerm</th>
+<th>Alacritty</th>
+<th>kitty</th>
+<th>Ghostty</th>
+<th>Warp</th>
+<th>iTerm2</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Windows / macOS / Linux</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> – –</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>– <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>– <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>– <svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> –</td>
+</tr>
+<tr>
+<td>Effects on each typed, deleted or completed letter</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> 23, and your own in WGSL</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Files, PDFs and web pages next to the shell</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>Markdown and code</td>
+<td>web pages</td>
+</tr>
+<tr>
+<td>AI agents can open things in it</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> MCP, any agent</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>its own agent</td>
+<td>its own AI chat</td>
+</tr>
+<tr>
+<td>Records itself to GIF or MP4</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+</tr>
+<tr>
+<td>A phone in the same live session</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> directly, no account</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>through its cloud</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Command blocks with time and exit code</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>marks</td>
+<td>–</td>
+<td>–</td>
+<td>prompt jumps</td>
+<td>prompt jumps</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>marks</td>
+</tr>
+<tr>
+<td>Suggestions from the history</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> grey and dropdown</td>
+<td>dropdown, after setup</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>command history</td>
+</tr>
+<tr>
+<td>Sessions that go on without a window</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>–</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+</tr>
+<tr>
+<td>Pictures from programs</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> sixel, kitty, iTerm2</td>
+<td>sixel</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>–</td>
+<td>kitty</td>
+<td>kitty</td>
+<td>kitty, iTerm2</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+</tr>
+<tr>
+<td>Ligatures</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>–</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+</tr>
+<tr>
+<td>Tabs and splits</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>–</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+</tr>
+<tr>
+<td>Settings</td>
+<td>panel, TOML, <code>ffs &lt;setting&gt;</code></td>
+<td>panel, JSON</td>
+<td>Lua</td>
+<td>TOML</td>
+<td>conf file</td>
+<td>conf file</td>
+<td>panel</td>
+<td>panel</td>
+</tr>
+</tbody></table></div>
+<p>Sources: <a href="https://learn.microsoft.com/en-us/windows/terminal/tutorials/shell-integration">Windows Terminal shell integration and suggestions</a>,
+<a href="https://wezterm.org/features.html">WezTerm</a>, <a href="https://wezterm.org/multiplexing.html">WezTerm multiplexing</a>,
+<a href="https://sw.kovidgoyal.net/kitty/overview/">kitty</a>,
+<a href="https://sw.kovidgoyal.net/kitty/graphics-protocol/">kitty graphics protocol</a>,
+<a href="https://ghostty.org/docs/features">Ghostty</a>, <a href="https://docs.warp.dev/changelog/2025/">Warp</a>,
+<a href="https://docs.warp.dev/terminal/more-features/markdown-viewer">Warp Markdown viewer</a>,
+<a href="https://docs.warp.dev/agents/cli-agents/remote-control/">Warp session sharing</a>,
+<a href="https://iterm2.com/documentation-one-page.html">iTerm2 features</a>,
+<a href="https://iterm2.com/documentation-ai-chat.html">iTerm2 AI chat</a>, <a href="https://iterm2.com/images.html">iTerm2 images</a>.
+Corrections are welcome as issues.</p>
+</div>
+</section>
+<section class="sheet" id="when-another-terminal-suits-you-better">
+  <h2>When another terminal suits you better</h2>
+  <div class="prose"><p>ffs makes a few choices on purpose. This is what they cost, and for whom it matters.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>what</th>
+<th>why</th>
+<th>when it matters</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A window with only a shell uses about 180 MB. Windows Terminal, WezTerm and Alacritty use 70 to 85 MB</td>
+<td>ffs keeps the next shell and the parts for effects and previews ready, that is where the quick start comes from. <code>ffs prewarm off</code> gives a part of it back</td>
+<td>on a computer with 4 GB, or with many windows that only hold a shell</td>
+</tr>
+<tr>
+<td>Alacritty shows its first window about 80 ms sooner on a cold start</td>
+<td>ffs prepares more before it shows one. It stays in the background, so this happens once</td>
+<td>if you turn <code>background</code> off</td>
+</tr>
+<tr>
+<td>Detached sessions end when the computer restarts</td>
+<td>they live in ffs, on your computer</td>
+<td>for work on a server that must survive your laptop. Run tmux there, it works in ffs like anywhere</td>
+</tr>
+<tr>
+<td>On Linux, web pages and PDFs open in your browser</td>
+<td>there is no web view that every Linux system has</td>
+<td>if previews of pages are why you want ffs on Linux</td>
+</tr>
+<tr>
+<td>No scripting language for the settings</td>
+<td>a panel, one file and <code>ffs &lt;setting&gt;</code> do it for most people</td>
+<td>if your setup is a program in Lua, WezTerm is made for that</td>
+</tr>
+</tbody></table></div>
+</div>
+</section>
+
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="effects.html">Effects</a><a href="agents.html">Agents</a><a href="remote.html">Remote</a><a href="workspace.html">Workspace</a><a href="themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="docs/first-steps.html">First steps</a><a href="docs/keys.html">Keys</a><a href="docs/commands.html">Commands</a><a href="docs/settings.html">Settings</a><a href="docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="download.html">Download</a><a href="compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

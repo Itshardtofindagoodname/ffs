@@ -23,6 +23,8 @@ const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico"];
 /// What the web view shows and we do not.
 const WEB: [&str; 9] = ["html", "htm", "pdf", "svg", "mp4", "webm", "mp3", "wav", "ogg"];
 pub const HEAD: f32 = 44.0;
+/// The room a scrollbar takes, easy to hit with the mouse.
+const BAR: f32 = 14.0;
 
 pub enum Loaded {
     Page(Page, Vec<Option<RgbaImage>>),
@@ -40,6 +42,14 @@ impl Picture {
         Self { image, texture: None }
     }
 
+    pub fn size(&self) -> (f32, f32) {
+        (self.image.width() as f32, self.image.height() as f32)
+    }
+
+    pub fn lose_gpu(&mut self) {
+        self.texture = None;
+    }
+
     pub fn draw(&mut self, frame: &mut Frame, rect: Rect, radius: f32) {
         if self.texture.is_none() {
             let mut levels = vec![self.image.clone()];
@@ -54,6 +64,30 @@ impl Picture {
     }
 }
 
+/// A scrollbar: where it can go, and the part that shows how much is seen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bar {
+    track: Rect,
+    down: bool,
+    from: f32,
+    long: f32,
+}
+
+impl Bar {
+    /// `at` goes from 0 to 1, `seen` is the part of the content that fits.
+    fn new(track: Rect, down: bool, seen: f32, at: f32, least: f32) -> Self {
+        let whole = track[2 + down as usize];
+        let long = (whole * seen).max(least).min(whole);
+        Self { track, down, from: track[down as usize] + (whole - long) * at, long }
+    }
+
+    /// Where the content goes when the mouse, which holds the bar `held` pixels from its start, is at `mouse`.
+    fn at(&self, mouse: f32, held: f32) -> f32 {
+        let free = self.track[2 + self.down as usize] - self.long;
+        if free <= 0.0 { 0.0 } else { ((mouse - held - self.track[self.down as usize]) / free).clamp(0.0, 1.0) }
+    }
+}
+
 enum Body {
     Loading,
     Page {
@@ -61,6 +95,8 @@ enum Body {
         pictures: Vec<Option<Picture>>,
         lines: Vec<Line>,
         laid_out: Option<(usize, u32)>,
+        /// Columns of the longest line.
+        widest: usize,
     },
     Picture(Picture),
     /// The web view is made when its place is known.
@@ -80,6 +116,13 @@ pub struct Preview {
     zoom: f32,
     /// The tallest the content can be scrolled.
     end: f32,
+    /// The same to the right, in columns of text or pixels of a picture.
+    side: f32,
+    side_end: f32,
+    /// Down and across, if the content does not fit.
+    bars: [Option<Bar>; 2],
+    /// The one that the mouse holds, and where.
+    held: Option<(usize, f32)>,
     go_to: Option<usize>,
     place: Rect,
     shown: bool,
@@ -194,6 +237,10 @@ impl Preview {
             scroll: 0.0,
             zoom: 1.0,
             end: 0.0,
+            side: 0.0,
+            side_end: 0.0,
+            bars: [None; 2],
+            held: None,
             go_to: None,
             place: [0.0; 4],
             shown: true,
@@ -251,7 +298,7 @@ impl Preview {
         self.body = match loaded.map(|loaded| *loaded) {
             Ok(Loaded::Page(page, pictures)) => {
                 let pictures = pictures.into_iter().map(|p| p.map(Picture::new)).collect();
-                Body::Page { page, pictures, lines: Vec::new(), laid_out: None }
+                Body::Page { page, pictures, lines: Vec::new(), laid_out: None, widest: 0 }
             }
             Ok(Loaded::Picture(image)) => Body::Picture(Picture::new(image)),
             Ok(Loaded::Web(url)) => match std::mem::replace(&mut self.body, Body::Loading) {
@@ -269,7 +316,7 @@ impl Preview {
         if target != self.target {
             let old = std::mem::replace(&mut self.target, target);
             self.back.push(old);
-            self.scroll = 0.0;
+            (self.scroll, self.side) = (0.0, 0.0);
         }
         self.start();
     }
@@ -290,7 +337,7 @@ impl Preview {
             return;
         }
         if let Some(target) = self.back.pop() {
-            (self.target, self.scroll) = (target, 0.0);
+            (self.target, self.scroll, self.side) = (target, 0.0, 0.0);
             self.start();
         }
     }
@@ -333,6 +380,39 @@ impl Preview {
         self.scroll = (self.scroll + lines * step).clamp(0.0, self.end);
     }
 
+    /// To the right. Returns false if there is nothing more to see on the sides.
+    pub fn slide(&mut self, columns: f32) -> bool {
+        let step = if matches!(self.body, Body::Picture(_)) { 10.0 } else { 1.0 };
+        self.side = (self.side + columns * step).clamp(0.0, self.side_end);
+        self.side_end > 0.0
+    }
+
+    /// The mouse takes a scrollbar. Next to the part that moves, that part jumps to the mouse.
+    pub fn hold(&mut self, down: bool, mouse: (f32, f32)) {
+        let i = !down as usize;
+        let Some(bar) = self.bars[i] else { return };
+        let mouse = if down { mouse.1 } else { mouse.0 };
+        let on = mouse - bar.from;
+        self.held = Some((i, if (0.0..=bar.long).contains(&on) { on } else { bar.long / 2.0 }));
+    }
+
+    /// Follows the mouse with the scrollbar it holds. Returns false if it holds none.
+    pub fn drag(&mut self, mouse: (f32, f32)) -> bool {
+        let Some((i, held)) = self.held else { return false };
+        if let Some(bar) = self.bars[i] {
+            if bar.down {
+                self.scroll = bar.at(mouse.1, held) * self.end;
+            } else {
+                self.side = bar.at(mouse.0, held) * self.side_end;
+            }
+        }
+        true
+    }
+
+    pub fn let_go(&mut self) -> bool {
+        self.held.take().is_some()
+    }
+
     pub fn zoom(&mut self, step: f32) {
         self.zoom = if step == 0.0 { 1.0 } else { (self.zoom * 1.1f32.powf(step)).clamp(0.4, 5.0) };
         if let Body::Web(web) = &self.body {
@@ -342,8 +422,8 @@ impl Preview {
 
     pub fn lose_gpu(&mut self) {
         match &mut self.body {
-            Body::Picture(picture) => picture.texture = None,
-            Body::Page { pictures, .. } => pictures.iter_mut().flatten().for_each(|p| p.texture = None),
+            Body::Picture(picture) => picture.lose_gpu(),
+            Body::Page { pictures, .. } => pictures.iter_mut().flatten().for_each(Picture::lose_gpu),
             _ => {}
         }
     }
@@ -354,6 +434,21 @@ impl Preview {
             && let Body::Web(web) = &self.body
         {
             web.show(on);
+        }
+    }
+
+    /// Its window closes, and a web page goes with that. It is made again in the next one.
+    pub fn rest(&mut self) {
+        if let Body::Web(web) = &self.body {
+            self.body = web.url().or(self.address()).map_or(Body::Loading, Body::Address);
+        }
+    }
+
+    fn address(&self) -> Option<String> {
+        match &self.target {
+            Target::Web(url) => Some(url.clone()),
+            Target::File(path, _) => Some(file_url(path)),
+            Target::Changes(_) => None,
         }
     }
 
@@ -405,7 +500,12 @@ impl Preview {
         hits.push((area, Action::Show(Show::Area)));
         self.draw_head(frame, area, view, alone, theme, &ui, hits);
 
-        let inside = [area[0] + u(20.0), self.place[1], area[2] - u(40.0), self.place[3]];
+        let mut inside = [area[0] + u(20.0), self.place[1], area[2] - u(40.0), self.place[3]];
+        let (mut seen, bar) = ((1.0, 1.0), u(BAR));
+        (self.end, self.side_end) = match self.body {
+            Body::Page { .. } | Body::Picture(_) => (self.end, self.side_end),
+            _ => (0.0, 0.0),
+        };
         frame.clip = Some([area[0], self.place[1], area[2], self.place[3]]);
         match &mut self.body {
             Body::Loading | Body::Address(_) => message(frame, inside, "Opening...", &ui, s),
@@ -417,17 +517,21 @@ impl Preview {
                 // Small pictures keep their size.
                 let fit = (inside[2] / w).min(inside[3] / h).min(s.max(1.0)) * self.zoom;
                 let (w, h) = ((w * fit).round().max(1.0), (h * fit).round().max(1.0));
-                self.end = (h - inside[3]).max(0.0);
-                self.scroll = self.scroll.min(self.end);
-                let x = (inside[0] + (inside[2] - w) / 2.0).round();
-                let y = inside[1] + ((inside[3] - h) / 2.0).max(0.0).round() - self.scroll;
+                inside[3] -= if w > inside[2] { bar } else { 0.0 };
+                (self.end, self.side_end) = ((h - inside[3]).max(0.0), (w - inside[2]).max(0.0));
+                (self.scroll, self.side) = (self.scroll.min(self.end), self.side.min(self.side_end));
+                seen = (inside[3] / h, inside[2] / w);
+                frame.clip = Some([area[0], self.place[1], area[2], inside[3]]);
+                let x = inside[0] + ((inside[2] - w) / 2.0).max(0.0).round() - self.side.round();
+                let y = inside[1] + ((inside[3] - h) / 2.0).max(0.0).round() - self.scroll.round();
                 picture.draw(frame, [x, y, w, h], 0.0);
             }
-            Body::Page { page, pictures, lines, laid_out } => {
+            Body::Page { page, pictures, lines, laid_out, widest } => {
                 let cells = (frame.cell, frame.px);
                 let px = (frame.px * self.zoom).clamp(6.0, 200.0);
                 let cell = frame.fonts.cell(px, 1.6, 0.0);
-                let columns = ((inside[2] / cell.w) as usize).clamp(4, 110);
+                let fits = ((inside[2] / cell.w) as usize).max(4);
+                let columns = if page.unwrapped { fits } else { fits.min(110) };
                 if *laid_out != Some((columns, px.to_bits())) {
                     *laid_out = Some((columns, px.to_bits()));
                     let shape = |n: usize, room: usize| match pictures.get(n) {
@@ -439,6 +543,7 @@ impl Preview {
                         _ => 0.0,
                     };
                     *lines = page::lay_out(page, columns, shape);
+                    *widest = if page.unwrapped { page::widest(lines) } else { 0 };
                     if let Some(line) = self.go_to
                         && let Some(line) = lines.iter().find(|l| l.item + 1 == line)
                     {
@@ -446,14 +551,20 @@ impl Preview {
                     }
                 }
                 let tall = lines.last().map_or(0.0, |l| l.y + l.height) + 1.0;
+                self.side_end = widest.saturating_sub(columns) as f32;
+                self.side = self.side.min(self.side_end);
+                inside[3] -= if self.side_end > 0.0 { bar } else { 0.0 };
                 let screen = inside[3] / cell.h;
                 self.end = (tall - screen).max(0.0);
                 self.scroll = self.scroll.clamp(0.0, self.end);
+                seen = (screen / tall, columns as f32 / (*widest).max(columns) as f32);
+                frame.clip = Some([area[0], self.place[1], area[2], inside[3]]);
+                let (left, columns) = ((inside[0] - self.side * cell.w).round(), columns.max(*widest));
                 let first = lines.partition_point(|l| l.y + l.height < self.scroll);
                 let seen = lines[first..].iter().take_while(|l| l.y < self.scroll + screen);
                 for line in seen {
                     let y = (inside[1] + (line.y - self.scroll) * cell.h).round();
-                    draw_line(frame, line, (inside[0], y), columns, (cell, px), theme, &ui, hits, self.go_to);
+                    draw_line(frame, line, (left, y), columns, (cell, px), theme, &ui, hits, self.go_to);
                     if let Back::Picture(n) = line.back
                         && let Some(Some(picture)) = pictures.get_mut(n)
                     {
@@ -463,15 +574,35 @@ impl Preview {
                     }
                 }
                 (frame.cell, frame.px) = cells;
-                if self.end > 0.0 {
-                    let (size, at) = ((screen / tall).max(0.04), self.scroll / self.end);
-                    let track = self.place[3];
-                    let y = self.place[1] + (track - track * size) * at;
-                    frame.fill([area[0] + area[2] - u(8.0), y, u(3.0), track * size], 1.5 * s, ui.pressed);
-                }
             }
         }
         frame.clip = None;
+        let [x, y, w, h] = self.place;
+        let corner = if self.side_end > 0.0 { bar } else { 0.0 };
+        let down = Bar::new([x + w - bar, y, bar, h - corner], true, seen.0, self.scroll / self.end, u(36.0));
+        let across = Bar::new([x, y + h - bar, w - bar, bar], false, seen.1, self.side / self.side_end, u(36.0));
+        self.bars = [(self.end > 0.0).then_some(down), (self.side_end > 0.0).then_some(across)];
+        for (i, bar) in self.bars.iter().enumerate().filter_map(|(i, bar)| Some((i, (*bar)?))) {
+            let held = self.held.is_some_and(|h| h.0 == i);
+            let near = held || (self.held.is_none() && ui::contains(bar.track, view.mouse));
+            let [x, y, w, h] = bar.track;
+            let thick = u(if near { 8.0 } else { 5.0 });
+            let gap = |room: f32| ((room - thick) / 2.0).round();
+            let rect = if bar.down {
+                [x + gap(w), bar.from, thick, bar.long]
+            } else {
+                [bar.from, y + gap(h), bar.long, thick]
+            };
+            let strength = if held {
+                0.6
+            } else if near {
+                0.45
+            } else {
+                0.24
+            };
+            frame.fill(rect, thick / 2.0, mix(theme.bg, theme.fg, strength));
+            hits.push((bar.track, Action::Show(if bar.down { Show::Down } else { Show::Across })));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -562,9 +693,16 @@ fn draw_line(
         let variant = Variant { bold: look.bold, italic: look.italic };
         // Lines of code are closer together than the cells are tall.
         let top = y - ((own.h - h) / 2.0).round();
+        let clip = frame.clip.unwrap_or([0.0, 0.0, f32::MAX, f32::MAX]);
         for c in run.text.chars() {
             let span = crate::gpu::wide(c);
-            frame.char(c, at, top, color, variant, span);
+            if at > clip[0] + clip[2] {
+                // Of a very long line only a part is seen.
+                break;
+            }
+            if at + own.w * 2.0 > clip[0] {
+                frame.char(c, at, top, color, variant, span);
+            }
             at += own.w * span as f32;
         }
         let stroke = own.stroke;
@@ -596,6 +734,17 @@ mod tests {
         assert!(matches!(load("public/ffs.svg"), Ok(Loaded::Web(url)) if url.starts_with("file:///")));
         assert!(load("assets/fonts/InstrumentSans-Medium.ttf").err().unwrap().contains("not a kind"));
         assert!(load("no.txt").is_err());
+    }
+
+    #[test]
+    fn scrollbars_follow_the_mouse() {
+        // 100 of 400 pixels are seen, so the part that moves is 50 of 200.
+        let bar = Bar::new([10.0, 20.0, 14.0, 200.0], true, 0.25, 0.5, 30.0);
+        assert_eq!((bar.from, bar.long), (95.0, 50.0));
+        assert_eq!(bar.at(100.0, 5.0), 0.5, "taking it moves nothing");
+        assert_eq!((bar.at(0.0, 5.0), bar.at(900.0, 5.0)), (0.0, 1.0));
+        let long = Bar::new([0.0, 0.0, 300.0, 14.0], false, 0.0001, 1.0, 30.0);
+        assert_eq!((long.from, long.long), (270.0, 30.0), "it stays large enough to take");
     }
 
     #[test]

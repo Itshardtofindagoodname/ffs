@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Previews, ffs docs</title>
+<meta name="description" content="Files, PDFs, folders and web pages next to the shell.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="Previews, ffs docs">
+<meta property="og:description" content="Files, PDFs, folders and web pages next to the shell.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../fx.js" defer></script>
+<script src="../site.js" data-root="../" defer></script>
+</head>
+<body class="docs">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a><a href="../docs/index.html" aria-current="page">Docs</a><a href="../compare.html">Compare</a><a href="../download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<div class="book">
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html" aria-current="page">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<article class="prose">
+<header><div><h1>Previews</h1></div></header>
+<p><kbd>Ctrl+click</kbd> (<kbd>Cmd+click</kbd> on macOS) a web address or a file name in the output, and it opens next to the shell. Names like
+<code>src/app.rs:120</code> go to that line. <kbd>Ctrl+Shift+click</kbd> opens it outside of ffs: in the browser, or the program for that
+kind of document. <code>ffs show notes.md</code> and <code>ffs show http://localhost:3000</code> do the same from any shell or script, and
+<kbd>Ctrl+Shift+L</kbd> lists everything on the screen that can be opened.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>what</th>
+<th>how</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Markdown, text, source code, folders</td>
+<td>in the colors and font of the terminal, with working links</td>
+</tr>
+<tr>
+<td>PNG, JPEG, GIF, WebP, BMP, ICO</td>
+<td><kbd>Ctrl+wheel</kbd> zooms</td>
+</tr>
+<tr>
+<td>PDF, HTML, SVG, audio, video, web pages</td>
+<td>in a web view, on Windows and macOS. Linux opens them in your own programs</td>
+</tr>
+</tbody></table></div>
+<figure class="cel"><img class="shot" src="../images/scrollbars.webp" alt="A long source file next to the shell, with a scrollbar at the right and one at the bottom" loading="lazy"></figure>
+<p>Code is not wrapped. Files, pictures you zoomed into, web pages and PDFs have a scrollbar at the right and one at the
+bottom, which you can drag to get anywhere fast. A click next to the handle jumps there.</p>
+<p>A preview follows changes of its file. Drag the line next to it to change its width. Its buttons go back, reload,
+open the page outside, move it to a tab of its own and close it. On Windows, web pages and the PDF viewer follow the
+theme of ffs, light or dark.</p>
+<p class="how"><strong>How it works.</strong> Markdown, text and folders are laid out by ffs itself in the terminal&#39;s font. Web pages use the
+system&#39;s web view: WebView2 on Windows, WKWebView on macOS. Pages cannot use the camera, the microphone or your
+location, cannot download files and cannot start programs. Pictures from the web are not loaded in Markdown files, so
+a document cannot tell anyone that you read it.</p>
+
+<nav class="near" aria-label="Previous and next page"><a href="git.html"><span>Before</span>Git</a><a href="recording.html"><span>Next</span>Recording</a></nav>
+</article>
+<aside class="toc"></aside>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="../docs/first-steps.html">First steps</a><a href="../docs/keys.html">Keys</a><a href="../docs/commands.html">Commands</a><a href="../docs/settings.html">Settings</a><a href="../docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="../download.html">Download</a><a href="../compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

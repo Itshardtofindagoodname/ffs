@@ -17,6 +17,7 @@ use crate::blocks::Blocks;
 use crate::config::{Config, TabLabel};
 use crate::font::Cell;
 use crate::marks::Mark;
+use crate::pictures::{self, Pictures};
 use crate::pty::{self, Msg};
 use crate::remote::stream::Tap;
 use crate::shell::{self, Launch};
@@ -49,11 +50,12 @@ pub struct GridSize {
 
 impl GridSize {
     pub fn window_size(self, cell: Cell) -> WindowSize {
+        let (cell_width, cell_height) = pictures::unit(cell);
         WindowSize {
             num_lines: self.lines as u16,
             num_cols: self.cols as u16,
-            cell_width: cell.w as u16,
-            cell_height: cell.h as u16,
+            cell_width: cell_width as u16,
+            cell_height: cell_height as u16,
         }
     }
 }
@@ -76,6 +78,8 @@ pub struct Session {
     /// For phones that watch it.
     pub tap: Arc<Tap>,
     blocks: Arc<Mutex<Blocks>>,
+    /// What programs have shown.
+    pictures: Arc<Mutex<Pictures>>,
     pub pty: pty::Handle,
     pub shell: String,
     pub marked: bool,
@@ -139,7 +143,9 @@ impl Session {
         let listener = Listener { id, proxy: proxy.clone() };
         let term = Arc::new(FairMutex::new(Term::new(term_config(config), &size, listener)));
         let pty = tty::new(&options, size.window_size(cell), id).map_err(|e| format!("Could not start {name}: {e}"))?;
-        Self::attach(id, name, has_marks, term, proxy, pty::Source::Shell(pty))
+        let session = Self::attach(id, name, has_marks, term, proxy, pty::Source::Shell(pty))?;
+        session.pictures().unit = pictures::unit(cell);
+        Ok(session)
     }
 
     /// For a program that Windows started and wants shown.
@@ -196,12 +202,27 @@ impl Session {
         let listener = Listener { id, proxy: proxy.clone() };
         let blocks = Arc::new(Mutex::new(Blocks::default()));
         let marked = blocks.clone();
+        let pictures = Arc::new(Mutex::new(Pictures::new((10.0, 20.0))));
+        let (shown, answers) = (pictures.clone(), listener.clone());
         let send = move |event| drop(proxy.send_event(UserEvent::Shell(id, event)));
         let send_prompt = send.clone();
         let mut folder: Option<PathBuf> = None;
         let at_prompt = Arc::new(Mutex::new(None));
         let prompted = at_prompt.clone();
         let on_mark = move |mark: Mark, term: &mut Term<Listener>| {
+            match &mark {
+                Mark::Picture(body) => {
+                    let (print, answer) = lock(&shown).take(body, term);
+                    answer.into_iter().for_each(|answer| answers.send_event(TermEvent::PtyWrite(answer)));
+                    return print;
+                }
+                Mark::CellSize => {
+                    let (w, h) = lock(&shown).unit;
+                    answers.send_event(TermEvent::PtyWrite(format!("\x1b[6;{h:.0};{w:.0}t")));
+                    return None;
+                }
+                _ => {}
+            }
             if let Some(block) = lock(&marked).apply(&mark, term) {
                 let (command, took) = (block.command.clone(), block.took.unwrap_or_default());
                 send(ShellEvent::Done { command, took, failed: block.failed() });
@@ -213,6 +234,7 @@ impl Session {
                 Mark::Run(_) => send(ShellEvent::Started),
                 _ => {}
             }
+            None
         };
         let (printed, printed_term) = (blocks.clone(), term.clone());
         let after_turn = move || {
@@ -235,6 +257,7 @@ impl Session {
             term,
             tap,
             blocks,
+            pictures,
             pty,
             shell: name,
             marked: has_marks,
@@ -250,11 +273,16 @@ impl Session {
         lock(&self.blocks)
     }
 
+    pub fn pictures(&self) -> MutexGuard<'_, Pictures> {
+        lock(&self.pictures)
+    }
+
     pub fn write(&self, bytes: Vec<u8>) {
         self.pty.send(Msg::Input(bytes));
     }
 
     pub fn resize(&self, size: GridSize, cell: Cell) {
+        self.pictures().unit = pictures::unit(cell);
         if self.peer {
             return self.pty.send(Msg::Resize(size.window_size(cell)));
         }
@@ -339,7 +367,7 @@ fn resize_like_conpty<T: EventListener>(term: &mut Term<T>, size: GridSize) {
     };
     let cursor = term.grid().cursor.point.line.0;
     let count = 1 + (1..=cursor).filter(|&line| starts(term, line)).count();
-    let blank = |line: i32| term.grid()[Line(line)].into_iter().all(|cell| cell.c == ' ');
+    let blank = |line: i32| pictures::blank(&term.grid()[Line(line)]);
     let used = (cursor + 1..term.screen_lines() as i32).rev().find(|&line| !blank(line)).unwrap_or(cursor) + 1;
     if size.cols != term.columns() {
         // Without the empty lines below, or wrapping would push the first lines out.
@@ -439,6 +467,7 @@ mod tests {
         let marked = blocks.clone();
         let on_mark = move |mark: Mark, term: &mut Term<VoidListener>| {
             lock(&marked).apply(&mark, term);
+            None
         };
         let source = pty::Source::Shell(tty::new(&options, cell(wide), 0).unwrap());
         let shell = pty::spawn(source, term.clone(), Arc::default(), VoidListener, on_mark, || {}).unwrap();

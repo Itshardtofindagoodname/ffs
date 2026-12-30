@@ -58,6 +58,8 @@ pub struct Page {
     pub links: Vec<String>,
     /// The files of pictures.
     pub pictures: Vec<String>,
+    /// Lines stay as long as they are, as in an editor.
+    pub unwrapped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,7 +109,7 @@ pub fn text(source: &str) -> Page {
         quoted: 0,
         above: 0.0,
     });
-    Page { items: items.collect(), ..Page::default() }
+    Page { items: items.collect(), unwrapped: true, ..Page::default() }
 }
 
 /// The files of a folder, each one a link.
@@ -124,7 +126,7 @@ pub fn folder(entries: Vec<(String, String)>) -> Page {
 
 /// What an agent has changed, file by file.
 pub fn changes(list: &[Change]) -> Page {
-    let mut page = Page::default();
+    let mut page = Page { unwrapped: true, ..Page::default() };
     let muted = Look { muted: true, ..Look::default() };
     let span = |text: String, look| Span { text, look };
     let counts = |added: usize, removed: usize| {
@@ -459,6 +461,15 @@ fn wrap(spans: &[Span], width: usize) -> Vec<Vec<Run>> {
     lines
 }
 
+/// How many columns the longest line takes.
+pub fn widest(lines: &[Line]) -> usize {
+    let end = |line: &Line| {
+        let run = line.runs.last()?;
+        Some(line.indent + run.column + run.text.chars().map(|c| wide(c) as usize).sum::<usize>())
+    };
+    lines.iter().filter_map(end).max().unwrap_or(0)
+}
+
 fn width(spans: &[Span]) -> usize {
     let text: String = spans.iter().map(|s| s.text.as_str()).collect();
     text.split('\n').map(|line| line.chars().map(|c| wide(c) as usize).sum()).max().unwrap_or(0)
@@ -489,7 +500,7 @@ pub fn lay_out(page: &Page, columns: usize, tall: impl Fn(usize, usize) -> f32) 
     let mut y = 0.0;
     for (i, Placed { item, indent, quoted, above }) in page.items.iter().enumerate() {
         let left = indent + 2 * quoted;
-        let room = columns.saturating_sub(left).max(4);
+        let room = if page.unwrapped { usize::MAX / 4 } else { columns.saturating_sub(left).max(4) };
         y += above;
         let mut put = |height: f32, size: f32, back: Back, runs: Vec<Run>| {
             lines.push(Line { y, height, size, indent: left, quoted: *quoted, back, runs, item: i });
@@ -498,7 +509,7 @@ pub fn lay_out(page: &Page, columns: usize, tall: impl Fn(usize, usize) -> f32) 
         match item {
             Item::Text { marker, spans, size } => {
                 let hang = marker.chars().count();
-                let room = ((room as f32 / size) as usize).saturating_sub(hang);
+                let room = if *size == 1.0 { room } else { (room as f32 / size) as usize }.saturating_sub(hang);
                 for (n, mut runs) in wrap(spans, room).into_iter().enumerate() {
                     runs.iter_mut().for_each(|run| run.column += hang);
                     if n == 0 && hang > 0 {
@@ -637,9 +648,9 @@ mod tests {
         assert_eq!((text(0).as_str(), text(1).as_str()), ("2 files  +2  −2", "a.rs  +1  −1"));
         assert_eq!((text(2).as_str(), lines[2].back), ("1   a", Back::None));
         assert_eq!((text(3).as_str(), lines[3].back), ("2 − b", Back::Change(false)));
-        // Both parts of a long line look added.
-        assert_eq!((text(4).as_str(), lines[4].back), ("2 + long words", Back::Change(true)));
-        assert_eq!((lines[5].runs[0].column, lines[5].back), (4, Back::Change(true)));
+        // Long lines are not folded, there is a scrollbar for them.
+        assert_eq!((text(4).as_str(), lines[4].back), ("2 + long words here", Back::Change(true)));
+        assert_eq!(widest(&lines), 21, "the title of the second file");
     }
 
     #[test]

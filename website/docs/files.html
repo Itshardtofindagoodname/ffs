@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What it installs, ffs docs</title>
+<meta name="description" content="Every file, folder and registry key, and how to remove them.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="What it installs, ffs docs">
+<meta property="og:description" content="Every file, folder and registry key, and how to remove them.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../fx.js" defer></script>
+<script src="../site.js" data-root="../" defer></script>
+</head>
+<body class="docs">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a><a href="../docs/index.html" aria-current="page">Docs</a><a href="../compare.html">Compare</a><a href="../download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<div class="book">
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html" aria-current="page">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<article class="prose">
+<header><div><h1>What it installs</h1></div></header>
+<p>Nothing runs at login unless you turn on <code>ffs sign-in</code>, and nothing is installed for other users.</p>
+<p><strong>Windows</strong> (setup.exe)</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>what</th>
+<th>where</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ffs.exe</code>, <code>ffs.com</code>, <code>ffs.png</code>, and the console of Windows Terminal, <code>conpty.dll</code> and <code>OpenConsole.exe</code></td>
+<td><code>%LOCALAPPDATA%\Programs\ffs</code></td>
+</tr>
+<tr>
+<td>a Start menu entry</td>
+<td>your Start menu</td>
+</tr>
+<tr>
+<td>that folder on your <code>PATH</code></td>
+<td>your user environment, so new terminals know <code>ffs</code></td>
+</tr>
+<tr>
+<td>&quot;Open in ffs&quot; on folders, the background of folders and drives</td>
+<td>your file associations, <code>HKCU\Software\Classes</code>. On Windows 11 under &quot;Show more options&quot;</td>
+</tr>
+<tr>
+<td>the name and icon of its notifications</td>
+<td><code>HKCU\Software\Classes\AppUserModelId</code></td>
+</tr>
+</tbody></table></div>
+<p>The uninstaller in Settings, Apps closes ffs, turns <code>ffs default-terminal</code> off and removes all of the above.</p>
+<p><strong>macOS</strong>: <code>ffs.app</code> in <code>/Applications</code>, or in <code>~/Applications</code> if that is not writable. One binary for both kinds of
+Mac, signed ad hoc.</p>
+<p><strong>Linux</strong>: the <code>.deb</code> installs <code>/usr/bin/ffs</code>, its <code>.desktop</code> file, its icon, the <code>xterm-ffs</code> terminfo entry and this
+readme, and depends on libxkbcommon, libxcursor, libxi and Vulkan or OpenGL. The install script without apt puts
+<code>ffs</code> in <code>~/.local/bin</code>, the <code>.desktop</code> file in <code>~/.local/share/applications</code> and the icon in
+<code>~/.local/share/icons</code>.</p>
+<p><strong>What ffs writes while it runs</strong></p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>file or folder</th>
+<th>in</th>
+<th>what</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ffs.toml</code></td>
+<td><code>%APPDATA%\ffs</code>, <code>~/.config/ffs</code>, <code>~/Library/Application Support/ffs</code></td>
+<td>your settings, only once you change one</td>
+</tr>
+<tr>
+<td><code>fonts/</code>, <code>packs/</code></td>
+<td>next to <code>ffs.toml</code></td>
+<td>fonts you added, packs you installed</td>
+</tr>
+<tr>
+<td><code>claude/</code></td>
+<td>next to <code>ffs.toml</code></td>
+<td>the add-on for Claude Code, once you connect it, see <a href="../docs/agents.html">AI agents</a></td>
+</tr>
+<tr>
+<td><code>history.txt</code></td>
+<td><code>%LOCALAPPDATA%\ffs</code>, <code>~/.local/share/ffs</code>, <code>~/Library/Application Support/ffs</code></td>
+<td>the commands you ran, for suggestions</td>
+</tr>
+<tr>
+<td><code>shell/</code></td>
+<td>the same folder</td>
+<td>the scripts that mark prompts and commands, see <a href="../docs/blocks.html">Command blocks</a></td>
+</tr>
+<tr>
+<td><code>web/</code></td>
+<td>the same folder</td>
+<td>the cache and cookies of web previews, Windows only</td>
+</tr>
+</tbody></table></div>
+<p>Recordings go to your videos folder. Your own shell profile is never changed: ffs starts the shell with its script,
+and the script loads your profile.</p>
+
+<nav class="near" aria-label="Previous and next page"><a href="shells.html"><span>Before</span>Shells</a><a href="troubleshooting.html"><span>Next</span>Troubleshooting</a></nav>
+</article>
+<aside class="toc"></aside>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="../docs/first-steps.html">First steps</a><a href="../docs/keys.html">Keys</a><a href="../docs/commands.html">Commands</a><a href="../docs/settings.html">Settings</a><a href="../docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="../download.html">Download</a><a href="../compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

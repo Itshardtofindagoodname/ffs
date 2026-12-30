@@ -41,6 +41,7 @@ struct Glyph {
 #[derive(PartialEq, Eq, Hash)]
 enum GlyphKey {
     Text { c: char, variant: Variant, px: u32, cell: (u32, u32), span: u32 },
+    Joined { glyph: u16, variant: Variant, px: u32, cell: (u32, u32) },
     Ui { c: char, font: UiFont, px: u32, shift: u8 },
 }
 
@@ -316,6 +317,15 @@ impl Gpu {
             return *glyph;
         }
         let image = fonts.raster(c, variant, px, cell, span);
+        self.store(key, image)
+    }
+
+    fn joined_glyph(&mut self, fonts: &mut Fonts, glyph: u16, variant: Variant, px: f32, cell: Cell) -> Option<Glyph> {
+        let key = GlyphKey::Joined { glyph, variant, px: px.to_bits(), cell: (cell.w as u32, cell.h as u32) };
+        if let Some(glyph) = self.glyphs.get(&key) {
+            return *glyph;
+        }
+        let image = fonts.joined_raster(glyph, variant, px, cell);
         self.store(key, image)
     }
 
@@ -704,6 +714,14 @@ impl<'a> Frame<'a> {
             return;
         }
         if let Some(g) = self.gpu.glyph(self.fonts, c, variant, self.px, self.cell, span) {
+            let quad = self.quad([x + g.left, y + self.cell.baseline + g.top, g.w, g.h], g.uv, color, g.kind);
+            self.over.push(quad);
+        }
+    }
+
+    /// A part of a ligature, see `Fonts::join`.
+    pub fn joined(&mut self, glyph: u16, x: f32, y: f32, color: Rgb, variant: Variant) {
+        if let Some(g) = self.gpu.joined_glyph(self.fonts, glyph, variant, self.px, self.cell) {
             let quad = self.quad([x + g.left, y + self.cell.baseline + g.top, g.w, g.h], g.uv, color, g.kind);
             self.over.push(quad);
         }

@@ -1,0 +1,5 @@
+{
+  "name": "ffs-quiet",
+  "version": "1.0.0",
+  "description": "One line for every change and command, ffs shows the rest next to the conversation"
+}

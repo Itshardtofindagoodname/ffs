@@ -464,7 +464,7 @@ fn another_ffs_works_in_the_same_shell() {
     let size = GridSize { cols: 90, lines: 20 };
     let term = Arc::new(FairMutex::new(Term::new(term::Config::default(), &size, VoidListener)));
     let source = pty::Source::Peer(Box::new(one));
-    let keys = pty::spawn(source, term.clone(), Arc::default(), VoidListener, |_, _| {}, || {}).unwrap();
+    let keys = pty::spawn(source, term.clone(), Arc::default(), VoidListener, |_, _| None, || {}).unwrap();
     keys.send(Msg::Resize(WindowSize { num_cols: 90, num_lines: 20, cell_width: 10, cell_height: 20 }));
     let shows = |term: &FairMutex<Term<VoidListener>>, wanted: &str| {
         let since = Instant::now();
@@ -536,7 +536,7 @@ impl Shell {
         let term = Arc::new(FairMutex::new(Term::new(term::Config::default(), &size, VoidListener)));
         let source = pty::Source::Shell(tty::new(&options, window, 0).unwrap());
         let tap = Arc::new(Tap::default());
-        let pty = pty::spawn(source, term.clone(), tap.clone(), VoidListener, |_, _| {}, || {}).unwrap();
+        let pty = pty::spawn(source, term.clone(), tap.clone(), VoidListener, |_, _| None, || {}).unwrap();
         Self { term, tap, pty }
     }
 }

@@ -8,6 +8,10 @@ pub enum Mark {
     Done(Option<i32>),
     Folder(PathBuf),
     Message(String),
+    /// All of what a program sent for a picture, see `pictures`.
+    Picture(Vec<u8>),
+    /// A program asks how large a cell is.
+    CellSize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -18,14 +22,84 @@ pub enum Piece<'a> {
 
 const OURS: [&[u8]; 4] = [b"133;", b"7;", b"9;", b"777;"];
 const LONGEST: usize = 64 * 1024;
+pub const LONGEST_PICTURE: usize = 48 * 1024 * 1024;
+const CELL_SIZE: &[u8] = b"[16t";
+
+/// What an escape starts.
+enum Start {
+    Other,
+    /// The rest has to come first.
+    Unknown,
+    Mark,
+    Picture,
+    CellSize,
+}
+
+fn start(rest: &[u8]) -> Start {
+    let begins = |with: &[u8]| rest.starts_with(with) || with.starts_with(rest);
+    if rest.starts_with(CELL_SIZE) {
+        return Start::CellSize;
+    }
+    if [&b"_G"[..], b"]1337;File="].iter().any(|with| rest.starts_with(with)) {
+        return Start::Picture;
+    }
+    if let Some(body) = rest.strip_prefix(b"P") {
+        // Sixel, after up to three numbers.
+        return match body.iter().take(32).position(|b| !b.is_ascii_digit() && *b != b';') {
+            Some(at) if body[at] == b'q' => Start::Picture,
+            None if body.len() < 32 => Start::Unknown,
+            _ => Start::Other,
+        };
+    }
+    let body = rest.strip_prefix(b"]");
+    if body.is_some_and(|body| OURS.iter().any(|ours| body.starts_with(ours) || ours.starts_with(body))) {
+        return Start::Mark;
+    }
+    let unknown = rest.is_empty() || [CELL_SIZE, b"_G", b"]1337;File="].iter().any(|with| begins(with));
+    if unknown { Start::Unknown } else { Start::Other }
+}
+
+/// Where a picture ends that starts with `body`, looking from `from` on, and how long that end is. None is 0 long if
+/// something else cut it off.
+fn picture_end(body: &[u8], from: usize) -> Option<(usize, usize)> {
+    let bell = body.first() == Some(&b']');
+    let ends = |b: u8| matches!(b, 0x1b | 0x18 | 0x1a) || (b == 7 && bell);
+    let i = from + body.get(from..)?.iter().position(|&b| ends(b))?;
+    match (body[i], body.get(i + 1)) {
+        (0x1b, None) => None,
+        (0x1b, Some(b'\\')) => Some((i, 2)),
+        (7, _) => Some((i, 1)),
+        _ => Some((i, 0)),
+    }
+}
 
 #[derive(Default)]
 pub struct Scanner {
     held: Vec<u8>,
+    /// A picture that has not ended yet, and whether it is too large to keep.
+    picture: Option<(Vec<u8>, bool)>,
 }
 
 impl Scanner {
     pub fn feed(&mut self, bytes: &[u8], mut out: impl FnMut(Piece)) {
+        let mut bytes = bytes;
+        if let Some((mut body, mut too_large)) = self.picture.take() {
+            // Only what is new can end it, or many small pieces of a large picture would take forever.
+            let old = body.len();
+            body.extend_from_slice(bytes);
+            let Some((len, close)) = picture_end(&body, old - 1) else {
+                if body.len() > LONGEST_PICTURE {
+                    (body, too_large) = (vec![body[0], body[body.len() - 1]], true);
+                }
+                self.picture = Some((body, too_large));
+                return;
+            };
+            bytes = &bytes[(len + close).saturating_sub(old)..];
+            body.truncate(len);
+            if close > 0 && !too_large {
+                out(Piece::Mark(Mark::Picture(body)));
+            }
+        }
         let joined;
         let data = if self.held.is_empty() {
             bytes
@@ -39,13 +113,35 @@ impl Scanner {
         while let Some(at) = data[i..].iter().position(|&b| b == 0x1b).map(|p| p + i) {
             let rest = &data[at + 1..];
             let body = rest.strip_prefix(b"]");
-            let maybe_ours = match body {
-                Some(body) => OURS.iter().any(|o| body.starts_with(o) || o.starts_with(body)),
-                None => rest.is_empty(),
-            };
-            if !maybe_ours {
-                i = at + 1;
-                continue;
+            match start(rest) {
+                Start::Mark => {}
+                Start::Other => {
+                    i = at + 1;
+                    continue;
+                }
+                Start::Unknown => {
+                    end = at;
+                    break;
+                }
+                found @ (Start::Picture | Start::CellSize) => {
+                    if at > sent {
+                        out(Piece::Text(&data[sent..at]));
+                    }
+                    if matches!(found, Start::CellSize) {
+                        out(Piece::Mark(Mark::CellSize));
+                        i = at + 1 + CELL_SIZE.len();
+                    } else if let Some((len, close)) = picture_end(rest, 0) {
+                        if close > 0 {
+                            out(Piece::Mark(Mark::Picture(rest[..len].to_vec())));
+                        }
+                        i = at + 1 + len + close;
+                    } else {
+                        self.picture = Some((rest.to_vec(), false));
+                        i = data.len();
+                    }
+                    sent = i;
+                    continue;
+                }
             }
             let Some((len, close)) = body.and_then(terminator) else {
                 if data.len() - at > LONGEST {
@@ -170,6 +266,26 @@ mod tests {
         }
         let bytes: Vec<&[u8]> = all.chunks(1).collect();
         assert_eq!(scan(&bytes), (text, marks));
+    }
+
+    #[test]
+    fn pictures_are_found_wherever_the_output_is_cut() {
+        let all = b"a\x1bP0;1;0q#1~~-~\x1b\\b\x1b_Ga=T,i=1;AAAA\x1b\\c\x1b]1337;File=inline=1:QUJD\x07d\x1b[16te\x1b[1mf\x1bP$qm\x1b\\";
+        let text = b"abcde\x1b[1mf\x1bP$qm\x1b\\".to_vec();
+        let picture = |body: &[u8]| Mark::Picture(body.to_vec());
+        let marks = vec![
+            picture(b"P0;1;0q#1~~-~"),
+            picture(b"_Ga=T,i=1;AAAA"),
+            picture(b"]1337;File=inline=1:QUJD"),
+            Mark::CellSize,
+        ];
+        for cut in 0..all.len() {
+            assert_eq!(scan(&[&all[..cut], &all[cut..]]), (text.clone(), marks.clone()), "cut at {cut}");
+        }
+        let bytes: Vec<&[u8]> = all.chunks(1).collect();
+        assert_eq!(scan(&bytes), (text, marks));
+        // One that never ends does not take the next sequence with it.
+        assert_eq!(scan(&[b"\x1bPq#1~~", b"~\x1b[0mok"]), (b"\x1b[0mok".to_vec(), vec![]));
     }
 
     #[test]

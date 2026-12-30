@@ -18,10 +18,9 @@
 
 </div>
 
-![A quick look at ffs: commands typed with animated letters, command blocks, the history dropdown, split panes, a search, a tab dragged into a pane, Claude Code showing a PDF and a page it wrote, pinned folders, a second computer and a phone in the same shell, and a recording that plays next to it](website/demo.gif)
+![A quick look at ffs 5.3.0: commands with their run times, a chart and a photo in the output, a PDF and a source file next to the shell, scrollbars being dragged, a tab with two panes that is detached and attached again, and four themes](website/demo.gif)
 
-<sub>Recorded on Windows 11 with ffs 3.1.0, in the theme MaterialOcean with the waves as wallpaper. Parts of it play
-faster than real time. The [website](website/index.html) has a film for each feature.</sub>
+<sub>Recorded on Windows 11 with ffs 5.3.0, faster than real time.</sub>
 
 ## Contents
 
@@ -58,14 +57,17 @@ What it does differently:
   it may open your files too. No account, no server in between.
 - **It records itself.** Ctrl+Shift+M makes a GIF or MP4 straight from the GPU, without a screen recorder, other
   windows or notifications.
-- **It starts fast.** On the computer it was built on, a cold start shows a window in about 270 ms and a new window
-  from the background in about 60 ms. See [the comparison](#7-comparison-with-other-terminals).
+- **Sessions go on without a window.** `ffs detach` puts a tab away while its programs keep running, `ffs attach`
+  brings it back, as in tmux. See [Sessions](#sessions-that-go-on-without-a-window).
+- **Pictures and ligatures.** Programs can draw pictures with sixel, kitty or iTerm2, also on Windows, and `->` or `!=`
+  become one sign in fonts that have it.
+- **It starts fast.** On the computer it was built on, a cold start shows a window in about 250 ms and a new window
+  from the background in about 56 ms. See [the comparison](#7-comparison-with-other-terminals).
 
 Why you might like it: you want a terminal that feels alive without plugins or a JavaScript runtime, you work with AI
 agents and want their documents and pages where the conversation is, or you record terminals for docs and talks.
-Why you might not: ffs has no ligatures, no inline image protocols (sixel, kitty, iTerm2) and no multiplexer of its
-own, and on Linux web pages open in your browser. It was developed on Windows; on macOS and Linux the automated tests
-pass and the window opens in CI, but it has seen less use there.
+It was developed on Windows; on macOS and Linux the automated tests pass and the window opens in CI, but it has seen
+less use there. [When another terminal suits you better](#when-another-terminal-suits-you-better) says what else to know.
 
 ## 2. Installation and build
 
@@ -151,8 +153,9 @@ cd android
 The packages come from `packaging/windows/ffs.iss` (Inno Setup), `packaging/macos/package.sh` and
 `packaging/linux/package.sh`. A tag `v*` tests, builds and releases Windows, Linux, macOS and Android on GitHub
 Actions, each on its own: when Windows passes, Windows is out, whatever the others do. A push to `main` with a new
-version in `Cargo.toml` makes that tag by itself, in `.github/workflows/version.yml`. `website/` is a plain folder of files to put on any host, and the page
-always links to the newest release.
+version in `Cargo.toml` makes that tag by itself, in `.github/workflows/version.yml`. `website/` is a plain folder of files to put at the root of any host, and its
+downloads always follow the newest release. Its pages are written by `website-src`: the docs come from this readme and the
+themes from `src/theme.rs`, so after a change to either, run `npm ci` once and then `npm run build` in there.
 The app of a release is signed with the key in the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep that key: phones only take updates that are signed with it.
 
@@ -167,7 +170,7 @@ Nothing runs at login unless you turn on `ffs sign-in`, and nothing is installed
 
 | what | where |
 |---|---|
-| `ffs.exe`, `ffs.com`, `ffs.png` | `%LOCALAPPDATA%\Programs\ffs` |
+| `ffs.exe`, `ffs.com`, `ffs.png`, and the console of Windows Terminal, `conpty.dll` and `OpenConsole.exe` | `%LOCALAPPDATA%\Programs\ffs` |
 | a Start menu entry | your Start menu |
 | that folder on your `PATH` | your user environment, so new terminals know `ffs` |
 | "Open in ffs" on folders, the background of folders and drives | your file associations, `HKCU\Software\Classes`. On Windows 11 under "Show more options" |
@@ -189,6 +192,7 @@ readme, and depends on libxkbcommon, libxcursor, libxi and Vulkan or OpenGL. The
 |---|---|---|
 | `ffs.toml` | `%APPDATA%\ffs`, `~/.config/ffs`, `~/Library/Application Support/ffs` | your settings, only once you change one |
 | `fonts/`, `packs/` | next to `ffs.toml` | fonts you added, packs you installed |
+| `claude/` | next to `ffs.toml` | the add-on for Claude Code, once you connect it, see [AI agents](#ai-agents) |
 | `history.txt` | `%LOCALAPPDATA%\ffs`, `~/.local/share/ffs`, `~/Library/Application Support/ffs` | the commands you ran, for suggestions |
 | `shell/` | the same folder | the scripts that mark prompts and commands, see [Command blocks](#command-blocks) |
 | `web/` | the same folder | the cache and cookies of web previews, Windows only |
@@ -208,6 +212,10 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs <folder>` | open a window in that folder |
 | `ffs quit` | close everything, also the part in the background |
 | `ffs show <file or address>` | look at it next to the shell. `--tab` for a tab of its own, `--close` to close it |
+| `ffs detach`, `ffs detach <name>` | this tab goes on without a window, see [Sessions](#sessions-that-go-on-without-a-window) |
+| `ffs sessions` | the ones that do |
+| `ffs attach`, `ffs attach <name>` | bring one back, by its name or number |
+| `ffs end <name>` | stop one |
 | `ffs agents on`, `ffs agents off` | tell Claude Code, Codex, Gemini CLI and opencode about `ffs show`, or take it back |
 | `ffs mcp` | the MCP server that agents start, see [AI agents](#ai-agents) |
 | `ffs settings` | list all settings with their values |
@@ -257,6 +265,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+W | close the pane, preview or tab |
 | Ctrl+Shift+D, Ctrl+Shift+S | split to the right, split down |
 | Ctrl+Shift+J, Ctrl+Shift+Z | next pane, show only this pane (and all again) |
+| Ctrl+Shift+H, Ctrl+Shift+U | detach this tab, attach a detached session |
 | Ctrl+Shift+F | search the output |
 | Ctrl+Shift+L | list the links and files on the screen |
 | Ctrl+Shift+P | move the preview to a tab, or back |
@@ -269,6 +278,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | right click | a menu for the tab, the pin or the pane, with copy, paste, close, git and your agents |
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | text size |
 | Shift+PageUp, Shift+PageDown | scroll |
+| Shift+wheel, Left, Right | scroll a preview sideways |
 | Ctrl+click, Ctrl+Shift+click | open a link or file next to the shell, or outside of ffs |
 
 Shift selects text in programs that use the mouse, and Shift+right click opens the menu there. Ctrl+T does not reach
@@ -385,11 +395,9 @@ Codex, Gemini CLI, opencode, GitHub Copilot, Cursor, Aider, Amp, Goose, Qwen Cod
 folder, in a tab of its own. "Go on with an old session" lists what Claude Code, Codex, Gemini CLI, opencode and
 Copilot have saved for the folder, and "Pin an agent or a session" keeps one [above the tabs](#pins).
 
+![Claude Code changed two files, one line for each in the conversation and the diff next to it](docs/images/agent-diff.png)
+
 ![Claude Code in ffs has opened report.pdf next to the conversation](docs/images/agent-pdf.png)
-
-![Claude Code in ffs has opened a GitHub page next to the conversation](docs/images/agent-web.png)
-
-![Next to an agent, the diff of the three files it changed](docs/images/agent-diff.png)
 
 **What an agent changes opens next to it**, as a diff that grows while it works: each file, with the lines that are new
 in green and the ones that are gone in red. This works with every agent of the list above and needs no setup. Close it
@@ -411,7 +419,13 @@ writing updates as it writes. `ffs agents off` takes it back.
 **The conversation stays text.** ffs also asks connected agents not to print code. Instead they say something like
 "Updating src/app.js, check the ffs sidebar", and the change is in the diff next to them. Ctrl+click (Cmd+click on macOS)
 the name to open the whole file there, or ask for the code and the agent prints it. It is a request, so how strictly an
-agent follows it is up to the agent, and the diffs that some print by themselves after an edit are not ffs's to hide.
+agent follows it is up to the agent.
+
+Claude Code also prints a diff after each edit by itself. When you connect it, ffs installs a small add-on for it that
+draws one line instead, like "Edit src/app.js +3 −1", and does the same for commands that worked. Only what is drawn
+changes: the model reads the same as before, so it costs no tokens. Questions for permission still show everything, so do errors, and
+Ctrl+O in Claude Code shows it all. It needs Claude Code 2.1.287, does nothing in other terminals, and goes away with
+`ffs agents off`. Connected already with an older ffs? Run `ffs agents on` once more.
 
 For any other agent, add the MCP server `ffs mcp`, or write into its instructions: *Run `ffs show <file or address>`
 to show the user a document, a picture or a web page. Do not print code, name the file you change instead.*
@@ -440,6 +454,11 @@ Ctrl+Shift+L lists everything on the screen that can be opened.
 | Markdown, text, source code, folders | in the colors and font of the terminal, with working links |
 | PNG, JPEG, GIF, WebP, BMP, ICO | Ctrl+wheel zooms |
 | PDF, HTML, SVG, audio, video, web pages | in a web view, on Windows and macOS. Linux opens them in your own programs |
+
+![A long source file next to the shell, with a scrollbar at the right and one at the bottom](docs/images/scrollbars.png)
+
+Code is not wrapped. Files, pictures you zoomed into, web pages and PDFs have a scrollbar at the right and one at the
+bottom, which you can drag to get anywhere fast. A click next to the handle jumps there.
 
 A preview follows changes of its file. Drag the line next to it to change its width. Its buttons go back, reload,
 open the page outside, move it to a tab of its own and close it. On Windows, web pages and the PDF viewer follow the
@@ -485,6 +504,47 @@ folder. A right click on a pin closes its terminal, removes the pin, or both. In
 
 An agent can be pinned too, as a new session or an old one. While it runs, pin its tab like any other: the pin goes on
 with that session, also after a restart. Or right-click, choose "Open with agent" and then "Pin an agent or a session".
+
+### Sessions that go on without a window
+
+![Choosing a detached session with two panes to attach it again](docs/images/sessions.png)
+
+ffs has the part of tmux that people miss most, built in. Ctrl+Shift+H, or `ffs detach build` in the shell, takes the
+tab out of its window. All its panes keep running in the background, also when no window is open. `ffs sessions` lists
+them with what they do, and `ffs attach build` or Ctrl+Shift+U brings one back with its output, its splits and its
+running programs. `ffs end build` stops one.
+
+`ffs keep-sessions on` does it for every tab when you close a window. Paired phones and computers see detached sessions
+too, so a build you detached at the desk can be watched from the sofa. A command that ends after a while tells you with
+a notification.
+
+Used to tmux? `ffs tmux-keys on` gives you Ctrl+B and then:
+
+| key | | key | |
+|---|---|---|---|
+| `d` | detach | `s` | choose a session |
+| `%` | split to the right | `"` | split down |
+| `o`, arrows | another pane | `z` | only this pane, and all again |
+| `c` | new tab | `n`, `p`, `1` to `9` | another tab |
+| `x` | close | `[`, `]` | search, paste |
+
+Ctrl+B twice sends it to the program.
+
+**How it works.** All windows of ffs belong to one process in the background, which holds the shells. A detached tab is
+one that no window shows. So sessions end with `ffs quit`, or when the computer restarts.
+
+### Pictures from programs
+
+![A bar chart and a photo in the output of two commands, drawn with sixel and the kitty protocol](docs/images/pictures.png)
+
+Programs such as `chafa`, `timg`, `yazi` or matplotlib can draw pictures into the terminal. ffs understands the three ways they
+do it, sixel, the kitty graphics protocol and the inline images of iTerm2, so most programs find one by themselves. Pictures
+scroll with the text, survive a change of the window size and are cut where text covers them.
+
+**How it works.** ffs decodes the picture, reserves the cells it covers and draws it there on the GPU. It keeps up to
+128 MB of them for each shell and forgets the oldest first. The console that comes with Windows swallows sixel and kitty pictures, so
+ffs brings the newer one from Windows Terminal. Of the kitty protocol, animations, pictures by file name and Unicode
+placeholders are missing.
 
 ### ffs remote, your sessions on a phone or another computer
 
@@ -708,6 +768,8 @@ updates = true
 agents = true            # show what AI agents change, and let them show you things
 remote = false           # let paired phones and computers connect
 sign_in = false          # start in the background when you sign in
+keep_sessions = false    # closing a window leaves its shells running
+tmux_keys = false        # Ctrl+B and a letter, as in tmux
 pins = []                # up to 6 folders above the tabs, like ["C:/code/ffs", { folder = "C:/code/app", icon = "rocket" }]
                          # or an agent: { folder = "C:/code/ffs", agent = "opencode", session = "ses_..." }, new without a session
 shell_integration = true
@@ -720,6 +782,7 @@ family = ""              # any installed monospace font, or one of ffs: JetBrain
 size = 13
 line_height = 1.7
 letter_spacing = 0       # pixels, -8 to 20
+ligatures = true         # join signs like -> if the font can
 
 [cursor]
 shape = "rounded"        # block, bar, underline, outline
@@ -789,108 +852,97 @@ Letters too far apart, or too close? `ffs letter-spacing -1` or the slider on th
 letters have different widths, like many of Google Fonts, gets columns as wide as its average letter, because a
 terminal needs columns. Wider letters are made a little narrower to fit.
 
+Signs like `->`, `!=`, `=>` and `<=` are joined if the font has ligatures. JetBrains Mono, which comes with ffs, does:
+`ffs font "JetBrains Mono"`. Under the cursor they come apart, so you see what you edit. `ffs ligatures off` turns it off.
+
 ## 7. Comparison with other terminals
 
 ### Speed
 
-Measured on one Windows 11 laptop (1920×1080) on 22 December 2026, with the release builds each project publishes.
-Each terminal starts `cmd.exe`, which writes a file and stays open. Every number is the median of 7 runs.
+Measured on one Windows 11 laptop (Core i5-11400H, 1920×1080) on 30 December 2026, with the current release of each
+project. Each terminal starts `cmd.exe`, which writes a file and stays open. Every number is the median of 7 runs, and
+the terminals took turns.
 
-| terminal | start | window | shell | memory |
-|---|---|---:|---:|---:|
-| ffs 1.4.1 | cold | 268 ms | **142 ms** | 141 MB |
-| ffs 1.4.1 | from the background | **62 ms** | **122 ms** | |
-| Windows Terminal 1.25 | already running | 210 ms | 254 ms | |
-| WezTerm 20240203 | cold | 401 ms | 330 ms | **39 MB** |
-| Alacritty 0.17.0 | cold | **191 ms** | 283 ms | 40 MB |
+| terminal | start | window | shell |
+|---|---|---:|---:|
+| ffs 5.3.0 | from the background | **56 ms** | **120 ms** |
+| ffs 5.3.0 | cold | 251 ms | **127 ms** |
+| Windows Terminal 1.25 | already running | 191 ms | 219 ms |
+| Windows Terminal 1.25 | cold | 398 ms | 429 ms |
+| Alacritty 0.17.0 | cold | 172 ms | 285 ms |
+| WezTerm 20240203 | cold | 347 ms | 301 ms |
 
-ffs has the shell running first in every case, because it starts the shell while the window is still being made, and
-a new window from the background is the fastest of all. Alacritty shows its empty window sooner on a cold start.
-ffs uses the most memory: about 140 MB, against about 40 MB for WezTerm and Alacritty.
+A new ffs window from the background is there in less than a third of the time Windows Terminal takes for one, and your
+shell is ready first in every case, because ffs starts it while the window is still being made.
 
 - **Window** is the time from starting the program until its window is on screen.
 - **Shell** is the time until the shell in it has run its first command.
-- **Memory** is the private memory of the terminal and everything it started, 3 seconds after it opened.
-- Windows Terminal was already running on that laptop, so it opened a new window in its running process. That is its
-  fast path, comparable to ffs in the background, and its memory is shared with the windows that were open, so it is
-  not listed.
-- Not measured: the time from a key to the screen. That needs a camera or a light sensor on the screen to measure
-  well, and the numbers above say nothing about it.
+- kitty, Ghostty and iTerm2 do not run on Windows and Warp was not measured, so they are compared on features only.
 
-kitty, Ghostty and iTerm2 do not run on Windows and Warp was not measured, so they are compared on features only.
+### Memory with a page and a PDF open
 
-### Memory with files and pages open
+Work in a terminal rarely stays in the terminal: there is a page of the documentation, and a PDF. ffs shows them next to
+the shell. With another terminal, a browser does. The same laptop and day, PowerShell 7 in both, each row on top of the one before:
 
-On its own ffs uses about twice the memory of Windows Terminal. It can use less than a terminal, a browser and a file
-manager together, because it shows files and pages itself. Measured on the same laptop on 22 December 2026, with
-PowerShell 7 in both terminals, each row on top of the one before:
+| open | ffs 5.3.0 | Windows Terminal 1.25 and Edge 159 | saved |
+|---|---:|---:|---:|
+| the shell and a web page | **492 MB** | 764 MB | 272 MB |
+| and a PDF | **628 MB** | 765 MB | 137 MB |
 
-| open | ffs 1.5.1 | separate apps | which apps |
-|---|---:|---:|---|
-| PowerShell | 193 MB | **94 MB** | Windows Terminal 1.25 |
-| and a folder | 200 MB | **192 MB** | and a File Explorer window |
-| and a web page | **356 MB** | 439 MB | and Edge 159 |
-| and a PDF | **458 MB** | 557 MB | and a second tab in Edge |
-
-With all of it open, ffs used about 100 MB less, close to a fifth. That is the memory of the File Explorer window:
-without it the separate apps need 457 MB, the same as ffs. If your browser is open anyway, another tab in it costs less
-than a page in ffs. About 30 MB of ffs is the PowerShell it keeps ready for the next tab, `ffs prewarm off` saves them.
-
-- The memory is private memory, as above, the median of 3 runs and of 6 for Edge. ffs includes the WebView2 processes
-  that show its pages. For File Explorer, which Windows always runs, only what the window added is counted.
-- ffs had its default settings and showed each thing in a tab of its own. PowerShell ran without a profile. Edge ran as
-  a guest, without extensions or an account. The page was a long one from the Rust documentation, stored on the laptop.
+- This is private memory of all processes involved, the median of 3 runs, which were within 2 % of each other. ffs
+  includes the WebView2 processes that show its pages.
+- The page is a long one of the Rust documentation, the PDF was printed from it, and both are on the laptop. Edge ran as a guest, with a new
+  profile and without extensions.
 
 ### Features
 
-What each terminal does without add-ons, from its own documentation in December 2026. "Add-on" names a well-known
-plugin or tool that brings it close.
+What each terminal does without add-ons, from its own documentation in December 2026.
 
 | | ffs | Windows Terminal | WezTerm | Alacritty | kitty | Ghostty | Warp | iTerm2 |
 |---|---|---|---|---|---|---|---|---|
 | Windows / macOS / Linux | ✓ ✓ ✓ | ✓ – – | ✓ ✓ ✓ | ✓ ✓ ✓ | – ✓ ✓ | – ✓ ✓ | ✓ ✓ ✓ | – ✓ – |
-| Drawn on the GPU | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Tabs and splits | ✓ | ✓ | ✓ | – (tmux) | ✓ | ✓ | ✓ | ✓ |
 | Effects on each typed, deleted or completed letter | ✓ 23, and your own in WGSL | – | – | – | – | – | – | – |
-| Effects on the whole screen | glass, backgrounds | pixel shaders, retro | – | – | – | GLSL shaders | – | – |
-| Command blocks with time and exit code | ✓ | marks | – | – | prompt jumps | prompt jumps | ✓ | marks |
-| Suggestions from the history | ✓ grey and dropdown | dropdown, after setup | – | – | – | – | ✓ | command history |
-| Files, PDFs and web pages next to the shell | ✓ | – | – | – | – | – | Markdown and code | – |
+| Files, PDFs and web pages next to the shell | ✓ | – | – | – | – | – | Markdown and code | web pages |
 | AI agents can open things in it | ✓ MCP, any agent | – | – | – | – | – | its own agent | its own AI chat |
 | Records itself to GIF or MP4 | ✓ | – | – | – | – | – | – | – |
-| Pictures from programs (sixel, kitty, iTerm2) | – | sixel | ✓ | – | ✓ | ✓ | ✓ | ✓ |
-| Ligatures | – | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
-| Multiplexer, remote sessions | – | – | ✓ | – | – | – | – | tmux -CC |
+| A phone in the same live session | ✓ directly, no account | – | – | – | – | – | through its cloud | – |
+| Command blocks with time and exit code | ✓ | marks | – | – | prompt jumps | prompt jumps | ✓ | marks |
+| Suggestions from the history | ✓ grey and dropdown | dropdown, after setup | – | – | – | – | ✓ | command history |
+| Sessions that go on without a window | ✓ | – | ✓ | – | – | – | – | ✓ |
+| Pictures from programs | ✓ sixel, kitty, iTerm2 | sixel | ✓ | – | kitty | kitty | kitty, iTerm2 | ✓ |
+| Ligatures | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
+| Tabs and splits | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
 | Settings | panel, TOML, `ffs <setting>` | panel, JSON | Lua | TOML | conf file | conf file | panel | panel |
-| License | GPL-3.0 | MIT | MIT | Apache-2.0 | GPL-3.0 | MIT | proprietary | GPL-2.0 |
-
-With add-ons the picture changes in places:
-
-- **Typing effects**: Hyper, an Electron terminal, gets sparks while typing from the
-  [hyperpower](https://github.com/vercel/hyperpower) plugin and its forks. kitty has a cursor trail. Neither changes
-  the letters themselves.
-- **Suggestions**: zsh-autosuggestions and fish give grey suggestions in any terminal, and fzf gives a searchable
-  history. ffs does it for PowerShell and bash too, without setup, and knows the folder each command ran in.
-- **Recording**: [asciinema](https://asciinema.org), [VHS](https://github.com/charmbracelet/vhs) and screen
-  recorders work with any terminal. asciinema records text rather than video, and VHS scripts a terminal of its own.
-  Neither records the effects of your own terminal.
-- **Previews**: in other terminals an agent opens files in your browser or editor, in another window.
-- **Ghostty on Windows**: community forks exist, the official builds are for macOS and Linux.
 
 Sources: [Windows Terminal shell integration and suggestions](https://learn.microsoft.com/en-us/windows/terminal/tutorials/shell-integration),
-[Windows Terminal appearance settings](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance),
-[WezTerm](https://wezterm.org/changelog.html), [kitty](https://sw.kovidgoyal.net/kitty/overview/),
+[WezTerm](https://wezterm.org/features.html), [WezTerm multiplexing](https://wezterm.org/multiplexing.html),
+[kitty](https://sw.kovidgoyal.net/kitty/overview/),
 [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/),
 [Ghostty](https://ghostty.org/docs/features), [Warp](https://docs.warp.dev/changelog/2025/),
 [Warp Markdown viewer](https://docs.warp.dev/terminal/more-features/markdown-viewer),
+[Warp session sharing](https://docs.warp.dev/agents/cli-agents/remote-control/),
+[iTerm2 features](https://iterm2.com/documentation-one-page.html),
 [iTerm2 AI chat](https://iterm2.com/documentation-ai-chat.html), [iTerm2 images](https://iterm2.com/images.html).
 Corrections are welcome as issues.
+
+### When another terminal suits you better
+
+ffs makes a few choices on purpose. This is what they cost, and for whom it matters.
+
+| what | why | when it matters |
+|---|---|---|
+| A window with only a shell uses about 180 MB. Windows Terminal, WezTerm and Alacritty use 70 to 85 MB | ffs keeps the next shell and the parts for effects and previews ready, that is where the quick start comes from. `ffs prewarm off` gives a part of it back | on a computer with 4 GB, or with many windows that only hold a shell |
+| Alacritty shows its first window about 80 ms sooner on a cold start | ffs prepares more before it shows one. It stays in the background, so this happens once | if you turn `background` off |
+| Detached sessions end when the computer restarts | they live in ffs, on your computer | for work on a server that must survive your laptop. Run tmux there, it works in ffs like anywhere |
+| On Linux, web pages and PDFs open in your browser | there is no web view that every Linux system has | if previews of pages are why you want ffs on Linux |
+| No scripting language for the settings | a panel, one file and `ffs <setting>` do it for most people | if your setup is a program in Lua, WezTerm is made for that |
 
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Themes come from [aniterm](https://github.com/Itshardtofindagoodname/aniterm) and belong to their
 authors. Font licenses are in `assets/fonts`, and the sources of the videos in `assets/loops`. Videos are decoded with
-[OpenH264](https://github.com/cisco/openh264) (BSD-2-Clause).
+[OpenH264](https://github.com/cisco/openh264) (BSD-2-Clause). On Windows ffs brings the console of
+[Windows Terminal](https://github.com/microsoft/terminal) (MIT), see `packaging/windows/console`.
 The icons of pins are [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache-2.0), from the symbols of
 [Nerd Fonts](https://www.nerdfonts.com).
 The phone's pages use [xterm.js](https://github.com/xtermjs/xterm.js) (MIT) and [pdf.js](https://github.com/mozilla/pdf.js)

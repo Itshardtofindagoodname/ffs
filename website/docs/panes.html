@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panes, tabs and pins, ffs docs</title>
+<meta name="description" content="Split, drag, group, and keep folders above the tabs.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="Panes, tabs and pins, ffs docs">
+<meta property="og:description" content="Split, drag, group, and keep folders above the tabs.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../fx.js" defer></script>
+<script src="../site.js" data-root="../" defer></script>
+</head>
+<body class="docs">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a><a href="../docs/index.html" aria-current="page">Docs</a><a href="../compare.html">Compare</a><a href="../download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<div class="book">
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="pictures.html">Pictures from programs</a><a href="panes.html" aria-current="page">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<article class="prose">
+<header><div><h1>Panes, tabs and pins</h1></div></header>
+<p>The tabs are in the sidebar, each with its folder and branch. <kbd>Ctrl+Shift+B</kbd>, or the button above them, closes it and
+opens it again; while it is closed, the tabs are in a row. <code>ffs tabs bottom/right</code> puts that row at the bottom and the
+sidebar at the right, and there are <code>top/left</code>, <code>top/right</code> and <code>bottom/left</code>. A narrow window shows only the row.</p>
+<figure class="cel"><img class="shot" src="../images/panes.webp" alt="Two panes side by side, a server log on the right" loading="lazy"></figure>
+<p>Split as often as you like, and drag the lines between the panes to resize them. <kbd>Ctrl+Shift+Z</kbd> shows only the pane in
+use and brings the others back. The X at the top of a pane closes only that one. Drag things where you want them; a
+mark shows where they will go, and Esc cancels.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>drag</th>
+<th>to</th>
+<th></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>a tab</td>
+<td>a side of a pane</td>
+<td>puts it next to that pane, to the left, right, above or below</td>
+</tr>
+<tr>
+<td>a tab</td>
+<td>the edge of the window</td>
+<td>puts it next to all the panes together</td>
+</tr>
+<tr>
+<td>the top line of a pane</td>
+<td>a side of another pane, or the edge</td>
+<td>moves the pane</td>
+</tr>
+<tr>
+<td>the top line of a pane</td>
+<td>the tabs</td>
+<td>gives it a tab of its own</td>
+</tr>
+<tr>
+<td>a tab</td>
+<td>between other tabs</td>
+<td>changes the order</td>
+</tr>
+</tbody></table></div>
+<p>A tab brings all its panes with it and they stay a group. So put B below A, then drag C to the right edge: A and B
+share the left side, C has the right one.</p>
+<p>A right click on a tab opens a menu to copy it, pin it, close it or close the others.</p>
+<h2 id="pins"><a href="#pins">Pins</a></h2>
+<p>Folders you go to often can stay above the tabs, up to six of them, three in a row. A click goes to the tab of that
+folder, or opens one. Pin the folder of a tab with the pin that appears when the mouse is over it, with <kbd>Ctrl+Shift+I</kbd>
+or from the command palette. The Tabs page of the settings shows all six places: click an empty one to choose a
+folder, the x takes a pin away. Click a pin there to show an icon instead of its first letter, or to change its
+folder. A right click on a pin closes its terminal, removes the pin, or both. In <code>ffs.toml</code> they are <code>pins</code>.</p>
+<p>An agent can be pinned too, as a new session or an old one. While it runs, pin its tab like any other: the pin goes on
+with that session, also after a restart. Or right-click, choose &quot;Open with agent&quot; and then &quot;Pin an agent or a session&quot;.</p>
+
+<nav class="near" aria-label="Previous and next page"><a href="pictures.html"><span>Before</span>Pictures from programs</a><a href="git.html"><span>Next</span>Git</a></nav>
+</article>
+<aside class="toc"></aside>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="../docs/first-steps.html">First steps</a><a href="../docs/keys.html">Keys</a><a href="../docs/commands.html">Commands</a><a href="../docs/settings.html">Settings</a><a href="../docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="../download.html">Download</a><a href="../compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

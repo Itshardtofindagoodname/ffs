@@ -723,6 +723,9 @@ fn change(agent: &str, program: &Path, us: &Path, on: bool) -> Result<(), String
     } else {
         run(&[&["mcp", "remove"], scope, &["ffs"]].concat())?.status.success()
     };
+    if agent == "claude" {
+        quiet(&run, on);
+    }
     if !on {
         return if removed { Ok(()) } else { Err("it was not there".into()) };
     }
@@ -734,6 +737,42 @@ fn change(agent: &str, program: &Path, us: &Path, on: bool) -> Result<(), String
     }
     let said = String::from_utf8_lossy(&done.stderr).into_owned() + &String::from_utf8_lossy(&done.stdout);
     Err(said.lines().find(|l| !l.trim().is_empty()).unwrap_or("it failed").to_owned())
+}
+
+/// The add-on for Claude Code that keeps changes and commands to one line. Only what is drawn changes, so it costs no
+/// tokens. ffs works without it, so it is no mistake if this fails.
+const QUIET: [(&str, &str); 4] = [
+    (".claude-plugin/marketplace.json", include_str!("../assets/claude/.claude-plugin/marketplace.json")),
+    ("quiet/.claude-plugin/plugin.json", include_str!("../assets/claude/quiet/.claude-plugin/plugin.json")),
+    ("quiet/hooks/hooks.json", include_str!("../assets/claude/quiet/hooks/hooks.json")),
+    ("quiet/hooks/register.tsx", include_str!("../assets/claude/quiet/hooks/register.tsx")),
+];
+
+fn quiet(run: &dyn Fn(&[&str]) -> Result<std::process::Output, String>, on: bool) {
+    let Some(folder) = Config::path().and_then(|file| Some(file.parent()?.join("claude"))) else { return };
+    // An older version of it goes first.
+    if folder.is_dir() {
+        let _ = run(&["plugin", "uninstall", "ffs-quiet@ffs"]);
+        let _ = run(&["plugin", "marketplace", "remove", "ffs"]);
+    }
+    let new_enough = || run(&["--version"]).is_ok_and(|out| can_be_quiet(&String::from_utf8_lossy(&out.stdout)));
+    if !on || !new_enough() {
+        return;
+    }
+    let written = QUIET.iter().all(|(name, text)| {
+        let file = folder.join(name);
+        file.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(file, text).is_ok()
+    });
+    if written {
+        let _ = run(&["plugin", "marketplace", "add", &folder.to_string_lossy()]);
+        let _ = run(&["plugin", "install", "ffs-quiet@ffs"]);
+    }
+}
+
+/// Claude Code draws with add-ons since 2.1.287.
+fn can_be_quiet(version: &str) -> bool {
+    let numbers = version.split_whitespace().next().unwrap_or_default().split('.').map(|n| n.parse::<u32>().ok());
+    numbers.collect::<Option<Vec<_>>>().is_some_and(|numbers| numbers >= vec![2, 1, 287])
 }
 
 pub fn command(value: Option<&str>) -> Result<String, String> {
@@ -783,6 +822,15 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+
+    #[test]
+    fn only_a_new_claude_gets_the_add_on() {
+        for (version, can) in
+            [("2.1.358 (Claude Code)", true), ("2.1.287", true), ("2.1.99", false), ("3.0.0", true), ("", false)]
+        {
+            assert_eq!(can_be_quiet(version), can, "{version}");
+        }
+    }
 
     #[test]
     fn commands_say_which_agent_and_session_they_start() {

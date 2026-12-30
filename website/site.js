@@ -1,171 +1,91 @@
 const $ = (q, from = document) => from.querySelector(q);
 const $$ = (q, from = document) => [...from.querySelectorAll(q)];
+const ROOT = document.currentScript.dataset.root;
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-// The headline: the input has the text at once, the letters on top only play.
-const poster = $('.poster'), field = $('#poster'), letters = $('.letters');
-const TITLE = field.value;
-let shown = '';
-
-function fit() {
-  poster.style.fontSize = '';
-  const wide = letters.scrollWidth, room = poster.clientWidth;
-  if (wide > room) poster.style.fontSize = `${(parseFloat(getComputedStyle(poster).fontSize) * room) / wide}px`;
-}
-function put(next) {
-  let at = 0, end = 0;
-  while (at < shown.length && at < next.length && shown[at] === next[at]) at++;
-  while (end < shown.length - at && end < next.length - at && shown.at(-1 - end) === next.at(-1 - end)) end++;
-  const old = [...letters.children].slice(at, shown.length - end);
-  for (const letter of old) {
-    if (!still) {
-      const ghost = letter.cloneNode(true);
-      ghost.className = 'gone';
-      ghost.style.left = `${letter.offsetLeft}px`;
-      ghost.onanimationend = () => ghost.remove();
-      poster.append(ghost);
-    }
-    letter.remove();
-  }
-  const before = letters.children[at] ?? null;
-  for (const char of next.slice(at, next.length - end)) {
-    const letter = document.createElement('span');
-    letter.textContent = char;
-    letter.className = 'fx-blur';
-    letters.insertBefore(letter, before);
-  }
-  shown = next;
-  fit();
-}
-let intro;
-function play(text) {
-  clearInterval(intro);
-  field.value = text;
-  if (still) return put(text);
-  put('');
-  let n = 0;
-  intro = setInterval(() => { put(text.slice(0, ++n)); if (n === text.length) clearInterval(intro); }, 55);
-}
-field.addEventListener('input', () => { clearInterval(intro); put(field.value); });
-field.addEventListener('focus', () => { if (field.value === TITLE) { clearInterval(intro); put(TITLE); field.select(); } });
-field.addEventListener('blur', () => { if (!field.value.trim()) play(TITLE); });
-poster.addEventListener('submit', (e) => {
-  e.preventDefault();
-  const part = { home: '#home', download: '#downloads', downloads: '#downloads', docs: '#docs', help: '#docs' }[field.value.trim().toLowerCase()];
-  field.value = '';
-  put('');
-  if (part) field.blur(), jump($(part));
-});
-letters.textContent = '';
-document.fonts.ready.then(() => play(TITLE));
-addEventListener('resize', fit);
-
-// The first line steps aside for the pointer.
-const one = $('.one');
-one.replaceChildren(...[...one.textContent].map((c) => Object.assign(document.createElement('span'), { textContent: c === ' ' ? '\u00a0' : c })));
-if (!still && matchMedia('(hover: hover)').matches) {
-  let places = [];
-  const measure = () => (places = [...one.children].map((el) => ({ el, x: el.offsetLeft - one.offsetLeft + el.offsetWidth / 2, y: el.offsetTop - one.offsetTop + el.offsetHeight / 2 })));
-  document.fonts.ready.then(measure);
-  addEventListener('resize', measure);
-  [...one.children].forEach((el) => (el.style.transition = 'translate .5s cubic-bezier(.2,.8,.2,1), rotate .5s cubic-bezier(.2,.8,.2,1)'));
-  $('.hero').addEventListener('pointermove', (e) => {
-    const box = one.getBoundingClientRect();
-    for (const { el, x, y } of places) {
-      const ax = box.left + x - e.clientX, ay = box.top + y - e.clientY, far = Math.hypot(ax, ay) || 1, push = Math.max(0, 1 - far / 190);
-      el.style.translate = `${(ax / far) * push * 26}px ${(ay / far) * push * 34}px`;
-      el.style.rotate = `${(ax / far) * push * 14}deg`;
-    }
-  });
-  $('.hero').addEventListener('pointerleave', () => places.forEach(({ el }) => (el.style.translate = el.style.rotate = '')));
-}
-
-// Jumps between the parts.
-let jumping = false;
-function jump(to) {
-  const go = () => { to.scrollIntoView(); history.replaceState(null, '', `#${to.id}`); };
-  if (still || jumping || !to.dataset.title) return go();
-  jumping = true;
-  const sheet = Object.assign(document.createElement('div'), { className: 'jump', textContent: to.dataset.title });
-  sheet.setAttribute('aria-hidden', 'true');
-  document.body.append(sheet);
-  const slide = (from, till, more) => sheet.animate({ transform: [`translateY(${from}%)`, `translateY(${till}%)`] }, { easing: 'cubic-bezier(.7,0,.25,1)', fill: 'forwards', ...more }).finished;
-  slide(102, 0, { duration: 420 }).then(() => { go(); return slide(0, -102, { duration: 480, delay: 160 }); }).catch(go).finally(() => { sheet.remove(); jumping = false; });
-}
-document.addEventListener('click', (e) => {
-  const link = e.target.closest('a[href^="#"]');
-  const to = link && !e.ctrlKey && !e.metaKey && !e.shiftKey && $(link.getAttribute('href'));
-  if (!to || link.className === 'skip') return;
-  e.preventDefault();
-  jump(to);
-});
-
-// Where the reader is.
-const nav = $$('.top nav a'), marker = $('.marker'), index = $$('.index a');
-function mark() {
-  const at = (links, line) => links.findLast((a) => $(a.getAttribute('href')).getBoundingClientRect().top <= line) ?? links[0];
-  const here = at(nav, innerHeight * .4), page = at(index, 200);
-  nav.forEach((a) => (a === here ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current')));
-  index.forEach((a) => a.classList.toggle('on', a === page));
-  marker.style.width = `${here.offsetWidth}px`;
-  marker.style.translate = `${here.offsetLeft}px 0`;
-}
-addEventListener('scroll', mark, { passive: true });
-addEventListener('resize', mark);
-document.fonts.ready.then(mark);
-
-// Two terminals with one shell.
-const NOTES = ['# Notes', 'ffs stands for "for fun\'s sake".'];
-const answers = {
-  ls: ['notes.md  report.pdf  src'],
-  'git log': ['5911b58 a release no longer waits for the Mac', '1016ff9 pins in the font of the terminal'],
-  'cat notes.md': NOTES,
-  help: ['ls, git log, cat notes.md, clear'],
+const make = (tag, more = {}, ...children) => {
+  const el = Object.assign(document.createElement(tag), more);
+  el.append(...children);
+  return el;
 };
-const outs = $$('.out'), status = $('.live .note');
-const print = (text, by) => outs.forEach((out) => {
-  const line = document.createElement('p');
-  if (by) {
-    const who = document.createElement('i');
-    who.textContent = by;
-    line.className = 'run';
-    line.append(who, '> ');
+
+// Headings relax and measures grow when they are first seen.
+document.documentElement.classList.add('js');
+const first = new IntersectionObserver((all) => all.forEach(({ target, isIntersecting }) => {
+  if (!isIntersecting) return;
+  target.classList.add(target.matches('.chart') ? 'seen' : 'loose');
+  first.unobserve(target);
+}), { threshold: 0.2 });
+$$('main h1, main h2, .chart').forEach((el) => first.observe(el));
+
+// The header, on narrow screens
+const top_ = $('.top'), burger = $('.burger');
+burger.onclick = () => burger.setAttribute('aria-expanded', top_.classList.toggle('open'));
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && top_.classList.contains('open')) burger.click(), burger.focus(); });
+
+// Search. Its list of commands, keys and pages is fetched when somebody searches.
+let palette;
+async function search() {
+  if (!palette) {
+    const field = make('input', { type: 'text', placeholder: 'A command, a key or a question', spellcheck: false, autocomplete: 'off' });
+    const list = make('ul', { id: 'found' }), none = make('p', { className: 'none', hidden: true });
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Results');
+    for (const [k, v] of Object.entries({ role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'found', 'aria-label': 'Search the website' })) field.setAttribute(k, v);
+    none.setAttribute('role', 'status');
+    palette = make('dialog', { className: 'palette' }, field, list, none);
+    palette.setAttribute('aria-label', 'Search');
+    document.body.append(palette);
+    let at = 0;
+    const choose = (n) => {
+      const all = $$('li', list);
+      if (!all.length) return field.removeAttribute('aria-activedescendant');
+      at = (n + all.length) % all.length;
+      all.forEach((li, i) => li.setAttribute('aria-selected', i === at));
+      field.setAttribute('aria-activedescendant', all[at].id);
+      all[at].scrollIntoView({ block: 'nearest' });
+    };
+    const show = () => {
+      const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), all = window.SEARCH ?? [];
+      const scored = words.length ? all.map((x) => {
+        const t = x.t.toLowerCase(), s = x.s.toLowerCase();
+        if (!words.every((w) => t.includes(w) || s.includes(w))) return [0, x];
+        return [1 + words.reduce((n, w) => n + (t === w ? 9 : t.startsWith(w) ? 6 : t.includes(w) ? 4 : 0), 0) + (t === words.join(' ') ? 9 : 0) - (x.more ? 1 : 0), x];
+      }).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0]).map(([, x]) => x) : all.filter((x) => x.k === 'Website' || (x.k === 'Docs' && !x.more));
+      const seen = new Set();
+      const found = scored.filter((x) => !seen.has(x.u) && seen.add(x.u)).slice(0, words.length ? 12 : 9);
+      list.replaceChildren(...found.map((x, i) => {
+        const from = x.s.toLowerCase().indexOf(words[0] ?? '');
+        const line = from > 60 ? `…${x.s.slice(from - 30)}` : x.s;
+        const li = make('li', { id: `found-${i}` }, make('a', { href: ROOT + x.u, tabIndex: -1 }, make('b', { textContent: x.t }), make('span', { textContent: line.slice(0, 110) }), make('small', { textContent: x.k })));
+        li.setAttribute('role', 'option');
+        li.onpointermove = () => at !== i && choose(i);
+        return li;
+      }));
+      none.hidden = found.length > 0;
+      none.textContent = window.SEARCH ? `Nothing about "${field.value}". Try a shorter word.` : 'The search could not be loaded. The docs have a list of all pages.';
+      list.scrollTop = 0;
+      choose(0);
+    };
+    field.oninput = show;
+    field.onkeydown = (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') e.preventDefault(), choose(at + (e.key === 'ArrowDown' ? 1 : -1));
+      if (e.key === 'Enter') $$('li a', list)[at]?.click();
+    };
+    palette.onclick = (e) => { if (e.target === palette || e.target.closest('a')) palette.close(); };
+    palette.show_ = show;
+    await new Promise((done) => document.head.append(make('script', { src: `${ROOT}search.js`, onload: done, onerror: done })));
   }
-  for (const char of text) {
-    const letter = document.createElement('span');
-    letter.textContent = char;
-    if (by) letter.className = 'fx-blur', (letter.style.display = 'inline-block'), (letter.style.whiteSpace = 'pre');
-    line.append(letter);
-  }
-  out.append(line);
-  out.scrollTop = out.scrollHeight;
+  if (palette.open) return;
+  palette.showModal();
+  $('input', palette).select();
+  palette.show_();
+}
+$('.find').onclick = search;
+addEventListener('keydown', (e) => {
+  const typing = e.target.closest?.('input, textarea, select');
+  if (((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey)) e.preventDefault(), search();
 });
-function run(text, by) {
-  if (text === 'clear') return outs.forEach((out) => out.replaceChildren());
-  print(text, by);
-  (answers[text] ?? [`${text.split(' ')[0]}: not in this demo, try help`]).forEach((line) => print(line));
-}
-for (const side of $$('.term')) {
-  const input = $('input', side), other = $$('.term input').find((i) => i !== input);
-  // One shell has one line to type in.
-  input.oninput = () => (other.value = input.value);
-  $('form', side).onsubmit = (e) => {
-    e.preventDefault();
-    const text = input.value.trim();
-    input.value = other.value = '';
-    if (text) run(text, side.dataset.side === 'host' ? 'you' : 'Maya');
-  };
-}
-run('ls', 'you');
-run('git log', 'Maya');
-const files = $('.files');
-files.onclick = () => {
-  const on = files.getAttribute('aria-pressed') !== 'true';
-  files.setAttribute('aria-pressed', on);
-  $('span', files).textContent = on ? 'Files on' : 'Files off';
-  status.textContent = on ? "Maya's laptop can open files now." : "Maya's laptop can no longer open files. The shared shell goes on.";
-};
-$('.get').onclick = () => (status.textContent = files.getAttribute('aria-pressed') === 'true' ? 'notes.md is on Maya\'s laptop.' : 'This device may not open files. Turn on the file switch in the middle first.');
+if (/mac/i.test(navigator.platform)) $('.find kbd').textContent = '⌘ K';
 
 // Films play while they are on the screen, until someone holds them.
 const watch = new IntersectionObserver((seen) => seen.forEach(({ target, isIntersecting }) => {
@@ -173,9 +93,9 @@ const watch = new IntersectionObserver((seen) => seen.forEach(({ target, isInter
   else target.pause();
 }), { threshold: 0.35 });
 for (const box of $$('.film')) {
-  const video = $('video', box), hold = $('.hold', box);
-  const toggle = () => ((video.held = !video.paused), video.paused ? video.play().catch(() => {}) : video.pause());
-  hold.onclick = video.onclick = toggle;
+  const video = $('video', box), hold = make('button', { type: 'button', className: 'hold' });
+  video.after(hold);
+  hold.onclick = video.onclick = () => ((video.held = !video.paused), video.paused ? video.play().catch(() => {}) : video.pause());
   const told = () => {
     hold.textContent = video.paused ? 'Play' : 'Pause';
     hold.setAttribute('aria-label', `${hold.textContent} the film`);
@@ -190,9 +110,8 @@ for (const box of $$('.film')) {
   const fill = () => {
     const now = video.currentTime;
     chapters.forEach((c, i) => {
-      const till = starts[i + 1] ?? (video.duration || starts[i] + 1), done = Math.min(1, Math.max(0, (now - starts[i]) / (till - starts[i])));
-      const here = now >= starts[i] && now < till;
-      c.style.setProperty('--done', here ? done : 0);
+      const till = starts[i + 1] ?? (video.duration || starts[i] + 1), here = now >= starts[i] && now < till;
+      c.style.setProperty('--done', here ? (now - starts[i]) / (till - starts[i]) : 0);
       here ? c.setAttribute('aria-current', 'true') : c.removeAttribute('aria-current');
     });
     if (!video.paused) requestAnimationFrame(fill);
@@ -206,34 +125,51 @@ for (const box of $$('.film')) {
   }));
 }
 
-for (const button of $$('.copy')) button.onclick = async () => {
-  const done = await navigator.clipboard.writeText(button.previousElementSibling.textContent).then(() => 'Copied', () => 'Select it');
-  button.textContent = done;
+document.addEventListener('click', async (e) => {
+  const button = e.target.closest('.copy');
+  if (!button) return;
+  const from = $('code', button.parentElement);
+  const done = await navigator.clipboard?.writeText(from.textContent.trim()).then(() => true, () => false);
+  if (!done) getSelection().selectAllChildren(from);
+  button.textContent = done ? 'Copied' : 'Selected';
   setTimeout(() => (button.textContent = 'Copy'), 1600);
-};
+});
+
+// Docs: the part that is read is marked on the right.
+const toc = $$('.toc a');
+if (toc.length) {
+  const heads = toc.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))));
+  const mark = () => {
+    const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+    const now = end ? heads.length - 1 : Math.max(0, heads.findLastIndex((h) => h.getBoundingClientRect().top < 140));
+    toc.forEach((a, i) => (i === now ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current')));
+  };
+  addEventListener('scroll', mark, { passive: true });
+  mark();
+}
+const pagesList = $('.side details');
+if (pagesList && matchMedia('(max-width: 860px)').matches) pagesList.open = false;
 
 // Downloads: always what the newest release on GitHub has. Without an answer, the links lead to the list of releases.
-const system = /android/i.test(navigator.userAgent) ? 'android' : /windows/i.test(navigator.userAgent) ? 'windows' : /mac os/i.test(navigator.userAgent) && !/iphone|ipad/i.test(navigator.userAgent) ? 'mac' : /linux/i.test(navigator.userAgent) ? 'linux' : '';
-const mine = system && $(`[data-for=${system}]`);
-mine?.classList.add('mine');
-if (mine) $('[data-os]').textContent = `Download for ${$('h3', mine).textContent}`;
-fetch('https://api.github.com/repos/Itshardtofindagoodname/ffs/releases?per_page=8').then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((all) => {
+const agent = navigator.userAgent;
+const system = /android/i.test(agent) ? 'android' : /windows/i.test(agent) ? 'windows' : /mac os/i.test(agent) && !/iphone|ipad/i.test(agent) ? 'mac' : /linux/i.test(agent) ? 'linux' : '';
+const NAMES = { windows: 'Windows', mac: 'macOS', linux: 'Linux', android: 'Android' };
+$$('[data-os]').forEach((a) => system && (a.textContent = `Download for ${NAMES[system]}`));
+$(`[data-for=${system || 'none'}]`)?.classList.add('mine');
+if ($('[data-file], [data-pattern]')) fetch('https://api.github.com/repos/Itshardtofindagoodname/ffs/releases?per_page=8').then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((all) => {
   const releases = all.filter((r) => !r.draft && !r.prerelease);
   if (!releases.length) return;
   const newest = releases[0], day = new Date(newest.published_at).toLocaleDateString('en', { day: 'numeric', month: 'long', year: 'numeric' });
-  $('[data-release]').textContent = `ffs ${newest.tag_name.slice(1)}, from ${day}. This list always follows the newest release.`;
-  $('[data-version]').textContent = `Version ${newest.tag_name.slice(1)}, free and open source`;
-  for (const row of $$('[data-file], [data-pattern]')) {
-    const fits = row.dataset.pattern ? (name) => new RegExp(row.dataset.pattern).test(name) : (name) => name.endsWith(row.dataset.file);
+  $('[data-release]').textContent = `Version ${newest.tag_name.slice(1)}, from ${day}.`;
+  for (const link of $$('[data-file], [data-pattern]')) {
+    const fits = link.dataset.pattern ? (name) => new RegExp(link.dataset.pattern).test(name) : (name) => name.endsWith(link.dataset.file);
     // The file for the Mac can come hours after the others. Until then, the one before.
     const release = releases.find((r) => r.assets.some((a) => fits(a.name)));
     const asset = release?.assets.find((a) => fits(a.name));
     if (!asset?.browser_download_url.startsWith('https://github.com/')) continue;
-    const link = row.matches('a') ? row : $('.button', row);
     link.href = asset.browser_download_url;
-    link.title = `${asset.name}, ${(asset.size / 1e6).toFixed(1)} MB`;
-    if (link !== row) link.textContent += `, ${(asset.size / 1e6).toFixed(asset.size < 1e6 ? 1 : 0)} MB`;
-    if (link !== row && release !== newest) $('p', row).textContent += ` Version ${release.tag_name.slice(1)}, the new one is still being built.`;
+    link.title = asset.name;
+    const size = $('small', link), old = release === newest ? '' : `, version ${release.tag_name.slice(1)}`;
+    if (size) size.textContent = `${(asset.size / 1e6).toFixed(asset.size < 1e6 ? 1 : 0)} MB${old}`;
   }
-  if (mine) $('[data-os]').href = $('.button', mine).href;
 }).catch(() => {});

@@ -27,6 +27,25 @@ pub fn cut([x, y, w, h]: Rect, down: bool, part: f32) -> (Rect, Rect, Bar) {
     (a, b, Bar { down, area: [x, y, w, h], line })
 }
 
+/// The pane that is nearest to this one to the right (1, 0), below (0, 1), and so on.
+pub fn beside(panes: &[(usize, Rect)], from: usize, (right, down): (i32, i32)) -> Option<usize> {
+    let middle = |[x, y, w, h]: Rect| (x + w / 2.0, y + h / 2.0);
+    let own = panes.iter().find(|p| p.0 == from)?.1;
+    let (x, y) = middle(own);
+    // Only panes that lie past the edge of this one.
+    let past = |[a, b, w, h]: Rect| match (right, down) {
+        (1, _) => a >= own[0] + own[2] - 1.0,
+        (-1, _) => a + w <= own[0] + 1.0,
+        (_, 1) => b >= own[1] + own[3] - 1.0,
+        _ => b + h <= own[1] + 1.0,
+    };
+    let far = |rect: Rect| {
+        let (a, b) = middle(rect);
+        (a - x).hypot(b - y)
+    };
+    panes.iter().filter(|p| past(p.1)).min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|p| p.0)
+}
+
 /// Where something that is dropped goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {
@@ -129,6 +148,15 @@ mod tests {
         let (mut panes, mut bars) = Default::default();
         tree.place([0.0, 0.0, 100.0, 80.0], &mut panes, &mut bars);
         (panes, bars)
+    }
+
+    #[test]
+    fn panes_are_found_by_direction() {
+        // One at the left, two above each other at the right.
+        let panes = [(0, [0.0, 0.0, 50.0, 100.0]), (1, [50.0, 0.0, 50.0, 50.0]), (2, [50.0, 50.0, 50.0, 50.0])];
+        assert_eq!((beside(&panes, 1, (-1, 0)), beside(&panes, 1, (0, 1))), (Some(0), Some(2)));
+        assert_eq!((beside(&panes, 2, (0, -1)), beside(&panes, 2, (1, 0))), (Some(1), None));
+        assert!(beside(&panes, 0, (1, 0)).is_some_and(|i| i > 0));
     }
 
     #[test]

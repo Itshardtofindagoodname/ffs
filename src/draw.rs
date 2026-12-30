@@ -14,6 +14,7 @@ use crate::font::{PLAIN, UiFont, Variant};
 use crate::fx::{Effects, Light, Screen, Shown};
 use crate::gpu::{Frame, Rect, wide};
 use crate::motion::Id;
+use crate::pictures::{self, Part, Pictures};
 use crate::theme::{Rgb, Theme, Ui, mix};
 use crate::ui;
 
@@ -147,8 +148,29 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
 
     for row in rows {
         let y = at.1 + row.y;
-        for column in row.skip..term.columns().min(row.end) {
+        let end = term.columns().min(row.end);
+        // Signs that the font joins, from this column to that one.
+        let (mut joined, mut first, mut last) = (None, 0, 0);
+        for column in row.skip..end {
             let item = &grid[row.line][Column(column)];
+            if frame.fonts.ligatures && column >= last && item.c.is_ascii_punctuation() {
+                let here = &grid[row.line];
+                let alike = |c: &usize| {
+                    let next = &here[Column(*c)];
+                    let at_cursor = pane.focused && Point::new(row.line, Column(*c)) == cursor.point;
+                    next.c.is_ascii_punctuation()
+                        && (next.fg, next.flags & !Flags::WRAPLINE) == (item.fg, item.flags & !Flags::WRAPLINE)
+                        && !at_cursor
+                        && !moving.contains_key(&(row.line.0, *c))
+                };
+                let text: String = (column..end).take_while(alike).map(|c| here[Column(c)].c).collect();
+                (first, last) = (column, column + text.len().max(1));
+                joined = if text.len() > 1 {
+                    frame.fonts.join(&text, look(item, colors, default_bg, theme).2)
+                } else {
+                    None
+                };
+            }
             let point = Point::new(row.line, Column(column));
             let flags = item.flags;
             let x = at.0 + (column as i32 + row.shift) as f32 * cell.w;
@@ -179,7 +201,10 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
                 Some((was, motion, false)) if was.c == item.c => {
                     frame.moved(Shown { color: fg, ..was }, (x, y), &motion, theme.accent, pane.scale);
                 }
-                _ => frame.char(item.c, x, y, fg, variant, span),
+                _ => match joined.as_ref().filter(|_| column < last).and_then(|glyphs| glyphs[column - first]) {
+                    Some(glyph) => frame.joined(glyph, x, y, fg, variant),
+                    None => frame.char(item.c, x, y, fg, variant, span),
+                },
             }
             for &mark in item.zerowidth().unwrap_or_default() {
                 // Joiners and variation selectors have no glyph.
@@ -225,6 +250,51 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
         cursor::animate(frame, pane.cursor, steps, size, speed, theme, pane.scale);
     }
     cursor::draw(frame, pane.cursor, shape, [x, top, w + extra, tall], tint, alpha, pane.scale);
+}
+
+/// What programs have shown with sixel, or the protocols of kitty and iTerm2.
+pub fn pictures<T>(frame: &mut Frame, pane: &Pane<T>, all: &mut Pictures) {
+    let (cell, grid) = (frame.cell, pane.term.grid());
+    // Rectangles of cells that show the same picture, with the top left corner of all of it.
+    let mut seen: Vec<(Part, Rect, (f32, f32))> = Vec::new();
+    for row in pane.rows {
+        let y = pane.at.1 + row.y;
+        for column in row.skip..pane.term.columns().min(row.end) {
+            let Some(part) = pictures::part(&grid[row.line][Column(column)]) else { continue };
+            let left = |column: usize| pane.at.0 + (column as i32 + row.shift) as f32 * cell.w;
+            let (x, corner) = (left(column), (left(part.from.min(column)), y - part.row as f32 * cell.h));
+            match seen.last_mut() {
+                Some((last, rect, from))
+                    if last.id == part.id && *from == corner && rect[1] == y && rect[0] + rect[2] == x =>
+                {
+                    rect[2] += cell.w;
+                }
+                _ => seen.push((part, [x, y, cell.w, cell.h], corner)),
+            }
+        }
+    }
+    let mut whole: Vec<(Part, Rect, (f32, f32))> = Vec::new();
+    for (part, rect, corner) in seen {
+        let joins = |(last, area, from): &&mut (Part, Rect, (f32, f32))| {
+            last.id == part.id
+                && *from == corner
+                && area[0] == rect[0]
+                && area[2] == rect[2]
+                && area[1] + area[3] == rect[1]
+        };
+        match whole.last_mut().filter(joins) {
+            Some((_, area, _)) => area[3] += rect[3],
+            None => whole.push((part, rect, corner)),
+        }
+    }
+    for (part, area, (x, y)) in whole {
+        let Some(picture) = all.get(part.id) else { continue };
+        let (w, h) = picture.size();
+        let scale = (part.size.0 as f32 * cell.w / w).min(part.size.1 as f32 * cell.h / h);
+        let before = frame.clip.replace(area);
+        picture.draw(frame, [x, y, (w * scale).round().max(1.0), (h * scale).round().max(1.0)], 0.0);
+        frame.clip = before;
+    }
 }
 
 /// Marks what a search has found, and the link under the mouse.

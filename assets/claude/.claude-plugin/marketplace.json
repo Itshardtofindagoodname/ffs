@@ -1,0 +1,7 @@
+{
+  "name": "ffs",
+  "owner": { "name": "ffs" },
+  "plugins": [
+    { "name": "ffs-quiet", "source": "./quiet", "description": "One line for every change and command, ffs shows the rest next to the conversation" }
+  ]
+}

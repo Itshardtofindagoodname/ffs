@@ -24,6 +24,14 @@ pub enum Command {
     SplitDown,
     OtherPane,
     Zoomed,
+    /// The nearest pane in this direction, to the right and down.
+    PaneAt(i32, i32),
+    /// The tab goes on without a window.
+    Detach,
+    /// Lists the tabs that do.
+    Sessions,
+    /// One of them.
+    Session(usize),
     Find,
     Links,
     /// One of the links that the palette lists.
@@ -69,7 +77,7 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 28] = [
+const LISTED: [Listed; 30] = [
     listed(icon::ADD, "New tab", "new-default-tab", "T", Command::NewTab),
     listed(icon::ADD, "New tab in this folder", "new-tab", "T", Command::CopyTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
@@ -78,6 +86,8 @@ const LISTED: [Listed; 28] = [
     listed(icon::SPLIT, "Split pane down", "split-down", "S", Command::SplitDown),
     listed(icon::SPLIT, "Go to the next pane", "other-pane", "J", Command::OtherPane),
     listed(icon::MAXIMIZE, "Show only this pane, or all", "zoom-pane", "Z", Command::Zoomed),
+    listed(icon::MINIMIZE, "Detach this tab, it goes on in the background", "detach", "H", Command::Detach),
+    listed(icon::TAB, "Attach a detached session", "sessions", "U", Command::Sessions),
     listed(icon::SEARCH, "Search in the output", "find", "F", Command::Find),
     listed(icon::WINDOW, "Look at a link or file on the screen", "links", "L", Command::Links),
     listed(icon::TAB, "Move the preview to a tab, or back", "move-preview", "P", Command::MovePreview),
@@ -210,6 +220,32 @@ pub fn pressed(key: &Key, mods: ModifiersState) -> Option<String> {
     write(mods.control_key(), mods.shift_key(), mods.alt_key(), mods.super_key(), &name)
 }
 
+/// What tmux does with a key after Ctrl+B.
+pub fn of_tmux(key: &Key) -> Option<Command> {
+    Some(match key {
+        Key::Named(NamedKey::ArrowLeft) => Command::PaneAt(-1, 0),
+        Key::Named(NamedKey::ArrowRight) => Command::PaneAt(1, 0),
+        Key::Named(NamedKey::ArrowUp) => Command::PaneAt(0, -1),
+        Key::Named(NamedKey::ArrowDown) => Command::PaneAt(0, 1),
+        Key::Character(c) => match c.as_str() {
+            "c" => Command::CopyTab,
+            "%" => Command::Split,
+            "\"" => Command::SplitDown,
+            "o" => Command::OtherPane,
+            "z" => Command::Zoomed,
+            "x" => Command::Close,
+            "n" => Command::NextTab,
+            "p" => Command::PreviousTab,
+            "d" => Command::Detach,
+            "s" => Command::Sessions,
+            "[" => Command::Find,
+            "]" => Command::Paste,
+            digit => Command::Tab(digit.parse::<usize>().ok()?.checked_sub(1)?),
+        },
+        _ => return None,
+    })
+}
+
 pub fn search(query: &str, tabs: &[String], keys: &Keys) -> Vec<(char, String, String, Command)> {
     let listed = (0..LISTED.len())
         .filter(|&i| !matches!(LISTED[i].command, Command::Palette))
@@ -273,6 +309,18 @@ mod tests {
         assert_eq!(matches!(paste, Some(Command::Paste)), cfg!(windows));
         assert!(shortcut(&Key::Named(NamedKey::ArrowUp), ModifiersState::empty(), &Keys::new()).is_none());
         assert!(shortcut(&Key::Named(NamedKey::Tab), ModifiersState::SHIFT, &Keys::new()).is_none());
+    }
+
+    #[test]
+    fn keys_of_tmux() {
+        let of = |c: &str| of_tmux(&Key::Character(c.into()));
+        assert!(matches!(
+            (of("%"), of("\""), of("d")),
+            (Some(Command::Split), Some(Command::SplitDown), Some(Command::Detach))
+        ));
+        assert!(matches!((of("1"), of("9")), (Some(Command::Tab(0)), Some(Command::Tab(8)))));
+        assert!(of("0").is_none() && of("ü").is_none());
+        assert!(matches!(of_tmux(&Key::Named(NamedKey::ArrowUp)), Some(Command::PaneAt(0, -1))));
     }
 
     #[test]

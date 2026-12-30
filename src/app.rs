@@ -68,6 +68,8 @@ pub struct App {
     fonts: Fonts,
     gpu: Option<Box<Gpu>>,
     windows: HashMap<WindowId, Win>,
+    /// Tabs that go on without a window.
+    detached: Vec<Tab>,
     next_session: u64,
     notice: Option<String>,
     news: Option<String>,
@@ -103,6 +105,8 @@ struct Tab {
     reading: bool,
     /// The key of the pin it belongs to.
     pin: Option<String>,
+    /// What the user called it when it was detached.
+    name: Option<String>,
 }
 
 /// A tab or a pane that the mouse drags.
@@ -192,6 +196,8 @@ struct Palette {
     refreshing: bool,
     /// Lists agents and their sessions, to pin one or to go on with it.
     agents: Option<(Place, bool, Vec<Past>)>,
+    /// Lists detached tabs: the first session of each, its name, and what it does.
+    sessions: Option<Vec<(u64, String, String)>>,
 }
 
 struct Suggest {
@@ -214,6 +220,8 @@ struct Win {
     focused: bool,
     hidden: bool,
     mods: ModifiersState,
+    /// Ctrl+B was pressed, the next key is for ffs.
+    prefix: bool,
     preedit: String,
     palette: Option<Palette>,
     menu: Option<Menu>,
@@ -254,7 +262,7 @@ impl Tab {
     fn new(pane: Option<Pane>, preview: Option<Preview>) -> Self {
         let tree = pane.as_ref().map(|p| Tree::Pane(p.session.id));
         let panes = pane.into_iter().collect();
-        Self { panes, focus: 0, tree, zoomed: false, preview, part: 0.5, reading: false, pin: None }
+        Self { panes, focus: 0, tree, zoomed: false, preview, part: 0.5, reading: false, pin: None, name: None }
     }
 
     fn visible(&self) -> std::ops::Range<usize> {
@@ -295,6 +303,9 @@ impl Tab {
     }
 
     fn label(&self, what: TabLabel) -> String {
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
         match (self.panes.get(self.focus), &self.preview) {
             (Some(pane), _) => pane.session.name(what),
             (None, Some(preview)) => preview.title.clone(),
@@ -699,7 +710,13 @@ impl Win {
             (
                 _,
                 None
-                | Some(Action::MoveWindow | Action::Dismiss | Action::Nothing | Action::Panel | Action::Show(Show::Area)),
+                | Some(
+                    Action::MoveWindow
+                    | Action::Dismiss
+                    | Action::Nothing
+                    | Action::Panel
+                    | Action::Show(Show::Area | Show::Down | Show::Across),
+                ),
             ) => CursorIcon::Default,
             _ => CursorIcon::Pointer,
         };
@@ -804,6 +821,7 @@ impl Win {
             return;
         }
         self.motions.begin(config.animations.on(), config.animations.speed);
+        fonts.ligatures = config.font.ligatures;
         let mut layers = self.layers(gpu, fonts, config, notice, history, recording);
         if gpu.full {
             gpu.clear_glyphs();
@@ -938,6 +956,7 @@ impl Win {
                     Some((_, Want::Look, _)) => "Branches, the newest first",
                     None if p.agents.as_ref().is_some_and(|a| a.1) => "Pin which one?",
                     None if p.agents.is_some() => "Go on with which session?",
+                    None if p.sessions.is_some() => "Attach which session?",
                     None if p.links.is_some() || p.shells => "Which one?",
                     None => "Type a command...",
                 },
@@ -1046,6 +1065,7 @@ impl Win {
                     scale,
                 };
                 draw::terminal(&mut frame, &drawing, theme, &colors);
+                draw::pictures(&mut frame, &drawing, &mut pane.session.pictures());
                 if focused {
                     let mut found = Vec::new();
                     if let Some(search) = &mut self.search {
@@ -1220,6 +1240,14 @@ impl Win {
                 })
                 .collect();
         }
+        if let Some(sessions) = &palette.sessions {
+            let query = palette.query.to_lowercase();
+            let all = sessions.iter().enumerate();
+            return all
+                .map(|(i, (_, name, about))| (ui::icon::TAB, name.clone(), about.clone(), Command::Session(i)))
+                .filter(|(_, name, ..)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
+                .collect();
+        }
         if let Some(peers) = &palette.peers {
             let query = palette.query.to_lowercase();
             let all = peers.iter().enumerate();
@@ -1270,6 +1298,7 @@ impl App {
             fonts,
             gpu: None,
             windows: HashMap::new(),
+            detached: Vec::new(),
             next_session: 0,
             notice: config_error.or(font_error),
             news: None,
@@ -1367,6 +1396,7 @@ impl App {
             focused: true,
             hidden: false,
             mods: ModifiersState::empty(),
+            prefix: false,
             preedit: String::new(),
             palette: None,
             menu: None,
@@ -1711,8 +1741,11 @@ impl App {
     fn request(&mut self, event_loop: &ActiveEventLoop, request: Request) {
         match request {
             // `resident` has answered it.
-            Request::Remote(_) => {}
-            Request::Open(dir) => self.open_window(event_loop, &dir, platform::current_env()),
+            Request::Remote(_) | Request::Sessions(_) => {}
+            Request::Open(dir) => {
+                self.open_window(event_loop, &dir, platform::current_env());
+                self.tell_of_detached();
+            }
             Request::Show { session, tab, target } => {
                 let Some(target) = links::resolve(&target, None) else { return };
                 if let Some((id, i, j)) = self.find(session).or_else(|| self.agent_pane()) {
@@ -1739,6 +1772,7 @@ impl App {
             Request::Update(version) => self.install_update(version),
             Request::Quit => {
                 (self.spare, self.tray) = (None, None);
+                self.detached.clear();
                 if let Some(remote) = remote::get() {
                     remote.close();
                 }
@@ -1753,12 +1787,169 @@ impl App {
         if self.recorder.as_ref().is_some_and(|r| r.window == id) {
             self.stop_recording();
         }
-        if let Some(win) = self.windows.remove(&id) {
+        if let Some(mut win) = self.windows.remove(&id) {
             platform::hide(&win.window);
+            if self.config.keep_sessions && self.resident {
+                win.tabs.drain(..).for_each(|tab| self.put_away(tab));
+            }
         }
-        if self.windows.is_empty() && !(self.resident && (self.config.background || self.config.remote)) {
+        self.exit_if_done(event_loop);
+    }
+
+    fn exit_if_done(&self, event_loop: &ActiveEventLoop) {
+        let stays = self.config.background || self.config.remote || !self.detached.is_empty();
+        if self.windows.is_empty() && !(self.resident && stays) {
             event_loop.exit();
         }
+    }
+
+    fn put_away(&mut self, mut tab: Tab) {
+        if !tab.panes.is_empty() {
+            tab.preview.iter_mut().for_each(Preview::rest);
+            self.detached.push(tab);
+        }
+    }
+
+    /// The tab goes on without a window.
+    fn detach(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: WindowId,
+        i: usize,
+        name: Option<String>,
+    ) -> Result<String, String> {
+        if !self.resident {
+            return Err("Another ffs runs in the background, this one cannot keep sessions.".into());
+        }
+        let Some(win) = self.windows.get_mut(&id) else { return Err("There is no such tab.".into()) };
+        let Some(tab) = win.tabs.get_mut(i).filter(|t| !t.panes.is_empty()) else {
+            return Err("Only a tab with a shell can be detached.".into());
+        };
+        tab.name = name.or(tab.name.take());
+        let label = tab.label(TabLabel::Both);
+        let tab = std::mem::replace(tab, Tab::new(None, None));
+        self.put_away(tab);
+        self.remove_tab(event_loop, id, i);
+        let text = format!("{label} goes on in the background. Bring it back with ffs attach.");
+        if self.windows.is_empty() && self.config.notifications {
+            platform::notify("ffs", &text);
+        }
+        self.say(&text);
+        Ok(text)
+    }
+
+    /// Puts a detached tab into the window used last, or a new one.
+    fn reattach(&mut self, event_loop: &ActiveEventLoop, k: usize) {
+        if k >= self.detached.len() {
+            return;
+        }
+        let last = self.windows.iter().max_by_key(|(_, w)| (w.focused, w.typed)).map(|(id, _)| *id);
+        let Some(id) = last.or_else(|| self.new_window(event_loop)) else { return };
+        let mut tab = self.detached.remove(k);
+        if let Some(preview) = &mut tab.preview {
+            preview.refresh();
+        }
+        for pane in &mut tab.panes {
+            (pane.phone, pane.guests) = (None, Vec::new());
+        }
+        self.add_tab(id, tab);
+        (self.notice, self.news) = (None, None);
+        match self.windows.get(&id) {
+            Some(win) if win.drawn => win.window.focus_window(),
+            _ => self.present(id),
+        }
+    }
+
+    /// Number, name and what each detached tab does.
+    fn detached_list(&self) -> Vec<(u64, String, String)> {
+        let about = |tab: &Tab| {
+            let busy = tab.panes.iter().find_map(|p| info(p).running);
+            let panes = tab.panes.len();
+            let what = busy.unwrap_or("waits for a command".into());
+            if panes > 1 { format!("{panes} panes, {what}") } else { what }
+        };
+        self.detached.iter().map(|t| (t.panes[0].session.id, t.label(TabLabel::Both), about(t))).collect()
+    }
+
+    fn tell_of_detached(&mut self) {
+        let n = self.detached.len();
+        if n > 0 {
+            let (them, what) =
+                if n == 1 { ("it", "1 session goes".into()) } else { ("them", format!("{n} sessions go")) };
+            let keys = command::chord_of("sessions", &self.config.keys);
+            self.say(&format!("{what} on in the background. {keys} brings {them} back."));
+        }
+    }
+
+    /// `ffs sessions`, `detach`, `attach` and `end`, after them the session of the shell and a name.
+    fn sessions(&mut self, event_loop: &ActiveEventLoop, words: &str) -> Result<String, String> {
+        let mut words = words.splitn(3, ' ');
+        let (what, own, name) =
+            (words.next().unwrap_or_default(), words.next(), words.next().unwrap_or_default().trim());
+        let all = self.detached_list();
+        let list =
+            || all.iter().enumerate().map(|(i, s)| format!("  {}  {:<28} {}", i + 1, s.1, s.2)).collect::<Vec<_>>();
+        let find = || {
+            let number = name.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&n| n < all.len());
+            let lower = name.to_lowercase();
+            let exact = all.iter().position(|s| s.1.to_lowercase() == lower);
+            let found: Vec<usize> = (0..all.len()).filter(|&i| all[i].1.to_lowercase().contains(&lower)).collect();
+            match (exact.or(number), &found[..]) {
+                (Some(i), _) | (None, &[i]) => Ok(i),
+                (None, []) if all.is_empty() => Err("No session is detached.".to_owned()),
+                (None, []) => Err(format!("No detached session is called {name}. There are:\n{}", list().join("\n"))),
+                _ => Err(format!("Which one? Say its number or name:\n{}", list().join("\n"))),
+            }
+        };
+        match what {
+            "detach" => {
+                let session = own.and_then(|n| n.parse().ok()).unwrap_or(0);
+                let place = self.find(session).ok_or("Run this in a shell of ffs, or press the key for it.")?;
+                self.detach(event_loop, place.0, place.1, Some(name.to_owned()).filter(|n| !n.is_empty()))
+            }
+            "attach" => {
+                let k = find()?;
+                self.reattach(event_loop, k);
+                Ok(format!("{} is back.", all[k].1))
+            }
+            "end" if name.is_empty() => Err("Say which one: ffs end <name>".into()),
+            "end" => {
+                let k = find()?;
+                drop(self.detached.remove(k));
+                self.exit_if_done(event_loop);
+                Ok(format!("{} is over.", all[k].1))
+            }
+            _ if all.is_empty() => {
+                Ok("No session is detached. ffs detach keeps a tab running without a window.".into())
+            }
+            _ => Ok(list().join("\n")),
+        }
+    }
+
+    /// A pane of a tab without a window.
+    fn find_detached(&self, session: u64) -> Option<(usize, usize)> {
+        let has = |tab: &Tab| tab.panes.iter().position(|p| p.session.id == session);
+        self.detached.iter().enumerate().find_map(|(k, tab)| Some((k, has(tab)?)))
+    }
+
+    /// Returns the event if the session is not one of those without a window.
+    fn detached_event(&mut self, event_loop: &ActiveEventLoop, session: u64, event: TermEvent) -> Option<TermEvent> {
+        let Some((k, j)) = self.find_detached(session) else { return Some(event) };
+        let cell = self.usual_cell();
+        let pane = &mut self.detached[k].panes[j];
+        match Self::answer(&pane.session, pane.grid.window_size(cell), &self.config, event) {
+            Some(TermEvent::Title(title)) => pane.session.title = short_title(title),
+            Some(TermEvent::Bell) => self.call_user(session, "wants your attention"),
+            Some(TermEvent::ChildExit(_) | TermEvent::Exit) => {
+                drop(self.detached[k].take_pane(session));
+                if self.detached[k].panes.is_empty() {
+                    self.detached.remove(k);
+                    self.exit_if_done(event_loop);
+                }
+            }
+            _ => {}
+        }
+        None
     }
 
     fn folder(&self, id: WindowId) -> PathBuf {
@@ -1823,7 +2014,8 @@ impl App {
         {
             self.notice = Some(format!("Could not change what starts when you sign in: {e}"));
         }
-        for tab in self.windows.values_mut().flat_map(|w| &mut w.tabs) {
+        self.detached.iter().flat_map(|t| &t.panes).for_each(|p| p.session.configure(&self.config));
+        for tab in self.windows.values_mut().flat_map(|w| &mut w.tabs).chain(&mut self.detached) {
             tab.pin = tab.pin.take().filter(|tab| self.config.pins.iter().any(|pin| pin.key() == *tab));
         }
         let picture = |c: &Config| {
@@ -1873,7 +2065,8 @@ impl App {
     fn remote(&mut self, event_loop: &ActiveEventLoop, ask: Ask) {
         match ask {
             Ask::Sessions(reply) => {
-                let panes = self.windows.values().flat_map(|w| &w.tabs).flat_map(|t| &t.panes);
+                let tabs = self.windows.values().flat_map(|w| &w.tabs).chain(&self.detached);
+                let panes = tabs.flat_map(|t| &t.panes);
                 let mut all: Vec<Info> = panes.map(info).collect();
                 all.sort_by_key(|info| info.id);
                 let _ = reply.try_send(all);
@@ -1883,7 +2076,8 @@ impl App {
                 let line = pin.as_ref().and_then(Pin::line);
                 let key = pin.as_ref().filter(|_| line.is_some()).map(Pin::key);
                 // An agent cannot use the same session twice.
-                let there = self.windows.values().flat_map(|w| &w.tabs).find(|t| key.is_some() && t.pin == key);
+                let mut tabs = self.windows.values().flat_map(|w| &w.tabs).chain(&self.detached);
+                let there = tabs.find(|t| key.is_some() && t.pin == key);
                 if let Some(pane) = there.and_then(|t| t.panes.get(t.focus)) {
                     let _ = reply.try_send(Ok(pane.session.id));
                     return;
@@ -1914,13 +2108,25 @@ impl App {
                 let _ = reply.try_send(opened.ok_or(self.notice.clone().unwrap_or("No shell started.".into())));
             }
             Ask::Attach(session, reply) => {
-                let wire = self.find(session).map(|(id, i, j)| {
-                    let session = &self.windows[&id].tabs[i].panes[j].session;
+                let there = self.find(session).map(|(id, i, j)| &self.windows[&id].tabs[i].panes[j]);
+                let there = there.or_else(|| self.find_detached(session).map(|(k, j)| &self.detached[k].panes[j]));
+                let wire = there.map(|pane| {
+                    let session = &pane.session;
                     Wire::new(session.term.clone(), session.tap.clone(), session.pty.clone())
                 });
                 let _ = reply.try_send(wire);
             }
             Ask::Size { session, viewer, phone, size, shared } => {
+                if let Some((k, j)) = self.find_detached(session) {
+                    // Nobody looks at it here, so the last one that does has the size.
+                    if let Some(size) = size {
+                        let cell = self.usual_cell();
+                        let pane = &mut self.detached[k].panes[j];
+                        pane.grid = size;
+                        pane.session.resize(size, cell);
+                    }
+                    return;
+                }
                 let Some((id, i, j)) = self.find(session) else { return };
                 let Some(win) = self.windows.get_mut(&id) else { return };
                 let pane = &mut win.tabs[i].panes[j];
@@ -2016,10 +2222,13 @@ impl App {
     }
 
     /// To the tab of a pin, which is opened if it is not there.
-    fn open_pin(&mut self, id: WindowId, i: usize) {
+    fn open_pin(&mut self, event_loop: &ActiveEventLoop, id: WindowId, i: usize) {
         let (Some(pin), Some(win)) = (self.config.pins.get(i).cloned(), self.windows.get_mut(&id)) else { return };
         if let Some(tab) = win.tab_of_pin(&pin) {
             return win.select_tab(tab);
+        }
+        if let Some(k) = self.detached.iter().position(|t| t.pin.as_ref() == Some(&pin.key())) {
+            return self.reattach(event_loop, k);
         }
         let folder = Path::new(&pin.folder);
         if !folder.is_dir() {
@@ -2202,7 +2411,7 @@ impl App {
             }
             Act::CopyTab(i) => self.copy_tab(id, i),
             Act::PinTab(i) => self.pin_tab(id, i),
-            Act::OpenPin(i) => self.open_pin(id, i),
+            Act::OpenPin(i) => self.open_pin(event_loop, id, i),
             Act::LookOfPin(i) => {
                 let mut panel = Panel::new();
                 panel.show(settings::TABS);
@@ -2495,6 +2704,7 @@ impl App {
             win.surface = None;
             win.vertices = None;
             win.tabs.iter_mut().filter_map(|t| t.preview.as_mut()).for_each(Preview::lose_gpu);
+            win.tabs.iter().flat_map(|t| &t.panes).for_each(|p| p.session.pictures().lose_gpu());
             win.panel.iter_mut().for_each(Panel::lose_gpu);
         }
         self.start_gpu(event_loop);
@@ -2599,6 +2809,28 @@ impl App {
                 }
                 win.layout(&self.config, &self.fonts);
             }
+            Command::PaneAt(right, down) => {
+                let places = win.tab().map(|t| (t.places(win.area()).panes, t.focus));
+                if let Some(next) = places.and_then(|(panes, focus)| panes::beside(&panes, focus, (right, down))) {
+                    win.select_pane(next);
+                }
+            }
+            Command::Detach => {
+                let i = win.active;
+                if let Err(e) = self.detach(event_loop, id, i, None) {
+                    self.say(&e);
+                }
+            }
+            Command::Sessions => {
+                let sessions = self.detached_list();
+                if sessions.is_empty() {
+                    let keys = command::chord_of("detach", &self.config.keys);
+                    return self.say(&format!("No session is detached. {keys} keeps a tab running without a window."));
+                }
+                let Some(win) = self.windows.get_mut(&id) else { return };
+                win.palette = Some(Palette { sessions: Some(sessions), ..Palette::default() });
+                win.window.request_redraw();
+            }
             Command::Find => {
                 win.search = match win.search.take() {
                     None if win.pane().is_some() => {
@@ -2623,7 +2855,7 @@ impl App {
                 win.window.request_redraw();
             }
             // Only the palette knows which one, see `choose`.
-            Command::Link(_) | Command::Join(_) | Command::Branch(_) | Command::Agent(_) => {}
+            Command::Link(_) | Command::Join(_) | Command::Branch(_) | Command::Agent(_) | Command::Session(_) => {}
             Command::MovePreview => self.move_preview(id),
             Command::Changes => self.show_changes(id),
             Command::Palette => {
@@ -2797,6 +3029,8 @@ impl App {
             Key::Named(NamedKey::ArrowLeft) if alt => preview.go_back(),
             Key::Named(NamedKey::ArrowUp) => preview.scroll(-1.0),
             Key::Named(NamedKey::ArrowDown) => preview.scroll(1.0),
+            Key::Named(NamedKey::ArrowLeft) if preview.slide(-4.0) => {}
+            Key::Named(NamedKey::ArrowRight) if preview.slide(4.0) => {}
             Key::Named(NamedKey::PageUp) => preview.scroll(-page),
             Key::Named(NamedKey::PageDown) => preview.scroll(page),
             Key::Named(NamedKey::Home) => preview.scroll(f32::MIN),
@@ -2816,6 +3050,11 @@ impl App {
         win.window.request_redraw();
         match action {
             Show::Area => {}
+            Show::Down | Show::Across => {
+                let mouse = win.mouse.cast::<f32>();
+                preview.hold(action == Show::Down, (mouse.x, mouse.y));
+                preview.drag((mouse.x, mouse.y));
+            }
             Show::Back => preview.go_back(),
             Show::Reload => preview.reload(),
             Show::Outside => platform::open(&preview.outside()),
@@ -2975,7 +3214,7 @@ impl App {
                 self.close_pane(event_loop, id, i, j);
             }
             Action::CloseTab(i) => self.close_tab(event_loop, id, i),
-            Action::Pin(i) => self.open_pin(id, i),
+            Action::Pin(i) => self.open_pin(event_loop, id, i),
             Action::PinTab(i) => self.pin_tab(id, i),
             Action::Newcomer(allow) => self.answer_newcomer(allow),
             Action::NewTab => self.run(event_loop, id, Command::NewTab),
@@ -3402,6 +3641,13 @@ impl App {
                     self.open_agent(id, &place, past.agent, past.id.as_deref());
                 }
             }
+            Some(&(.., Command::Session(n))) => {
+                // Another one may have ended while the list was open.
+                let session = palette.sessions.and_then(|all| all.get(n).map(|s| s.0));
+                if let Some((k, _)) = session.and_then(|session| self.find_detached(session)) {
+                    self.reattach(event_loop, k);
+                }
+            }
             Some(&(.., Command::Join(n))) => {
                 if let Some(peer) = palette.peers.and_then(|mut peers| peers.drain(..).nth(n)) {
                     self.join(event_loop, peer);
@@ -3464,6 +3710,24 @@ impl App {
         if win.menu.is_some() {
             return self.menu_key(event_loop, id, &event.logical_key);
         }
+        if self.config.tmux_keys && win.palette.is_none() && !win.panel.as_ref().is_some_and(|p| p.focused) {
+            let held =
+                Key::Named(NamedKey::Shift) == event.logical_key || Key::Named(NamedKey::Control) == event.logical_key;
+            let ctrl_b = mods == ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c == "b");
+            if win.prefix && !held {
+                win.prefix = false;
+                if !ctrl_b {
+                    if let Some(command) = command::of_tmux(&event.logical_key) {
+                        self.run(event_loop, id, command);
+                    }
+                    return;
+                }
+                // Twice sends it to the program.
+            } else if ctrl_b {
+                win.prefix = true;
+                return;
+            }
+        }
         let shortcut = command::shortcut(&event.logical_key, mods, &self.config.keys);
         if win.palette.is_some() && !matches!(shortcut, Some(Command::Palette)) {
             return self.palette_key(event_loop, id, &event);
@@ -3525,6 +3789,10 @@ impl App {
                 panel.sliding = None;
             }
             return;
+        }
+        let preview = win.tabs.get_mut(win.active).and_then(|t| t.preview.as_mut());
+        if !pressed && button == MouseButton::Left && preview.is_some_and(Preview::let_go) {
+            return win.window.request_redraw();
         }
         if !pressed && button == MouseButton::Left && win.dragging.take().is_some() {
             return win.window.request_redraw();
@@ -3649,6 +3917,11 @@ impl App {
         if win.panel.as_ref().is_some_and(|p| p.sliding.is_some()) {
             return self.slide(id, position.x as f32, false);
         }
+        let mouse = win.mouse();
+        let preview = win.tabs.get_mut(win.active).and_then(|t| t.preview.as_mut());
+        if preview.is_some_and(|p| p.drag(mouse)) {
+            return win.window.request_redraw();
+        }
         if let Some(i) = win.dragging {
             return self.drag_bar(id, i);
         }
@@ -3713,10 +3986,23 @@ impl App {
         if win.palette.is_some() {
             return;
         }
-        win.wheel += match delta {
-            MouseScrollDelta::LineDelta(_, y) => y * 3.0,
-            MouseScrollDelta::PixelDelta(p) => p.y as f32 / win.cell.h,
+        let (across, down) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => (x * 3.0, y * 3.0),
+            MouseScrollDelta::PixelDelta(p) => (p.x as f32 / win.cell.w, p.y as f32 / win.cell.h),
         };
+        // With Shift the wheel goes sideways.
+        let across = if win.mods.shift_key() && across == 0.0 { down } else { across };
+        if across != 0.0
+            && matches!(win.action(), Some(Action::Show(_)))
+            && let Some(preview) = win.tabs.get_mut(win.active).and_then(|t| t.preview.as_mut())
+            && preview.slide(-across * 2.0)
+        {
+            win.window.request_redraw();
+            if win.mods.shift_key() || across.abs() > down.abs() {
+                return;
+            }
+        }
+        win.wheel += down;
         let lines = win.wheel.trunc() as i32;
         win.wheel -= lines as f32;
         if lines == 0 {
@@ -3875,6 +4161,8 @@ impl App {
             return None;
         }
         let reply = match event {
+            // Programs ask this to find out about sixel pictures, the 4 says yes.
+            TermEvent::PtyWrite(text) if text == "\x1b[?6c" => "\x1b[?62;4;22c".into(),
             TermEvent::PtyWrite(text) => text,
             TermEvent::ColorRequest(index, reply) => {
                 let [r, g, b] = draw::table_color(index, session.term.lock().colors(), config.theme());
@@ -3903,7 +4191,12 @@ impl App {
     }
 
     fn term_event(&mut self, event_loop: &ActiveEventLoop, session: u64, event: TermEvent) {
-        let Some((id, i, j)) = self.find(session) else { return self.spare_event(session, event) };
+        let Some((id, i, j)) = self.find(session) else {
+            if let Some(event) = self.detached_event(event_loop, session, event) {
+                self.spare_event(session, event);
+            }
+            return;
+        };
         let Some(win) = self.windows.get_mut(&id) else { return };
         let visible = i == win.active && win.tabs[i].visible().contains(&j);
         if visible && win.tabs[i].focus == j && matches!(event, TermEvent::Wakeup) {
@@ -3934,6 +4227,27 @@ impl App {
     }
 
     fn shell_event(&mut self, session: u64, event: ShellEvent) {
+        if let Some((k, j)) = self.find_detached(session) {
+            let pane = &mut self.detached[k].panes[j];
+            match event {
+                ShellEvent::Prompt { folder, branch } => {
+                    (pane.session.folder, pane.session.branch) = (Some(folder), branch);
+                    pane.begin();
+                }
+                ShellEvent::Done { command, took, failed } => {
+                    pane.session.took = Some(took);
+                    if let Some(history) = &mut self.history {
+                        history.add(pane.session.folder.as_deref(), &command);
+                    }
+                    if took >= LONG {
+                        self.call_user(session, &finished(&command, took, failed));
+                    }
+                }
+                ShellEvent::Message(text) => self.call_user(session, &text),
+                ShellEvent::Started => {}
+            }
+            return;
+        }
         let Some((id, i, j)) = self.find(session) else {
             if let (Some(spare), ShellEvent::Prompt { folder, branch }) = (&mut self.spare, event)
                 && spare.session.id == session
@@ -3964,9 +4278,7 @@ impl App {
                 }
                 win.window.request_redraw();
                 if took >= LONG {
-                    let how = if failed { "failed" } else { "finished" };
-                    let command: String = command.chars().filter(|c| !c.is_control()).take(80).collect();
-                    self.call_user(session, &format!("{command} {how} after {}", blocks::time(took)));
+                    self.call_user(session, &finished(&command, took, failed));
                 }
                 self.follow_agents();
             }
@@ -3976,6 +4288,12 @@ impl App {
     }
 
     fn call_user(&mut self, session: u64, text: &str) {
+        if let Some((k, j)) = self.find_detached(session) {
+            if self.config.notifications {
+                platform::notify(&self.detached[k].panes[j].session.label(), text);
+            }
+            return;
+        }
         let Some((id, i, j)) = self.find(session) else { return };
         let Some(win) = self.windows.get_mut(&id) else { return };
         if win.focused && i == win.active && win.tabs[i].visible().contains(&j) {
@@ -3991,6 +4309,12 @@ impl App {
         }
         win.window.request_redraw();
     }
+}
+
+fn finished(command: &str, took: Duration, failed: bool) -> String {
+    let how = if failed { "failed" } else { "finished" };
+    let command: String = command.chars().filter(|c| !c.is_control()).take(80).collect();
+    format!("{command} {how} after {}", blocks::time(took))
 }
 
 /// What a phone lists.
@@ -4304,6 +4628,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Request(request) => self.request(event_loop, request),
             UserEvent::Remote(ask) => self.remote(event_loop, ask),
+            UserEvent::Sessions(words, reply) => {
+                let _ = reply.try_send(self.sessions(event_loop, &words));
+            }
             UserEvent::Git(id, repo, news) => self.git_news(id, repo, *news),
             UserEvent::Agents(id, news) => self.agent_news(id, news),
             UserEvent::StartFolder(folder) => self.set("start-folder", &folder.to_string_lossy(), true),

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ffs remote, ffs docs</title>
+<meta name="description" content="Your sessions on a phone or another computer, without a server.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="ffs remote, ffs docs">
+<meta property="og:description" content="Your sessions on a phone or another computer, without a server.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../fx.js" defer></script>
+<script src="../site.js" data-root="../" defer></script>
+</head>
+<body class="docs">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a><a href="../docs/index.html" aria-current="page">Docs</a><a href="../compare.html">Compare</a><a href="../download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<div class="book">
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html" aria-current="page">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<article class="prose">
+<header><div><h1>ffs remote</h1></div></header>
+<p>The app shows the live sessions of your computer on your phone, in the same Wi-Fi: watch an agent, answer it, start
+another one, browse folders, open photos, PDFs, videos and documents, and look at pages on <code>localhost</code>. There is no
+account and no server, the phone talks to your computer directly, also while the internet is down.</p>
+<ol>
+<li>Install <code>ffs-remote-&lt;version&gt;.apk</code> from the
+<a href="https://github.com/Itshardtofindagoodname/ffs/releases/latest">latest release</a> on the phone. Android asks whether
+your browser may install apps.</li>
+<li>On the computer, run <code>ffs remote on</code>, or turn on &quot;Let devices connect&quot; in the settings, under Devices. If Windows
+asks whether ffs may use the network, allow it.</li>
+<li>In the app, tap &quot;Pair a computer&quot; and scan the code. It works once and for five minutes.</li>
+<li>ffs asks whether the phone may connect. Compare the number with the one on the phone and choose Allow.</li>
+</ol>
+<p>After that the phone finds the computer by itself, also when its address changes.</p>
+<h2 id="work-together-from-another-ffs"><a href="#work-together-from-another-ffs">Work together from another ffs</a></h2>
+<p>Another ffs, 3.1 or newer, in the same network can open your session as a tab, and you both type in it.</p>
+<ol>
+<li>On your computer, turn on &quot;Let devices connect&quot; in the settings, under Devices. Choose &quot;Show a code&quot;, then &quot;Copy
+code&quot;, and send it to the other person.</li>
+<li>There, copy the code and choose &quot;Paste its code&quot; on the same page, or run <code>ffs remote join &lt;code&gt;</code>.</li>
+<li>Both computers show a number. If it is the same, choose Allow.</li>
+</ol>
+<p>Later, <code>ffs remote join &lt;computer&gt;</code> or Join on that page opens a session again, without a code. If there are several,
+ffs asks which. The session takes the size that fits both windows, and the head of the pane says who is with you.
+Closing the tab there does not end your shell.</p>
+<h2 id="what-a-device-may-do"><a href="#what-a-device-may-do">What a device may do</a></h2>
+<p>The Devices page lists every paired phone and computer with its access: terminal and servers, or files as well. The
+file icon next to a device turns its access to files on and off, and off works at once. A new device starts without
+it; phones that you paired before 3.1 keep it.</p>
+<blockquote>
+<p><strong>A paired device can do anything on the computer that you can.</strong> It types in your shells and starts programs as you.
+The file switch closes the file browser, previews and downloads, but a command typed in the shell can still read a
+file. Only pair devices of people you trust, and run <code>ffs remote remove &lt;device&gt;</code> when one is lost.</p>
+</blockquote>
+<h2 id="on-the-phone"><a href="#on-the-phone">On the phone</a></h2>
+<div class="scroll" tabindex="0"><table>
+
+<tbody><tr>
+<td>Sessions</td>
+<td>every tab and pane, with its folder and whether something runs. A pinned folder is one tap away in &quot;New session&quot;</td>
+</tr>
+<tr>
+<td>Terminal</td>
+<td>Esc, Tab, Ctrl, arrows, Enter and paste above the keyboard. Drag to scroll, hold to select and copy, two fingers for the size of the text</td>
+</tr>
+<tr>
+<td>Files, once allowed</td>
+<td>photos, Markdown, text, source code, PDF, video and HTML. Word files and others go to an app on the phone</td>
+</tr>
+<tr>
+<td>Localhost</td>
+<td>a port of the computer, opened on the phone at the same number, with live reload. Only the ports you open, until you close them. While one is open, other apps on the phone can reach it too</td>
+</tr>
+<tr>
+<td>Documents of agents</td>
+<td>a document, picture or page that any agent writes, or shows with <code>ffs show</code>, is offered on the phone if that session is open there. Opening it needs access to files</td>
+</tr>
+</tbody></table></div>
+<p>A session has one size. While the phone uses it, it has the size of the phone; type at the computer and it is yours
+again. Leaving the app or losing the Wi-Fi never ends a session.</p>
+<p><strong>The computer has to be awake.</strong> While remote access is on, ffs keeps it from falling asleep on its own and stays in
+the background when you close its windows. Closing the lid, choosing Sleep or shutting down still ends the
+connection. <code>ffs sign-in on</code> starts ffs in the background when you sign in, so the phone finds it after a restart.</p>
+<p><strong>If the phone does not find it:</strong></p>
+<ul>
+<li>Both have to be in the same network. Guest networks and those of offices and hotels often keep devices apart; then
+only another network helps, for example the hotspot of the phone.</li>
+<li>Windows asks once whether ffs may use the network. If you said no, allow ffs in Windows Security, Firewall &amp;
+network protection, Allow an app through firewall.</li>
+<li>Some networks block only the search. Tap the three dots next to the computer in the app and type its address, which
+<code>ffs remote</code> shows.</li>
+</ul>
+<p class="how"><strong>How it works.</strong> It is off by default, and then no port is open. When it is on, ffs listens on port 47333, or the
+next free one, and announces itself with mDNS. Every connection is TLS 1.3 with a certificate on both sides: the code
+you scan holds the fingerprint of the computer&#39;s certificate, and the phone keeps its own key in the Android Keystore.
+Neither side accepts any other, so an address or a name proves nothing. A phone that is not paired can only ask to be,
+with a code, and five wrong ones make the code useless. The key of the computer is in the <code>remote</code> folder next to
+<code>history.txt</code>, readable only by you. The app shows pages that ffs serves; the names, files and output in them are
+handled as text, and an HTML file runs in a sandbox of its own.</p>
+
+<nav class="near" aria-label="Previous and next page"><a href="agents.html"><span>Before</span>AI agents</a><a href="settings.html"><span>Next</span>Settings</a></nav>
+</article>
+<aside class="toc" aria-label="On this page"><h2>On this page</h2><a class="d2" href="#work-together-from-another-ffs">Work together from another ffs</a><a class="d2" href="#what-a-device-may-do">What a device may do</a><a class="d2" href="#on-the-phone">On the phone</a></aside>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="../docs/first-steps.html">First steps</a><a href="../docs/keys.html">Keys</a><a href="../docs/commands.html">Commands</a><a href="../docs/settings.html">Settings</a><a href="../docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="../download.html">Download</a><a href="../compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What ffs is, ffs docs</title>
+<meta name="description" content="What the terminal does differently, and when another one suits you better.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="What ffs is, ffs docs">
+<meta property="og:description" content="What the terminal does differently, and when another one suits you better.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../fx.js" defer></script>
+<script src="../site.js" data-root="../" defer></script>
+</head>
+<body class="docs">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a><a href="../docs/index.html" aria-current="page">Docs</a><a href="../compare.html">Compare</a><a href="../download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<div class="book">
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html" aria-current="page">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<article class="prose">
+<header><div><h1>What ffs is</h1></div></header>
+<figure class="film"><video src="../films/main.mp4" poster="../films/main.jpg" width="1438" height="898" muted loop playsinline preload="none" aria-label="Commands with run times, a chart and a photo in the output, a PDF and code next to the shell, a split, a session that is detached and attached, and four themes"></video></figure>
+<p>ffs is a terminal emulator for Windows, macOS and Linux, written in Rust and drawn on the GPU. The name stands for
+&quot;for fun&#39;s sake&quot;: a terminal is where many of us spend the day, and it can be pleasant to look at without getting slower
+or getting in the way.</p>
+<p>What it does differently:</p>
+<ul>
+<li><strong>Text that moves, but is never late.</strong> Letters glitch, blur or spring in as you type, dissolve as you delete them,
+scramble when Tab completes them. The text itself is on screen at once, the effect only changes how it is drawn. It
+works in every shell and inside vim, htop and the like.</li>
+<li><strong>Agents can show you things.</strong> <code>ffs agents on</code> tells Claude Code, Codex, Gemini CLI and opencode that this
+terminal can show files and web pages. Ask &quot;open the report&quot; and the PDF opens next to the conversation, not in
+another window.</li>
+<li><strong>Commands are blocks.</strong> Every command has its run time and exit code, can be folded, copied or typed again. You type
+in a box at the bottom, with suggestions from what you ran before.</li>
+<li><strong>Git without typing it.</strong> The branch is at the top right of the shell. Click it to commit, push, pull, change or
+merge branches and open a pull request. See <a href="../docs/git.html">Git</a>.</li>
+<li><strong>Previews next to the shell.</strong> <kbd>Ctrl+click</kbd> a file or a web address in the output and it opens beside the shell:
+Markdown, source code, pictures, PDFs, web pages, folders.</li>
+<li><strong>One shell, several devices.</strong> With <a href="../docs/remote.html">ffs remote</a>, another
+ffs or an Android phone in the same network works in your live sessions with you. You choose for each device whether
+it may open your files too. No account, no server in between.</li>
+<li><strong>It records itself.</strong> <kbd>Ctrl+Shift+M</kbd> makes a GIF or MP4 straight from the GPU, without a screen recorder, other
+windows or notifications.</li>
+<li><strong>Sessions go on without a window.</strong> <code>ffs detach</code> puts a tab away while its programs keep running, <code>ffs attach</code>
+brings it back, as in tmux. See <a href="../docs/sessions.html">Sessions</a>.</li>
+<li><strong>Pictures and ligatures.</strong> Programs can draw pictures with sixel, kitty or iTerm2, also on Windows, and <code>-&gt;</code> or <code>!=</code>
+become one sign in fonts that have it.</li>
+<li><strong>It starts fast.</strong> On the computer it was built on, a cold start shows a window in about 250 ms and a new window
+from the background in about 56 ms. See <a href="../compare.html">the comparison</a>.</li>
+</ul>
+<p>Why you might like it: you want a terminal that feels alive without plugins or a JavaScript runtime, you work with AI
+agents and want their documents and pages where the conversation is, or you record terminals for docs and talks.
+It was developed on Windows; on macOS and Linux the automated tests pass and the window opens in CI, but it has seen
+less use there. <a href="../compare.html#when-another-terminal-suits-you-better">When another terminal suits you better</a> says what else to know.</p>
+
+<nav class="near" aria-label="Previous and next page"><span></span><a href="install.html"><span>Next</span>Install and update</a></nav>
+</article>
+<aside class="toc"></aside>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="../docs/first-steps.html">First steps</a><a href="../docs/keys.html">Keys</a><a href="../docs/commands.html">Commands</a><a href="../docs/settings.html">Settings</a><a href="../docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="../download.html">Download</a><a href="../compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

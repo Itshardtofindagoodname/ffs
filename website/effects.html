@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Effects, ffs</title>
+<meta name="description" content="Try the 23 text effects of ffs in the browser: for typing, deleting, Tab completion and history. They run on the same maths as the terminal.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="Effects, ffs">
+<meta property="og:description" content="Try the 23 text effects of ffs in the browser: for typing, deleting, Tab completion and history. They run on the same maths as the terminal.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="fx.js" defer></script>
+<script src="site.js" data-root="" defer></script>
+<script src="themes.js" defer></script>
+<script src="demo.js" defer></script>
+</head>
+<body class="">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="effects.html" aria-current="page">Effects</a><a href="agents.html">Agents</a><a href="remote.html">Remote</a><a href="workspace.html">Workspace</a><a href="themes.html">Themes</a><a href="docs/index.html">Docs</a><a href="compare.html">Compare</a><a href="download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<section class="sheet ink lab" data-demo>
+  <div class="top-line"><h1>Type something</h1><div class="moments" role="group" aria-label="Moment"><button type="button" data-moment="typing">Typing</button><button type="button" data-moment="backspace">Deleting</button><button type="button" data-moment="completion">Tab completion</button><button type="button" data-moment="history">History</button></div></div>
+  <div class="lab-line"><span class="lab-letters" aria-hidden="true"></span><input type="text" aria-label="Type here to try the effect" maxlength="22" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+  <div class="styles" role="group" aria-label="Effect"></div>
+  <div class="frame-row" aria-hidden="true"></div>
+  <div class="lab-foot">
+    <div class="lab-command"><code>ffs typing glitch</code><button type="button" class="copy">Copy</button></div>
+    <label>Speed <input type="range" min="0.25" max="4" step="0.25" value="1"><output>1×</output></label>
+    <button type="button" class="again">Play again</button>
+  </div>
+</section>
+<section class="sheet" data-demo>
+  <div class="top-line"><h2>All 23, side by side</h2><a href="docs/animations.html">Settings</a></div>
+  <div class="wall" aria-hidden="true"></div>
+</section>
+<section class="sheet ink">
+  <div class="split">
+    <div class="code"><pre tabindex="0"><code>fn effect(l: Letter) -> vec4&lt;f32> {
+    let wobble = sin(l.at.y * 12.0 + l.seed * 6.0) * 0.3 * (1.0 - l.progress);
+    return vec4&lt;f32>(l.color, glyph(l, l.at + vec2&lt;f32>(wobble, 0.0)) * l.progress);
+}</code></pre><button type="button" class="copy">Copy</button></div>
+
+    <div class="say">
+      <h2>Write your own in five lines</h2>
+      <p>An effect is one WGSL function. It gets each letter's place, color, a random seed, and how settled it is from 0 to 1.</p>
+      <a href="docs/packs.html">Make a pack</a>
+    </div>
+  </div>
+  <dl class="facts wide"><div><dt><code>ffs speed 2</code></dt><dd>makes it twice as fast</dd></div><div><dt><code>ffs animations off</code></dt><dd>stops all of it</dd></div><div><dt>Reduced motion</dt><dd>ffs stands still if your system asks for it</dd></div></dl>
+</section>
+
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="effects.html">Effects</a><a href="agents.html">Agents</a><a href="remote.html">Remote</a><a href="workspace.html">Workspace</a><a href="themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="docs/first-steps.html">First steps</a><a href="docs/keys.html">Keys</a><a href="docs/commands.html">Commands</a><a href="docs/settings.html">Settings</a><a href="docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="download.html">Download</a><a href="compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

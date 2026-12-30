@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting, ffs docs</title>
+<meta name="description" content="Slow prompts, missing devices, warnings and unknown terminals.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="Troubleshooting, ffs docs">
+<meta property="og:description" content="Slow prompts, missing devices, warnings and unknown terminals.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../fx.js" defer></script>
+<script src="../site.js" data-root="../" defer></script>
+</head>
+<body class="docs">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a><a href="../docs/index.html" aria-current="page">Docs</a><a href="../compare.html">Compare</a><a href="../download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<div class="book">
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html">What it installs</a><a href="troubleshooting.html" aria-current="page">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<article class="prose">
+<header><div><h1>Troubleshooting</h1></div></header>
+<h2 id="windows-or-macos-warns-about-the-download"><a href="#windows-or-macos-warns-about-the-download">Windows or macOS warns about the download</a></h2>
+<p>The files are not signed yet. On Windows choose &quot;More info&quot;, then &quot;Run anyway&quot;. On macOS, allow ffs under System Settings,
+Privacy &amp; Security. The <a href="../docs/install.html">install command</a> checks the download against the checksums of the release.</p>
+<h2 id="a-new-tab-is-slow"><a href="#a-new-tab-is-slow">A new tab is slow</a></h2>
+<p>It is usually the shell profile. This shows which of its lines cost the time:</p>
+<div class="code"><pre tabindex="0"><code>ffs why-slow</code></pre><button type="button" class="copy">Copy</button></div>
+<h2 id="a-phone-or-computer-is-not-found"><a href="#a-phone-or-computer-is-not-found">A phone or computer is not found</a></h2>
+<ul>
+<li>Both have to be in the same network. Guest networks and those of offices and hotels often keep devices apart. The hotspot
+of the phone helps then.</li>
+<li>On Windows, allow ffs under Windows Security, Firewall &amp; network protection, Allow an app through firewall.</li>
+<li>Some networks block only the search. Type the address that <code>ffs remote</code> shows into the app.</li>
+</ul>
+<p><a href="../docs/remote.html">ffs remote</a> has the details.</p>
+<h2 id="unknown-terminal-type-after-ssh"><a href="#unknown-terminal-type-after-ssh">&quot;unknown terminal type&quot; after ssh</a></h2>
+<p>The other computer does not know <code>xterm-ffs</code>. Copy the description there once, see <a href="../docs/shells.html#term-on-linux">TERM on Linux</a>.</p>
+<h2 id="a-push-asks-for-a-password"><a href="#a-push-asks-for-a-password">A push asks for a password</a></h2>
+<p>The git menu cannot answer questions. Sign in to the remote once in the shell, then it works from the menu too.</p>
+<h2 id="nothing-moves"><a href="#nothing-moves">Nothing moves</a></h2>
+<p>Animations follow the system setting for reduced motion. To have them anyway:</p>
+<div class="code"><pre tabindex="0"><code>ffs animations on</code></pre><button type="button" class="copy">Copy</button></div>
+<h2 id="something-else"><a href="#something-else">Something else</a></h2>
+<p><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Open an issue</a> with what <code>ffs --version</code> prints.</p>
+<h2 id="starts-fast-stays-out-of-the-way"><a href="#starts-fast-stays-out-of-the-way">Starts fast, stays out of the way</a></h2>
+<p>ffs stays in the background after the last window closes, so the next one opens at once; <code>background = false</code> turns
+that off. It also keeps one shell started for the next tab or window; <code>prewarm = false</code> turns that off. Only the first
+GPU is asked for its abilities at startup, which saves about half a second on laptops with two. <code>ffs why-slow</code> measures
+how much of your shell&#39;s start is its profile, for PowerShell, bash, zsh and fish, and points at the slow lines where it
+can, because a slow prompt is usually the profile and not the terminal.</p>
+
+<nav class="near" aria-label="Previous and next page"><a href="files.html"><span>Before</span>What it installs</a><a href="build.html"><span>Next</span>Build from source</a></nav>
+</article>
+<aside class="toc" aria-label="On this page"><h2>On this page</h2><a class="d2" href="#windows-or-macos-warns-about-the-download">Windows or macOS warns about the download</a><a class="d2" href="#a-new-tab-is-slow">A new tab is slow</a><a class="d2" href="#a-phone-or-computer-is-not-found">A phone or computer is not found</a><a class="d2" href="#unknown-terminal-type-after-ssh">&quot;unknown terminal type&quot; after ssh</a><a class="d2" href="#a-push-asks-for-a-password">A push asks for a password</a><a class="d2" href="#nothing-moves">Nothing moves</a><a class="d2" href="#something-else">Something else</a><a class="d2" href="#starts-fast-stays-out-of-the-way">Starts fast, stays out of the way</a></aside>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="../docs/first-steps.html">First steps</a><a href="../docs/keys.html">Keys</a><a href="../docs/commands.html">Commands</a><a href="../docs/settings.html">Settings</a><a href="../docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="../download.html">Download</a><a href="../compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

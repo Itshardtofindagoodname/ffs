@@ -12,6 +12,7 @@ mod view {
     use crate::UserEvent;
     use crate::config::Config;
     use crate::gpu::Rect;
+    use crate::theme::{Theme, mix};
 
     pub const WORKS: bool = true;
 
@@ -30,6 +31,23 @@ mod view {
         matches!(scheme.as_str(), "http" | "https" | "about" | "blob" | "data") || (local && scheme == "file")
     }
 
+    /// Scrollbars that are always there, both ways, and wide enough for the mouse. Pages with their own keep those.
+    fn scrollbars(theme: &Theme) -> String {
+        let color = |part| {
+            let [r, g, b] = mix(theme.bg, theme.fg, part);
+            format!("rgb({r},{g},{b})")
+        };
+        let (rest, near, held) = (color(0.28), color(0.45), color(0.6));
+        format!(
+            "try{{const s=new CSSStyleSheet();s.replaceSync(`::-webkit-scrollbar{{width:14px;height:14px}}\
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{{background:transparent}}\
+::-webkit-scrollbar-thumb{{background:{rest};border:3px solid transparent;border-radius:7px;background-clip:padding-box;\
+min-width:36px;min-height:36px}}::-webkit-scrollbar-thumb:hover{{background-color:{near}}}\
+::-webkit-scrollbar-thumb:active{{background-color:{held}}}`);\
+document.adoptedStyleSheets=[s,...document.adoptedStyleSheets]}}catch{{}}"
+        )
+    }
+
     impl Web {
         pub fn open(
             window: &Window,
@@ -43,6 +61,8 @@ mod view {
                     RefCell::new(WebContext::new(Config::data_dir().map(|dir| dir.join("web"))));
             }
             let local = url.starts_with("file:");
+            // shortcut: read once per page, a page open while the theme changes keeps the old one until reloaded.
+            let theme = Config::load().unwrap_or_default().theme();
             let (titles, pages) = (proxy.clone(), proxy.clone());
             let view = CONTEXT.with_borrow_mut(|context| {
                 let builder = WebViewBuilder::new_with_web_context(context)
@@ -50,6 +70,7 @@ mod view {
                     .with_bounds(bounds(place))
                     .with_focused(false)
                     .with_devtools(false)
+                    .with_initialization_script(scrollbars(theme))
                     .with_permission_handler(|_| PermissionResponse::Deny)
                     .with_download_started_handler(|_, _| false)
                     .with_navigation_handler(move |url| allowed(&url, local))
@@ -66,12 +87,10 @@ mod view {
                 let builder = {
                     use wry::WebViewBuilderExtWindows;
                     // Pages and the PDF viewer follow the theme, not the system.
-                    // shortcut: read once per page, a page open while the theme changes keeps the old one until reloaded.
-                    let light = Config::load().is_ok_and(|c| c.theme().is_light());
                     // wry also turns off SmartScreen unless told otherwise.
                     builder
                         .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
-                        .with_theme(if light { wry::Theme::Light } else { wry::Theme::Dark })
+                        .with_theme(if theme.is_light() { wry::Theme::Light } else { wry::Theme::Dark })
                 };
                 builder.build_as_child(window)
             });

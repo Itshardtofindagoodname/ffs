@@ -14,6 +14,7 @@ use alacritty_terminal::vte::ansi::Processor;
 use polling::{Event as PollEvent, Events, PollMode, Poller};
 
 use crate::marks::{Mark, Piece, Scanner};
+use crate::pictures::Print;
 use crate::remote::peer::Peer;
 use crate::remote::stream::Tap;
 
@@ -61,7 +62,7 @@ pub fn spawn<T: EventListener + Send + 'static>(
     term: Arc<FairMutex<Term<T>>>,
     tap: Arc<Tap>,
     listener: T,
-    on_mark: impl FnMut(Mark, &mut Term<T>) + Send + 'static,
+    on_mark: impl FnMut(Mark, &mut Term<T>) -> Option<Print> + Send + 'static,
     after_turn: impl FnMut() + Send + 'static,
 ) -> io::Result<Handle> {
     let (tx, rx) = channel();
@@ -90,6 +91,31 @@ pub fn spawn<T: EventListener + Send + 'static>(
     Ok(handle)
 }
 
+/// Shows a piece of the output, here and on the phones.
+fn take<T: EventListener>(
+    piece: Piece,
+    parser: &mut Processor,
+    term: &mut Term<T>,
+    tap: &Tap,
+    on_mark: &mut impl FnMut(Mark, &mut Term<T>) -> Option<Print>,
+) {
+    let print = match piece {
+        Piece::Text(text) => {
+            parser.advance(term, text);
+            return tap.text(text, parser.sync_timeout().sync_timeout().is_some());
+        }
+        Piece::Mark(mark) => on_mark(mark, term),
+    };
+    let Some(print) = print else { return };
+    let link = term.grid().cursor.template.hyperlink();
+    parser.advance(term, print.ours.as_bytes());
+    let held = parser.sync_timeout().sync_timeout().is_some();
+    if !held {
+        term.grid_mut().cursor.template.set_hyperlink(link);
+    }
+    tap.text(print.plain.as_bytes(), held);
+}
+
 #[cfg(windows)]
 fn serve_guest<T: EventListener + Send + 'static>(
     mut pipes: Pipes,
@@ -97,7 +123,7 @@ fn serve_guest<T: EventListener + Send + 'static>(
     term: Arc<FairMutex<Term<T>>>,
     tap: Arc<Tap>,
     listener: T,
-    mut on_mark: impl FnMut(Mark, &mut Term<T>) + Send + 'static,
+    mut on_mark: impl FnMut(Mark, &mut Term<T>) -> Option<Print> + Send + 'static,
     mut after_turn: impl FnMut() + Send + 'static,
 ) -> io::Result<()> {
     std::thread::Builder::new().name("guest output".into()).spawn(move || {
@@ -106,13 +132,7 @@ fn serve_guest<T: EventListener + Send + 'static>(
         // shortcut: synchronized updates are not cut off after their time limit, they end with the next output.
         while let Ok(len @ 1..) = pipes.output.read(&mut buffer) {
             let mut term = term.lock();
-            scanner.feed(&buffer[..len], |piece| match piece {
-                Piece::Text(text) => {
-                    parser.advance(&mut *term, text);
-                    tap.text(text, parser.sync_timeout().sync_timeout().is_some());
-                }
-                Piece::Mark(mark) => on_mark(mark, &mut term),
-            });
+            scanner.feed(&buffer[..len], |piece| take(piece, &mut parser, &mut term, &tap, &mut on_mark));
             drop(term);
             after_turn();
             listener.send_event(Event::Wakeup);
@@ -155,7 +175,7 @@ struct Loop<T: EventListener, M, A> {
     after_turn: A,
 }
 
-impl<T: EventListener, M: FnMut(Mark, &mut Term<T>), A: FnMut()> Loop<T, M, A> {
+impl<T: EventListener, M: FnMut(Mark, &mut Term<T>) -> Option<Print>, A: FnMut()> Loop<T, M, A> {
     fn run(&mut self) -> io::Result<()> {
         let mut interest = PollEvent::readable(0);
         // SAFETY: `spawn` deregisters the pty before dropping it.
@@ -229,13 +249,7 @@ impl<T: EventListener, M: FnMut(Mark, &mut Term<T>), A: FnMut()> Loop<T, M, A> {
             return Ok(false);
         }
         let mut term = self.term.lock();
-        scanner.feed(&buffer[..len], |piece| match piece {
-            Piece::Text(text) => {
-                parser.advance(&mut *term, text);
-                self.tap.text(text, parser.sync_timeout().sync_timeout().is_some());
-            }
-            Piece::Mark(mark) => (self.on_mark)(mark, &mut term),
-        });
+        scanner.feed(&buffer[..len], |piece| take(piece, parser, &mut term, &self.tap, &mut self.on_mark));
         drop(term);
         (self.after_turn)();
         if parser.sync_bytes_count() < len {
@@ -282,7 +296,7 @@ mod tests {
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
         let pty = tty::new(&options, window, 0).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
-        let handle = spawn(Source::Shell(pty), term.clone(), Arc::default(), VoidListener, |_, _| {}, || {}).unwrap();
+        let handle = spawn(Source::Shell(pty), term.clone(), Arc::default(), VoidListener, |_, _| None, || {}).unwrap();
 
         let screen = || term.lock().bounds_to_string(Point::new(Line(0), Column(0)), Point::new(Line(23), Column(79)));
         let start = Instant::now();
@@ -306,7 +320,7 @@ mod tests {
         let options = tty::Options { shell: Some(shell), escape_args: true, ..Default::default() };
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
         let source = Source::Shell(tty::new(&options, window, 0).unwrap());
-        let handle = spawn(source, term.clone(), Arc::default(), VoidListener, |_, _| {}, || {}).unwrap();
+        let handle = spawn(source, term.clone(), Arc::default(), VoidListener, |_, _| None, || {}).unwrap();
         let screen = || term.lock().bounds_to_string(Point::new(Line(0), Column(0)), Point::new(Line(23), Column(79)));
         let shows = |wanted: &str| {
             let start = Instant::now();

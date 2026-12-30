@@ -27,6 +27,7 @@ mod motion;
 mod packs;
 mod page;
 mod panes;
+mod pictures;
 mod platform;
 mod preview;
 mod pty;
@@ -93,6 +94,8 @@ pub enum UserEvent {
     /// A folder for one of the pins.
     Pinned(usize, PathBuf),
     Remote(remote::Ask),
+    /// Something about the sessions without a window, and where the answer goes.
+    Sessions(String, std::sync::mpsc::SyncSender<Result<String, String>>),
     #[cfg(windows)]
     Guest(handoff::Guest),
 }
@@ -116,6 +119,11 @@ const HELP: &str = "ffs, a fast, animated terminal
                                pictures, text, folders, HTML, web pages
   ffs show --tab <...>         in a tab of its own
   ffs show --close
+  ffs detach [name]            this tab goes on without a window, as in tmux
+  ffs sessions                 the ones that do
+  ffs attach [name]            bring one back
+  ffs end <name>               stop one
+
   ffs agents on                show what AI agents change next to them, and tell the
                                agents on this computer about ffs show
   ffs default-terminal on      open programs and scripts in ffs (Windows 11)
@@ -203,6 +211,7 @@ fn main() -> ExitCode {
         ["--help" | "-h"] => return say(HELP, true),
         ["--version" | "-V"] => return say(concat!("ffs ", env!("CARGO_PKG_VERSION")), true),
         ["update"] => return say_result(update()),
+        ["sessions" | "detach" | "attach" | "end", ..] => return say_result(sessions(&args)),
         ["why-slow"] => return say_result(why::report()),
         ["add", from] => return say_result(packs::add(from)),
         ["remove", name] => return say_result(packs::remove(name)),
@@ -218,6 +227,21 @@ fn main() -> ExitCode {
         _ => return say(HELP, false),
     };
     open(Some(dir), None)
+}
+
+/// The answer starts with a line that says whether it worked.
+fn sessions(args: &[&str]) -> Result<String, String> {
+    platform::let_others_take_focus();
+    let own = std::env::var("FFS_SESSION").unwrap_or("0".into());
+    let words = format!("{} {own} {}", args[0], args[1..].join(" "));
+    match resident::ask(&resident::Request::Sessions(words)) {
+        Some(answer) => match answer.split_once('\n') {
+            Some(("yes", text)) => Ok(text.into()),
+            Some((_, text)) => Err(text.into()),
+            None => Err("ffs does not answer.".into()),
+        },
+        None => Err("ffs is not running, so there are no sessions.".into()),
+    }
 }
 
 fn update() -> Result<String, String> {
@@ -250,10 +274,26 @@ fn open(dir: Option<PathBuf>, request: Option<resident::Request>) -> ExitCode {
     };
     let proxy = event_loop.create_proxy();
     let ask = event_loop.create_proxy();
+    let sessions = event_loop.create_proxy();
     remote::start(move |question| drop(ask.send_event(UserEvent::Remote(question))));
     let resident = resident::serve(
         move |request| drop(proxy.send_event(UserEvent::Request(request))),
-        |words| remote::get().map_or("no\nThere is no folder for settings.".into(), |remote| remote.command(words)),
+        move |request| match request {
+            resident::Request::Remote(words) => {
+                let none = || "no\nThere is no folder for settings.".into();
+                Some(remote::get().map_or_else(none, |remote| remote.command(words)))
+            }
+            resident::Request::Sessions(words) => {
+                let (reply, answer) = std::sync::mpsc::sync_channel(1);
+                let _ = sessions.send_event(UserEvent::Sessions(words.clone(), reply));
+                let answer = answer.recv_timeout(std::time::Duration::from_secs(5));
+                Some(match answer.unwrap_or(Err("ffs does not answer.".into())) {
+                    Ok(text) => format!("yes\n{text}"),
+                    Err(text) => format!("no\n{text}"),
+                })
+            }
+            _ => None,
+        },
     );
     if let Err(e) = &resident {
         eprintln!("ffs: later windows will open on their own: {e}");

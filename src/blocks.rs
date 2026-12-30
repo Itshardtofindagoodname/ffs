@@ -10,6 +10,7 @@ use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::term::{Term, TermMode};
 
 use crate::marks::Mark;
+use crate::pictures;
 
 const KEPT: usize = 10_000;
 
@@ -245,7 +246,7 @@ impl Blocks {
             let head = is_head(grid, line, kind, id);
             rows.push(Row { head, hidden: if head { std::mem::take(&mut hidden) } else { 0 }, ..row(line, Some(id)) });
         }
-        let blank = |line: i32| grid[Line(line)].into_iter().all(|cell| cell.c == ' ');
+        let blank = |line: i32| pictures::blank(&grid[Line(line)]);
         while output.last().is_some_and(|&line| line <= bottom - screen as i32 && blank(line)) {
             output.pop();
         }
@@ -259,7 +260,7 @@ impl Blocks {
     pub fn boxed_rows<T: EventListener>(&self, term: &Term<T>, field: Field) -> Boxed {
         let (grid, screen, columns) = (term.grid(), term.screen_lines() as i32, term.columns());
         let (top, cursor) = (grid.topmost_line().0, grid.cursor.point.line.0);
-        let blank = |line: i32| grid[Line(line)].into_iter().all(|cell| cell.c == ' ');
+        let blank = |line: i32| pictures::blank(&grid[Line(line)]);
         let prompt_end = |line: i32| {
             let row = &grid[Line(line)];
             let last = (0..columns).rev().find(|&c| is_prompt(&row[Column(c)]))?;
@@ -710,6 +711,17 @@ mod tests {
         s.print("\x1b]133;A\x07$ \x1b]133;B\x07");
         s.blocks.toggle_collapsed(1);
         assert_eq!(s.screen(), ["$ one", "$"]);
+    }
+
+    #[test]
+    fn a_picture_is_not_an_empty_line() {
+        let mut s = Shell::new(20, 8);
+        let mut pictures = crate::pictures::Pictures::new((10.0, 20.0));
+        s.print("\x1b]133;A\x07$ \x1b]133;B\x07plot\r\n\x1b]133;C\x07");
+        let (shown, _) = pictures.take(b"_Ga=T,f=24,s=1,v=1,c=2,r=3;/wAA", &mut s.term);
+        s.print(&shown.unwrap().ours);
+        s.print("\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert_eq!(boxed(&s).0, ["*plot", "", "", ""]);
     }
 
     #[test]

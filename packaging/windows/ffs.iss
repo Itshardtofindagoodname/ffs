@@ -30,6 +30,9 @@ OutputBaseFilename=ffs-{#Version}-windows-x64-setup
 [Files]
 Source: "target\release\ffs.exe"; DestDir: "{app}"; BeforeInstall: StopFfs
 Source: "target\release\ffs-cli.exe"; DestDir: "{app}"; DestName: "ffs.com"
+Source: "packaging\windows\console\conpty.dll"; DestDir: "{app}"
+Source: "packaging\windows\console\OpenConsole.exe"; DestDir: "{app}"
+Source: "packaging\windows\console\LICENSE.txt"; DestDir: "{app}"; DestName: "console-license.txt"
 Source: "public\ffs-256.png"; DestDir: "{app}"; DestName: "ffs.png"
 
 [Icons]

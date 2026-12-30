@@ -53,6 +53,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           $zip = New-Item -ItemType Directory "$env:RUNNER_TEMP\ffs"
           Copy-Item target\release\ffs.exe, LICENSE, README.md $zip
+          Copy-Item packaging\windows\console\conpty.dll, packaging\windows\console\OpenConsole.exe $zip
+          Copy-Item packaging\windows\console\LICENSE.txt $zip\console-license.txt
           Copy-Item target\release\ffs-cli.exe $zip\ffs.com
           Compress-Archive $zip\* "dist\ffs-$env:VERSION-windows-x64.zip"
       - name: Install, run, uninstall

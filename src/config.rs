@@ -192,6 +192,10 @@ pub struct Config {
     /// Phones may connect.
     pub remote: bool,
     pub sign_in: bool,
+    /// Closing a window leaves its shells running in the background.
+    pub keep_sessions: bool,
+    /// Ctrl+B and a letter, as in tmux.
+    pub tmux_keys: bool,
     pub shell_integration: bool,
     pub cursor_blink: bool,
     pub opacity: u8,
@@ -221,6 +225,8 @@ pub struct Font {
     pub line_height: f32,
     /// Added to the width of every letter, in pixels.
     pub letter_spacing: f32,
+    /// Joins signs like -> and != if the font can.
+    pub ligatures: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -257,6 +263,8 @@ impl Default for Config {
             updates: true,
             remote: false,
             sign_in: false,
+            keep_sessions: false,
+            tmux_keys: false,
             shell_integration: true,
             cursor_blink: true,
             opacity: 100,
@@ -278,7 +286,7 @@ impl Default for Config {
 
 impl Default for Font {
     fn default() -> Self {
-        Self { family: String::new(), size: 13.0, line_height: 1.7, letter_spacing: 0.0 }
+        Self { family: String::new(), size: 13.0, line_height: 1.7, letter_spacing: 0.0, ligatures: true }
     }
 }
 

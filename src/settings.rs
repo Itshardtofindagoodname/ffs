@@ -52,7 +52,7 @@ use Kind::*;
 const CURSOR_ANIMATIONS: [&str; 10] =
     ["off", "ripple", "echo", "sparkle", "fire", "bubbles", "orbit", "lightning", "petals", "confetti"];
 
-static SETTINGS: [Setting; 47] = [
+static SETTINGS: [Setting; 50] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -63,6 +63,7 @@ static SETTINGS: [Setting; 47] = [
     setting("size", &["font", "size"], "Text size", Number(6.0, 40.0, 1.0, " px")),
     setting("line-height", &["font", "line_height"], "Line height", Number(1.0, 2.5, 0.1, "×")),
     setting("letter-spacing", &["font", "letter_spacing"], "Letter spacing", Number(-5.0, 10.0, 0.5, " px")),
+    setting("ligatures", &["font", "ligatures"], "Ligatures", Switch),
     setting("padding", &["padding"], "Space around the text", Number(0.0, 60.0, 4.0, " px")),
     setting("cursor", &["cursor", "shape"], "Shape", Choice(&["block", "rounded", "bar", "underline", "outline"])),
     setting("cursor-motion", &["cursor", "motion"], "Movement", Choice(&["jump", "glide", "spring", "stretch"])),
@@ -94,6 +95,8 @@ static SETTINGS: [Setting; 47] = [
     setting("start-folder", &["start_folder"], "Default terminal location", Folder),
     setting("scrollback", &["scrollback"], "Lines to scroll back", Number(0.0, 100_000.0, 1000.0, "")),
     setting("background", &["background"], "Keep running for a fast next start", Switch),
+    setting("keep-sessions", &["keep_sessions"], "Keep shells when a window closes", Switch),
+    setting("tmux-keys", &["tmux_keys"], "Keys of tmux", Switch),
     setting("prewarm", &["prewarm"], "Keep a shell ready for the next tab", Switch),
     setting("notifications", &["notifications"], "Notifications", Switch),
     setting("updates", &["updates"], "Look for new versions", Switch),
@@ -620,7 +623,7 @@ impl Panel {
                     Row::Font(f.into(), on)
                 });
                 let theirs = self.families.iter().map(|f| Row::Font(f.clone(), *f == config.font.family));
-                let mut text = named(&["size", "line-height", "letter-spacing"]);
+                let mut text = named(&["size", "line-height", "letter-spacing", "ligatures"]);
                 text.push(Row::Sample);
                 section("Size", text)
                     .chain(section("Input", named(&["input", "input-width", "input-lines", "suggestions"])))
@@ -708,6 +711,7 @@ impl Panel {
                 updates.extend(named(&["updates"]));
                 section("Updates", updates)
                     .chain(section("Start", named(&["background", "prewarm"])))
+                    .chain(section("Sessions", named(&["keep-sessions", "tmux-keys"])))
                     .chain(section("Terminal", named(&["notifications", "scrollback", "recording"])))
                     .chain([Row::Head("Packs"), Row::Note("Drop a pack (.zip) here to add its themes and effects.")])
                     .collect()
@@ -1652,6 +1656,7 @@ fn hint(name: &str) -> &'static str {
         "input" => "In a box, or after the prompt",
         "input-width" => "100% goes from one edge of the pane to the other",
         "input-lines" => "Longer commands scroll, with the mouse over them",
+        "ligatures" => "Joins signs like -> and != if the font can, JetBrains Mono does",
         "letter-spacing" => "Less than 0 brings letters closer together",
         "start-folder" => {
             if cfg!(target_os = "macos") {
@@ -1679,6 +1684,8 @@ fn hint(name: &str) -> &'static str {
         "sign-in" => "Without a window, so devices find it",
         "updates" => "Asks GitHub once a day",
         "background" => "Windows open at once, even after you closed the last one",
+        "keep-sessions" => "They go on in the background, ffs attach brings them back",
+        "tmux-keys" => "Ctrl+B, then d detaches, s lists sessions, % and \" split",
         "prewarm" => "New tabs do not have to wait for their prompt",
         "notifications" => "When a long command ends or a program needs you",
         _ => "",

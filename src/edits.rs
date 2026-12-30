@@ -569,7 +569,9 @@ mod tests {
         });
         let list = changes.list().clone();
         assert_eq!((of(&list, "noise.log").is_none(), list.len()), (in_git, 4 - in_git as usize), "{list:?}");
-        assert!(told.try_iter().flatten().any(|path| path == folder.join("new.md")));
+        // It is told just after the list has it.
+        let mut documents = std::iter::from_fn(|| told.recv_timeout(Duration::from_secs(5)).ok()).flatten();
+        assert!(documents.any(|path| path == folder.join("new.md")));
         // What is taken back is gone from the list.
         write("src/a.rs", "one\ntwo\n");
         std::fs::remove_file(folder.join("dirty.txt")).unwrap();

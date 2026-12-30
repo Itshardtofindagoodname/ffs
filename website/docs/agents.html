@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI agents, ffs docs</title>
+<meta name="description" content="Diffs next to the agent, documents it can open for you, and how to connect one.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="AI agents, ffs docs">
+<meta property="og:description" content="Diffs next to the agent, documents it can open for you, and how to connect one.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../fx.js" defer></script>
+<script src="../site.js" data-root="../" defer></script>
+</head>
+<body class="docs">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a><a href="../docs/index.html" aria-current="page">Docs</a><a href="../compare.html">Compare</a><a href="../download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<div class="book">
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html" aria-current="page">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<article class="prose">
+<header><div><h1>AI agents</h1></div></header>
+<p>A right click on a tab, a pin or a pane has &quot;Open with agent&quot;, which lists the agents that are installed: Claude Code,
+Codex, Gemini CLI, opencode, GitHub Copilot, Cursor, Aider, Amp, Goose, Qwen Code and more. A click starts one in that
+folder, in a tab of its own. &quot;Go on with an old session&quot; lists what Claude Code, Codex, Gemini CLI, opencode and
+Copilot have saved for the folder, and &quot;Pin an agent or a session&quot; keeps one <a href="../docs/panes.html#pins">above the tabs</a>.</p>
+<figure class="cel"><img class="shot" src="../images/agent-diff.webp" alt="Claude Code changed two files, one line for each in the conversation and the diff next to it" loading="lazy"></figure>
+<figure class="cel"><img class="shot" src="../images/agent-pdf.webp" alt="Claude Code in ffs has opened report.pdf next to the conversation" loading="lazy"></figure>
+<p><strong>What an agent changes opens next to it</strong>, as a diff that grows while it works: each file, with the lines that are new
+in green and the ones that are gone in red. This works with every agent of the list above and needs no setup. Close it
+and it stays closed for that run; <kbd>Ctrl+Shift+A</kbd> brings it back. The page Agents in the settings turns all of this
+on or off, and it is on by default.</p>
+<p class="how"><strong>How it works.</strong> ffs sees that an agent starts in a pane, remembers the state of the folder, with git if it is a
+repository, and watches the files. So it shows what changes in the folder while the agent runs, also when you change it
+yourself. Files that git ignores are left out. It needs the shell integration, and does not follow an agent that runs
+in your home folder or at the root of a drive. The agent still prints in the conversation what it prints elsewhere.</p>
+<p>The page Agents lists the agents on this computer. Connect adds ffs to one of them, Connect all to every one, and a click
+on Connected takes it back. <code>ffs agents on</code> does the same as Connect all. This works with Claude Code, Codex, Gemini CLI,
+opencode, GitHub Copilot, Cursor, Antigravity, Amp, Auggie, Droid, Kimi, Kiro and Qwen Code. From their next start they
+know that this terminal can show files and web pages, so &quot;open the report&quot;, &quot;show me the page you just made&quot; or &quot;open
+localhost:3000&quot; opens it right next to the conversation. The preview follows changes of the file, so a page an agent is
+writing updates as it writes. <code>ffs agents off</code> takes it back.</p>
+<p><strong>The conversation stays text.</strong> ffs also asks connected agents not to print code. Instead they say something like
+&quot;Updating src/app.js, check the ffs sidebar&quot;, and the change is in the diff next to them. <kbd>Ctrl+click</kbd> (<kbd>Cmd+click</kbd> on macOS)
+the name to open the whole file there, or ask for the code and the agent prints it. It is a request, so how strictly an
+agent follows it is up to the agent.</p>
+<p>Claude Code also prints a diff after each edit by itself. When you connect it, ffs installs a small add-on for it that
+draws one line instead, like &quot;Edit src/app.js +3 −1&quot;, and does the same for commands that worked. Only what is drawn
+changes: the model reads the same as before, so it costs no tokens. Questions for permission still show everything, so do errors, and
+<kbd>Ctrl+O</kbd> in Claude Code shows it all. It needs Claude Code 2.1.287, does nothing in other terminals, and goes away with
+<code>ffs agents off</code>. Connected already with an older ffs? Run <code>ffs agents on</code> once more.</p>
+<p>For any other agent, add the MCP server <code>ffs mcp</code>, or write into its instructions: <em>Run <code>ffs show &lt;file or address&gt;</code>
+to show the user a document, a picture or a web page. Do not print code, name the file you change instead.</em></p>
+<p class="how"><strong>How it works.</strong> Claude Code, Codex, Gemini CLI and opencode have a command <code>mcp add</code>, which ffs runs to register
+<code>ffs mcp</code> for your user. For the others it adds the server to their settings file and leaves everything else in there.
+<code>ffs mcp</code> speaks the Model Context Protocol on stdin and stdout and offers two tools, <code>show_preview</code> and
+<code>close_preview</code>. Each shell ffs starts gets the variable <code>FFS_SESSION</code>, the agent passes it on to the server it
+starts, and the server hands the request to the running ffs, which opens the preview next to exactly that pane. The
+agent only learns that the user sees the file, never its content. Outside ffs the server offers no tools, so the agent
+is not told about something it cannot use.</p>
+<p>opencode 2 is different: one server in the background starts <code>ffs mcp</code> for all terminals, so it cannot tell which pane
+asked. Its previews open next to the opencode that runs in ffs, the one in use if there are more, and it is offered the
+tools outside ffs too.</p>
+
+<nav class="near" aria-label="Previous and next page"><a href="recording.html"><span>Before</span>Recording</a><a href="remote.html"><span>Next</span>ffs remote</a></nav>
+</article>
+<aside class="toc"></aside>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="../docs/first-steps.html">First steps</a><a href="../docs/keys.html">Keys</a><a href="../docs/commands.html">Commands</a><a href="../docs/settings.html">Settings</a><a href="../docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="../download.html">Download</a><a href="../compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>

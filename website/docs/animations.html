@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Animations, ffs docs</title>
+<meta name="description" content="The 23 effects, their settings, and how they are drawn.">
+<meta name="theme-color" content="#121a24">
+<meta property="og:title" content="Animations, ffs docs">
+<meta property="og:description" content="The 23 effects, their settings, and how they are drawn.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../fx.js" defer></script>
+<script src="../site.js" data-root="../" defer></script>
+</head>
+<body class="docs">
+<!-- Made by website-src/build.mjs, change it there. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="ffs, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><span>ffs</span></a>
+    <nav class="tabs" aria-label="Main"><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a><a href="../docs/index.html" aria-current="page">Docs</a><a href="../compare.html">Compare</a><a href="../download.html" class="get-it">Download</a></nav>
+    <button type="button" class="find" aria-haspopup="dialog" aria-label="Search the website"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button type="button" class="burger" aria-expanded="false" aria-label="Menu"><i></i><i></i></button>
+  </div>
+</header>
+<main id="main">
+<div class="book">
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html" aria-current="page">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<article class="prose">
+<header><div><h1>Animations</h1></div></header>
+<figure class="cel"><img class="shot" src="../images/ghost.webp" alt="Commands typed into ffs with a grey suggestion from the history" loading="lazy"></figure>
+<p>Every key you type, delete, complete or bring back from the history can have an effect, and there are 23 to choose
+from: glitch, blink, particles, blur, spring, tracking, dissolve, erase, accelerate, scramble, typeout, snap, wipe,
+fade, drop, rise, slide, zoom, wave, bounce, neon, matrix, or none. <code>ffs typing</code> lists the ones for typing, and the
+same goes for <code>backspace</code>, <code>completion</code> and <code>history</code>.</p>
+<div class="code"><pre tabindex="0"><code>[animations]
+enabled = true          <i># follows the system setting by default</i>
+speed = 1.0             <i># 0.25 to 4</i>
+typing = &quot;glitch&quot;
+backspace = &quot;dissolve&quot;
+completion = &quot;scramble&quot;
+history = &quot;wipe&quot;
+submit = true           <i># fade the command on Enter</i>
+reveal = true           <i># fade in output</i>
+power = true            <i># sparks and cursor trail</i></code></pre><button type="button" class="copy">Copy</button></div>
+<p class="how"><strong>How it works.</strong> ffs runs the terminal emulation of <a href="https://crates.io/crates/alacritty_terminal">alacritty_terminal</a>
+and draws everything itself with <a href="https://wgpu.rs">wgpu</a>: DirectX 12 on Windows, Metal on macOS, Vulkan or OpenGL on
+Linux. Glyphs are rasterized once with <a href="https://crates.io/crates/swash">swash</a> into an atlas on the GPU. Each frame,
+every letter is one quad, and the shader gets its place, its color, a random seed and its progress from 0 (just
+typed) to 1 (settled). An effect is a function of those, so a letter can be blurred, shifted, cut into slices or
+turned into dust without the grid ever being wrong: what is in the cell is the real text, only its drawing changes.
+That is why effects work in vim too, and why copying and searching always see the plain text. ffs draws a frame only
+when something changed or moves. Animations follow the system setting for reduced motion unless you turn them on.</p>
+
+<nav class="near" aria-label="Previous and next page"><a href="fonts.html"><span>Before</span>Fonts</a><a href="packs.html"><span>Next</span>Packs</a></nav>
+</article>
+<aside class="toc"></aside>
+</div>
+</main>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg><p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <nav aria-label="Features"><h2>Features</h2><a href="../effects.html">Effects</a><a href="../agents.html">Agents</a><a href="../remote.html">Remote</a><a href="../workspace.html">Workspace</a><a href="../themes.html">Themes</a></nav>
+    <nav aria-label="Docs"><h2>Docs</h2><a href="../docs/first-steps.html">First steps</a><a href="../docs/keys.html">Keys</a><a href="../docs/commands.html">Commands</a><a href="../docs/settings.html">Settings</a><a href="../docs/troubleshooting.html">Troubleshooting</a></nav>
+    <nav aria-label="Project"><h2>Project</h2><a href="../download.html">Download</a><a href="../compare.html">Compare</a><a href="https://github.com/Itshardtofindagoodname/ffs">Source code</a><a href="https://github.com/Itshardtofindagoodname/ffs/releases">Release notes</a><a href="https://github.com/Itshardtofindagoodname/ffs/issues">Report a problem</a></nav>
+  </div>
+</footer>
+</body>
+</html>
