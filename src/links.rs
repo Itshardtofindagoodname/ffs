@@ -14,6 +14,8 @@ pub enum Target {
     Web(String),
     /// With the line to show.
     File(PathBuf, Option<usize>),
+    /// What an agent has changed.
+    Changes(crate::edits::Changes),
 }
 
 impl Target {
@@ -21,6 +23,7 @@ impl Target {
         match self {
             Target::Web(url) => url.split_once("://").map_or(url.as_str(), |u| u.1).trim_end_matches('/').to_owned(),
             Target::File(path, _) => path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned(),
+            Target::Changes(_) => "What the agent changed".into(),
         }
     }
 }
@@ -31,6 +34,7 @@ impl std::fmt::Display for Target {
             Target::Web(url) => f.write_str(url),
             Target::File(path, None) => write!(f, "{}", path.display()),
             Target::File(path, Some(line)) => write!(f, "{}:{line}", path.display()),
+            Target::Changes(changes) => write!(f, "{}", changes.folder.display()),
         }
     }
 }

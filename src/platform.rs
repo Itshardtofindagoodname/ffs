@@ -95,6 +95,7 @@ pub fn open(target: &crate::links::Target) {
     let (what, direct) = match target {
         Target::Web(url) => (url.clone().into(), true),
         Target::File(path, _) => (path.clone(), path.is_dir() || crate::preview::is_document(path)),
+        Target::Changes(changes) => (changes.folder.clone(), true),
     };
     std::thread::spawn(move || {
         #[cfg(windows)]

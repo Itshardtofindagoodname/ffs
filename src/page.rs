@@ -2,6 +2,7 @@
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
+use crate::edits::{self, Change, Kind};
 use crate::gpu::wide;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -12,6 +13,8 @@ pub struct Look {
     pub code: bool,
     pub muted: bool,
     pub link: Option<usize>,
+    /// What an agent added or removed.
+    pub change: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +35,12 @@ pub enum Item {
     Table(Vec<Vec<Vec<Span>>>),
     Rule,
     Picture(usize),
+    /// A line of a file, and whether it was added or removed.
+    Diff {
+        marker: String,
+        text: String,
+        change: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +73,7 @@ pub enum Back {
     Code,
     Rule,
     Picture(usize),
+    Change(bool),
 }
 
 /// One line as it is drawn. Sizes are relative to those of normal text.
@@ -108,6 +118,67 @@ pub fn folder(entries: Vec<(String, String)>) -> Page {
         page.links.push(path);
         let item = Item::Text { marker: String::new(), spans: plain(&name, look), size: 1.0 };
         page.items.push(Placed { item, indent: 0, quoted: 0, above: 0.0 });
+    }
+    page
+}
+
+/// What an agent has changed, file by file.
+pub fn changes(list: &[Change]) -> Page {
+    let mut page = Page::default();
+    let muted = Look { muted: true, ..Look::default() };
+    let span = |text: String, look| Span { text, look };
+    let counts = |added: usize, removed: usize| {
+        let count = |sign: char, n: usize, change| {
+            (n > 0).then(|| span(format!("  {sign}{n}"), Look { change: Some(change), ..Look::default() }))
+        };
+        count('+', added, true).into_iter().chain(count('−', removed, false))
+    };
+    let title = |spans, above| {
+        let item = Item::Text { marker: String::new(), spans, size: 1.0 };
+        Placed { item, indent: 0, quoted: 0, above }
+    };
+    if list.is_empty() {
+        page.items.push(title(vec![span("Nothing is different from when the agent began.".into(), muted)], 0.0));
+        return page;
+    }
+    let all = |count: fn(&Change) -> usize| list.iter().map(count).sum();
+    let files = if list.len() == 1 { "1 file".into() } else { format!("{} files", list.len()) };
+    let total = std::iter::once(span(files, muted)).chain(counts(all(|c| c.added), all(|c| c.removed)));
+    page.items.push(title(total.collect(), 0.0));
+    for change in list {
+        let mut look = Look { bold: true, ..Look::default() };
+        if change.what != "deleted" {
+            look.link = Some(page.links.len());
+            page.links.push(change.path.to_string_lossy().into_owned());
+        }
+        let mut spans = vec![span(change.name.clone(), look)];
+        if !change.what.is_empty() {
+            spans.push(span(format!("  {}", change.what), muted));
+        }
+        spans.extend(counts(change.added, change.removed));
+        page.items.push(title(spans, 0.9));
+        let (lines, left_out) = edits::cut(&change.lines);
+        let digits = lines.iter().map(|l| l.number).max().unwrap_or(0).to_string().len();
+        for (i, line) in lines.iter().enumerate() {
+            let (sign, change) = match line.kind {
+                Kind::Same => (' ', None),
+                Kind::Added => ('+', Some(true)),
+                Kind::Removed => ('−', Some(false)),
+                Kind::Gap => (' ', None),
+            };
+            let marker = match line.kind {
+                Kind::Gap => format!("{:>digits$}   ", "⋯"),
+                _ => format!("{:>digits$} {sign} ", line.number),
+            };
+            let item = Item::Diff { marker, text: line.text.clone(), change };
+            page.items.push(Placed { item, indent: 0, quoted: 0, above: if i == 0 { 0.3 } else { 0.0 } });
+        }
+        let note = match () {
+            _ if left_out > 0 => format!("and {left_out} more lines"),
+            _ if lines.is_empty() && change.what != "deleted" => "not shown: it is no text, or too large".into(),
+            _ => continue,
+        };
+        page.items.push(title(vec![span(note, muted)], 0.3));
     }
     page
 }
@@ -464,6 +535,19 @@ pub fn lay_out(page: &Page, columns: usize, tall: impl Fn(usize, usize) -> f32) 
                 }
             }
             Item::Rule => put(1.0, 1.0, Back::Rule, Vec::new()),
+            Item::Diff { marker, text, change } => {
+                let hang = marker.chars().count();
+                let back = change.map_or(Back::None, Back::Change);
+                let lines = wrap(&plain(text, Look::default()), room.saturating_sub(hang));
+                for (n, mut runs) in lines.into_iter().enumerate() {
+                    runs.iter_mut().for_each(|run| run.column += hang);
+                    if n == 0 {
+                        let look = Look { muted: change.is_none(), change: *change, ..Look::default() };
+                        runs.insert(0, Run { column: 0, text: marker.clone(), look });
+                    }
+                    put(0.85, 1.0, back, runs);
+                }
+            }
             Item::Picture(n) => put(tall(*n, room), 1.0, Back::Picture(*n), Vec::new()),
         }
     }
@@ -539,6 +623,23 @@ mod tests {
         assert_eq!(page.links, ["x.md"]);
         assert_eq!(spans.len(), 5);
         assert_eq!((spans[2].look.bold, spans[2].look.link, spans[4].look.code), (true, Some(0), true));
+    }
+
+    #[test]
+    fn changes_are_listed_with_their_lines() {
+        let lines = edits::diff("a\nb", "a\nlong words here");
+        let path = std::path::PathBuf::from("/x/a.rs");
+        let change = Change { path, name: "a.rs".into(), what: "", added: 1, removed: 1, lines };
+        let page = changes(&[change.clone(), Change { what: "deleted", ..change }]);
+        assert_eq!(page.links, ["/x/a.rs"], "what is gone cannot be opened");
+        let lines = lay_out(&page, 18, |_, _| 1.0);
+        let text = |i: usize| lines[i].runs.iter().map(|r| r.text.as_str()).collect::<String>();
+        assert_eq!((text(0).as_str(), text(1).as_str()), ("2 files  +2  −2", "a.rs  +1  −1"));
+        assert_eq!((text(2).as_str(), lines[2].back), ("1   a", Back::None));
+        assert_eq!((text(3).as_str(), lines[3].back), ("2 − b", Back::Change(false)));
+        // Both parts of a long line look added.
+        assert_eq!((text(4).as_str(), lines[4].back), ("2 + long words", Back::Change(true)));
+        assert_eq!((lines[5].runs[0].column, lines[5].back), (4, Back::Change(true)));
     }
 
     #[test]

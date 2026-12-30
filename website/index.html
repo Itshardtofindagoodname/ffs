@@ -137,7 +137,8 @@
     <div class="says">
       <h2>Agentic benefits</h2>
       <p>Your agent can show you things. Ask Claude Code, Codex, Gemini CLI or opencode for the report and it opens beside the conversation: a PDF, a picture, a page on localhost. It follows every change the agent makes.</p>
-      <p>Run this once: <code>ffs agents on</code></p>
+      <p>What it edits opens beside it too, as a diff that grows while it works. That is on from the start, for every agent.</p>
+      <p>For the documents, run this once: <code>ffs agents on</code></p>
     </div>
     <div class="film">
         <video src="films/agents.mp4" poster="films/agents.jpg" width="1280" height="760" muted loop playsinline preload="none" aria-label="Claude Code opens report.pdf next to the conversation, then writes a page from it and shows that too"></video>
@@ -240,7 +241,7 @@
             <tr><td><kbd>Ctrl+Space</kbd></td><td>suggest commands and files</td></tr>
             <tr><td><kbd>Ctrl+Shift+B</kbd></td><td>open or close the sidebar with the tabs</td></tr>
             <tr><td><kbd>Ctrl+T</kbd></td><td>new tab in the default location, Cmd+T on macOS</td></tr>
-            <tr><td><kbd>Ctrl+Shift+T</kbd></td><td>new tab in the folder you are in</td></tr>
+            <tr><td><kbd>Alt+T</kbd></td><td>new tab in the folder you are in, Shift+Cmd+T on macOS</td></tr>
             <tr><td><kbd>Ctrl+Shift+N</kbd></td><td>new window</td></tr>
             <tr><td><kbd>Ctrl+Shift+G</kbd></td><td>git menu</td></tr>
             <tr><td>Right click</td><td>menu of a tab, a pin or a pane</td></tr>
@@ -280,6 +281,7 @@ ffs remote remove &lt;device&gt;</code></pre>
           <p>Right-click a tab, a pin or a pane and choose Open with agent. It lists the agents you have installed, goes on with their old sessions, and pins one above your tabs.</p>
           <p>Run <code>ffs agents on</code> once. From their next start, Claude Code, Codex, Gemini CLI and opencode know that this terminal can show files and pages. Ask for the report and it opens next to the conversation, and follows every change.</p>
           <p>For any other agent, add the MCP server <code>ffs mcp</code>. <code>ffs agents off</code> takes it back.</p>
+          <p>While an agent works, the files it changes open next to it with green and red lines. Close it and it stays closed; <kbd>Ctrl+Shift+A</kbd> brings it back.</p>
         </article>
         <article id="settings">
           <h3>Settings</h3>
@@ -291,6 +293,8 @@ ffs letter-spacing -1        closer letters, for wide fonts
 ffs input-width 60           the input box, in percent
 ffs start-folder ~/code      where new tabs open
 ffs wallpaper contours       or mountains, sunset, hexagons
+ffs wallpaper night-city     a video, or a file of yours
+ffs cursor-animation fire    or ripple, petals, lightning
 ffs opacity 85
 ffs default-terminal on      programs open in ffs, Windows 11
 ffs settings                 everything there is</code></pre>

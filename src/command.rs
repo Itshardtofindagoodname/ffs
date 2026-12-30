@@ -35,6 +35,8 @@ pub enum Command {
     /// One of the sessions of another computer that the palette lists.
     Join(usize),
     MovePreview,
+    /// Shows what the agent in this pane has changed.
+    Changes,
     Palette,
     Settings,
     Sidebar,
@@ -67,7 +69,7 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 27] = [
+const LISTED: [Listed; 28] = [
     listed(icon::ADD, "New tab", "new-default-tab", "T", Command::NewTab),
     listed(icon::ADD, "New tab in this folder", "new-tab", "T", Command::CopyTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
@@ -79,6 +81,7 @@ const LISTED: [Listed; 27] = [
     listed(icon::SEARCH, "Search in the output", "find", "F", Command::Find),
     listed(icon::WINDOW, "Look at a link or file on the screen", "links", "L", Command::Links),
     listed(icon::TAB, "Move the preview to a tab, or back", "move-preview", "P", Command::MovePreview),
+    listed(icon::FILE, "See what the agent changed", "changes", "A", Command::Changes),
     listed(icon::CLOSE, "Close pane, preview or tab", "close", "W", Command::Close),
     listed(icon::SETTINGS, "Settings", "settings", ",", Command::Settings),
     listed(icon::SIDEBAR, "Open or close the sidebar", "sidebar", "B", Command::Sidebar),
@@ -131,8 +134,9 @@ pub fn chord(i: usize, keys: &Keys) -> String {
     match (MAC, letter) {
         // Cmd+Space is Spotlight.
         _ if key == "Space" => "Ctrl+Space".into(),
-        // The same letter twice: alone it is the usual folder, with Shift that of the tab in use.
+        // The same letter twice: with Ctrl it is the usual folder, with Alt that of the tab in use.
         (true, _) if id == "new-tab" => "Shift+Cmd+T".into(),
+        (false, _) if id == "new-tab" => "Alt+T".into(),
         (false, _) if id == "new-default-tab" => "Ctrl+T".into(),
         (true, _) => format!("Cmd+{key}"),
         (false, true) => format!("Ctrl+Shift+{key}"),
@@ -254,7 +258,8 @@ mod tests {
         let key = |c: &str| Key::Character(c.into());
         let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
         if !MAC {
-            assert!(matches!(shortcut(&key("T"), ctrl_shift, &Keys::new()), Some(Command::CopyTab)));
+            assert!(matches!(shortcut(&key("t"), ModifiersState::ALT, &Keys::new()), Some(Command::CopyTab)));
+            assert!(shortcut(&key("T"), ctrl_shift, &Keys::new()).is_none());
             assert!(matches!(shortcut(&key("t"), ModifiersState::CONTROL, &Keys::new()), Some(Command::NewTab)));
             assert!(matches!(shortcut(&key("c"), ctrl_shift, &Keys::new()), Some(Command::Copy)));
             assert!(shortcut(&Key::Named(NamedKey::ArrowUp), ctrl_shift, &Keys::new()).is_none());

@@ -405,6 +405,9 @@ pub fn offer(target: &links::Target) -> String {
             "path": path.to_string_lossy(), "name": target.name(), "line": line, "folder": path.is_dir(),
             "kind": files::kind(path).0,
         }),
+        links::Target::Changes(changes) => {
+            json!({ "path": changes.folder.to_string_lossy(), "name": target.name(), "folder": true })
+        }
     };
     json!({ "show": show }).to_string()
 }

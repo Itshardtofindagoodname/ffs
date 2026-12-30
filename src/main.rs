@@ -10,6 +10,7 @@ mod complete;
 mod config;
 mod cursor;
 mod draw;
+mod edits;
 mod font;
 mod form;
 mod fx;
@@ -40,6 +41,7 @@ mod theme;
 mod tray;
 mod ui;
 mod update;
+mod video;
 mod wallpaper;
 mod warm;
 mod web;
@@ -61,8 +63,16 @@ pub enum UserEvent {
     GpuLost,
     ConfigChanged,
     Wallpaper(wallpaper::Wallpaper, Result<image::RgbaImage, String>),
+    /// The next picture of a video behind the text is there.
+    Frame,
     Recorded(Result<PathBuf, String>),
     Picture(PathBuf),
+    /// A video that was added to the ones to choose from.
+    Video(Result<PathBuf, String>),
+    /// The agent in this session has changed files, with the documents among them.
+    Edited(u64, Vec<PathBuf>),
+    /// What came out of telling the agents about ffs.
+    Connected(Result<String, String>),
     Fonts(Vec<PathBuf>),
     LookForUpdate,
     /// What was found, and whether the user asked.
@@ -104,7 +114,8 @@ const HELP: &str = "ffs, a fast, animated terminal
                                pictures, text, folders, HTML, web pages
   ffs show --tab <...>         in a tab of its own
   ffs show --close
-  ffs agents on                tell Claude Code, Codex, Gemini CLI and opencode
+  ffs agents on                show what AI agents change next to them, and tell Claude
+                               Code, Codex, Gemini CLI and opencode about ffs show
   ffs default-terminal on      open programs and scripts in ffs (Windows 11)
 
   ffs remote on                let your phone or another ffs use your sessions, in the same network
@@ -119,6 +130,8 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs theme dracula          change one, in all open windows too
   ffs theme                  what there is to choose from
   ffs wallpaper desktop ascii 60
+  ffs wallpaper night-city   a video, also your own: .mp4, .gif
+  ffs cursor-animation fire
   ffs typing blur
   ffs font ~/Downloads/Hack.ttf   add a font file and use it
   ffs start-folder ~/code         where new terminals open

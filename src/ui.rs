@@ -57,6 +57,8 @@ pub mod icon {
     pub const PHONE: char = '\u{f011c}';
     pub const LAPTOP: char = '\u{f0322}';
     pub const FILE: char = '\u{f0214}';
+    pub const AGENT: char = '\u{f06a9}';
+    pub const PLAY: char = '\u{f040a}';
     pub const UNPIN: char = '\u{f0404}';
     pub const CHECK: char = '\u{f012c}';
     pub const COMMIT: char = '\u{f0718}';

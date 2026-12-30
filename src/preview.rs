@@ -30,17 +30,17 @@ pub enum Loaded {
     Web(String),
 }
 
-struct Picture {
+pub struct Picture {
     image: RgbaImage,
     texture: Option<wgpu::BindGroup>,
 }
 
 impl Picture {
-    fn new(image: RgbaImage) -> Self {
+    pub fn new(image: RgbaImage) -> Self {
         Self { image, texture: None }
     }
 
-    fn draw(&mut self, frame: &mut Frame, rect: Rect) {
+    pub fn draw(&mut self, frame: &mut Frame, rect: Rect, radius: f32) {
         if self.texture.is_none() {
             let mut levels = vec![self.image.clone()];
             while let Some((w, h)) = levels.last().map(RgbaImage::dimensions).filter(|(w, h)| w.min(h) > &1) {
@@ -49,7 +49,7 @@ impl Picture {
             self.texture = Some(frame.gpu.upload(&levels));
         }
         if let Some(texture) = &self.texture {
-            frame.show(texture, rect, (self.image.width() as f32 / rect[2]).log2());
+            frame.show(texture, rect, (self.image.width() as f32 / rect[2]).log2(), radius);
         }
     }
 }
@@ -99,6 +99,7 @@ pub fn needs_program(target: &Target) -> bool {
     let web = match target {
         Target::Web(_) => true,
         Target::File(path, _) => WEB.contains(&extension(path).as_str()),
+        Target::Changes(_) => false,
     };
     web && !web::WORKS
 }
@@ -135,6 +136,7 @@ pub fn load(target: &Target) -> Result<Loaded, String> {
     let path = match target {
         Target::Web(url) => return Ok(Loaded::Web(url.clone())),
         Target::File(path, _) => path,
+        Target::Changes(changes) => return Ok(Loaded::Page(page::changes(&changes.list()), vec![])),
     };
     let wrong = |e: &dyn std::fmt::Display| format!("{} cannot be shown: {e}", path.display());
     if path.is_dir() {
@@ -272,6 +274,11 @@ impl Preview {
         self.start();
     }
 
+    /// Or did before something was opened from there.
+    pub fn is_of_changes(&self) -> bool {
+        self.back.iter().chain([&self.target]).any(|target| matches!(target, Target::Changes(_)))
+    }
+
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty() || matches!(self.body, Body::Web(_))
     }
@@ -307,7 +314,7 @@ impl Preview {
         let Body::Page { page, .. } = &self.body else { return None };
         let folder = match &self.target {
             Target::File(path, _) => path.parent(),
-            Target::Web(_) => None,
+            _ => None,
         };
         let link = page.links.get(i)?;
         let whole = links::resolve(link, folder);
@@ -414,7 +421,7 @@ impl Preview {
                 self.scroll = self.scroll.min(self.end);
                 let x = (inside[0] + (inside[2] - w) / 2.0).round();
                 let y = inside[1] + ((inside[3] - h) / 2.0).max(0.0).round() - self.scroll;
-                picture.draw(frame, [x, y, w, h]);
+                picture.draw(frame, [x, y, w, h], 0.0);
             }
             Body::Page { page, pictures, lines, laid_out } => {
                 let cells = (frame.cell, frame.px);
@@ -452,7 +459,7 @@ impl Preview {
                     {
                         let h = line.height * cell.h;
                         let w = h * picture.image.width() as f32 / picture.image.height() as f32;
-                        picture.draw(frame, [inside[0] + line.indent as f32 * cell.w, y, w.round(), h.round()]);
+                        picture.draw(frame, [inside[0] + line.indent as f32 * cell.w, y, w.round(), h.round()], 0.0);
                     }
                 }
                 (frame.cell, frame.px) = cells;
@@ -510,6 +517,10 @@ fn message(frame: &mut Frame, inside: Rect, text: &str, ui: &Ui, s: f32) {
     frame.label(text, at, font, 13.0 * s, ui.muted, inside[2]);
 }
 
+fn change_color(theme: &Theme, added: bool) -> crate::theme::Rgb {
+    theme.ansi[if added { 2 } else { 1 }]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_line(
     frame: &mut Frame,
@@ -526,6 +537,7 @@ fn draw_line(
     let (w, h) = ((columns.saturating_sub(line.indent)) as f32 * cell.w, (line.height * cell.h).round());
     match line.back {
         Back::Code => frame.fill([x, y, w, h + 1.0], 0.0, ui.bar),
+        Back::Change(added) => frame.fill([x, y, w, h + 1.0], 0.0, mix(theme.bg, change_color(theme, added), 0.16)),
         Back::Rule => frame.fill([x, y + (h / 2.0).round(), w, 1.0], 0.0, ui.line),
         _ if go_to == Some(line.item + 1) => frame.fill([x, y, w, h], 0.0, theme.selection),
         _ => {}
@@ -542,6 +554,7 @@ fn draw_line(
         let look = run.look;
         let color = match () {
             _ if look.link.is_some() => theme.accent,
+            _ if look.change.is_some() => change_color(theme, look.change == Some(true)),
             _ if look.code => mix(theme.fg, theme.ansi[3], 0.75),
             _ if look.muted => theme.dim,
             _ => theme.fg,

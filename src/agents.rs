@@ -10,7 +10,7 @@ use jsonc_parser::ParseOptions;
 use jsonc_parser::cst::CstRootNode;
 use serde_json::{Value, json};
 
-use crate::config::{Pin, Shell};
+use crate::config::{Config, Pin, Shell};
 use crate::links;
 use crate::resident::{self, Request};
 
@@ -38,6 +38,9 @@ pub fn hide() -> Request {
 
 /// Some agents do not pass on our variables. Then any ffs window is better than none.
 fn in_ffs() -> bool {
+    if Config::load().is_ok_and(|config| !config.agents) {
+        return false;
+    }
     match std::env::var("TERM_PROGRAM") {
         Ok(name) => name == "ffs",
         Err(_) => true,
@@ -127,12 +130,11 @@ fn answer(message: &Value, here: bool, send: &impl Fn(&Request) -> bool) -> Opti
 }
 
 pub fn serve() {
-    let here = in_ffs();
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { return };
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-        if let Some(answer) = answer(&message, here, &resident::send)
+        if let Some(answer) = answer(&message, in_ffs(), &resident::send)
             && writeln!(out, "{answer}").and_then(|()| out.flush()).is_err()
         {
             return;
@@ -609,15 +611,26 @@ pub fn command(value: Option<&str>) -> Result<String, String> {
         Some("on") => true,
         Some("off") => false,
         _ => {
-            return Ok("ffs agents on    tell Claude Code, Codex, Gemini CLI and opencode that ffs can show files and web pages\n\
-                       ffs agents off   take that back\n\n\
-                       Any other agent: add the MCP server \"ffs mcp\", or tell it to run \"ffs show <file or address>\"."
-                .into());
+            let now = if Config::load()?.agents { "on" } else { "off" };
+            return Ok(format!(
+                "agents is {now}\n\n\
+                 ffs agents on    show what agents change next to them, and tell Claude Code, Codex, Gemini CLI and\n\
+                 \x20                opencode that ffs can show files and web pages\n\
+                 ffs agents off   take that back\n\n\
+                 Any other agent: add the MCP server \"ffs mcp\", or tell it to run \"ffs show <file or address>\"."
+            ));
         }
     };
+    crate::settings::switch("agents", on)?;
+    let shown = if on { "ffs shows what agents change next to them." } else { "ffs does nothing more for agents." };
+    Ok(format!("{shown}\n{}", connect(on)?))
+}
+
+/// Tells the agents that know servers for tools about ours, or takes that back.
+pub fn connect(on: bool) -> Result<String, String> {
     let us = us()?;
     let mut lines = Vec::new();
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = path();
     for &Agent { program: agent, name, .. } in &ALL[..TOLD] {
         let Some(program) = find(agent, &path) else { continue };
         lines.push(match change(agent, &program, &us, on) {
@@ -627,7 +640,7 @@ pub fn command(value: Option<&str>) -> Result<String, String> {
         });
     }
     if lines.is_empty() {
-        return Err("Found none of Claude Code, Codex, Gemini CLI and opencode on the PATH.".into());
+        lines.push("Found none of Claude Code, Codex, Gemini CLI and opencode on the PATH.".into());
     }
     Ok(lines.join("\n"))
 }

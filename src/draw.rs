@@ -9,7 +9,7 @@ use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 
 use crate::blocks::{self, Blocks, Row};
-use crate::cursor::{self, Cursor, Place, Shape};
+use crate::cursor::{self, Cursor, Moves, Place, Shape};
 use crate::font::{PLAIN, UiFont, Variant};
 use crate::fx::{Effects, Light, Screen, Shown};
 use crate::gpu::{Frame, Rect, wide};
@@ -66,6 +66,8 @@ pub struct Pane<'a, T> {
     pub cursor_alpha: f32,
     pub cursor: &'a Cursor,
     pub moves: &'a Place,
+    /// The moves before, if something plays around the cursor. With how fast.
+    pub steps: Option<(&'a Moves, f32)>,
     pub preedit: &'a str,
     pub fx: &'a Effects,
     pub scale: f32,
@@ -218,6 +220,10 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
     let (x, y, extra) = if pane.active { (pane.moves.x, pane.moves.y, pane.moves.extra) } else { (still, y, 0.0) };
     let top = top - pane.place(cursor.point.line.0, 0.0, cell).map_or(y, |p| p.1) + y;
     let alpha = if pane.focused { pane.cursor_alpha } else { 1.0 };
+    if let Some((steps, speed)) = pane.steps.filter(|_| pane.focused) {
+        let size = (cell.w, tall, (cell.baseline - cell.glyph_h).round());
+        cursor::animate(frame, pane.cursor, steps, size, speed, theme, pane.scale);
+    }
     cursor::draw(frame, pane.cursor, shape, [x, top, w + extra, tall], tint, alpha, pane.scale);
 }
 

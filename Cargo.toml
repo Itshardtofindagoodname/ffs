@@ -1,6 +1,6 @@
 [package]
 name = "ffs"
-version = "4.0.0"
+version = "5.0.0"
 edition = "2024"
 description = "A fast, animated terminal"
 license = "GPL-3.0-or-later"
@@ -46,6 +46,8 @@ httparse = "1"
 mdns-sd = { version = "0.23", default-features = false }
 if-addrs = "0.16"
 socket2 = "0.6"
+openh264 = "0.9"
+re_mp4 = "0.6"
 qrcodegen = "1.8"
 ring = "0.17"
 base64 = "0.23"

@@ -24,6 +24,7 @@ use crate::shell::{self, Launch};
 #[derive(Debug)]
 pub enum ShellEvent {
     Prompt { folder: PathBuf, branch: Option<String> },
+    Started,
     Done { command: String, took: Duration, failed: bool },
     Message(String),
 }
@@ -209,6 +210,7 @@ impl Session {
                 Mark::Folder(path) => folder = Some(path),
                 Mark::Prompt => *lock(&at_prompt) = folder.clone(),
                 Mark::Message(text) => send(ShellEvent::Message(text)),
+                Mark::Run(_) => send(ShellEvent::Started),
                 _ => {}
             }
         };

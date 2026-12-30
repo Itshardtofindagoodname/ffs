@@ -197,6 +197,8 @@ pub struct Config {
     pub opacity: u8,
     pub blur: bool,
     pub suggestions: Suggestions,
+    /// Shows what agents change, and lets them show things.
+    pub agents: bool,
     /// Folders with a tab that is always there.
     pub pins: Vec<Pin>,
     pub cursor: Cursor,
@@ -242,6 +244,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: "ffs-light".into(),
+            agents: true,
             input: Input::Bottom,
             input_width: 100,
             input_lines: 12,

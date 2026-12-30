@@ -40,24 +40,31 @@ pub fn load(wallpaper: &Wallpaper, theme: &Theme) -> Result<RgbaImage, String> {
     if let Some(picture) = crate::backdrop::paint(&wallpaper.image, theme) {
         return Ok(finish(DynamicImage::from(picture), wallpaper, theme));
     }
-    let path = match wallpaper.image.strip_prefix('~').filter(|rest| rest.starts_with(['/', '\\'])) {
-        _ if wallpaper.image == "desktop" => {
-            crate::platform::desktop_picture().ok_or("The desktop has no picture that ffs can find.")?
-        }
-        Some(rest) => dirs::home_dir().unwrap_or_default().join(&rest[1..]),
-        None => PathBuf::from(&wallpaper.image),
-    };
+    let path = path(&wallpaper.image)?;
     let problem = |e: &dyn std::fmt::Display| format!("Wallpaper {}: {e}", path.display());
     let reader = image::ImageReader::open(&path).and_then(|r| r.with_guessed_format()).map_err(|e| problem(&e))?;
     let picture = reader.decode().map_err(|e| problem(&e))?;
     Ok(finish(picture, wallpaper, theme))
 }
 
-fn finish(picture: DynamicImage, wallpaper: &Wallpaper, theme: &Theme) -> RgbaImage {
+/// The file behind a name in the settings.
+pub fn path(name: &str) -> Result<PathBuf, String> {
+    Ok(match name.strip_prefix('~').filter(|rest| rest.starts_with(['/', '\\'])) {
+        _ if name == "desktop" => {
+            crate::platform::desktop_picture().ok_or("The desktop has no picture that ffs can find.")?
+        }
+        Some(rest) => dirs::home_dir().unwrap_or_default().join(&rest[1..]),
+        None => PathBuf::from(name),
+    })
+}
+
+pub fn finish(picture: DynamicImage, wallpaper: &Wallpaper, theme: &Theme) -> RgbaImage {
     let picture = if wallpaper.blur > 0 {
         // Small pictures blur faster, and nobody can tell.
-        let small = picture.resize(960, 960, FilterType::Triangle);
-        small.fast_blur(wallpaper.blur as f32 * 0.3)
+        let large = picture.width().max(picture.height()) > 960;
+        let small = if large { picture.resize(960, 960, FilterType::Triangle) } else { picture };
+        let size = small.width().max(small.height()) as f32 / 960.0;
+        small.fast_blur((wallpaper.blur as f32 * 0.3 * size).max(0.1))
     } else {
         picture
     };

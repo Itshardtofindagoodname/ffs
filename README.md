@@ -215,6 +215,8 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs <setting>` | show the choices, for example `ffs theme` |
 | `ffs font "Fira Code" 14`, `ffs font ~/Downloads/Hack.ttf` | choose a font, or add a font file and use it |
 | `ffs wallpaper desktop ascii 60` | a picture behind the text, how to show it, how much shows through |
+| `ffs wallpaper night-city`, `ffs wallpaper clip.mp4` | a video or a GIF behind the text |
+| `ffs cursor-animation fire` | what plays around the cursor while you type |
 | `ffs start-folder ~/code`, `ffs start-folder home` | the folder new terminals open in |
 | `ffs input-width 60`, `ffs letter-spacing -1` | the width of the input box in percent, the space between letters in pixels |
 | `ffs shell`, `ffs shell git-bash` | list the shells, choose the one for new tabs |
@@ -246,7 +248,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Right or End | take the grey suggestion |
 | Ctrl+Shift+M | start or stop recording |
 | Ctrl+T | new tab in the default terminal location, on macOS Cmd+T |
-| Ctrl+Shift+T | new tab with the same shell and folder as this one, on macOS Shift+Cmd+T |
+| Alt+T | new tab with the same shell and folder as this one, on macOS Shift+Cmd+T |
 | Ctrl+Shift+N | new window |
 | Ctrl+Shift+G | the git menu |
 | Ctrl+Shift+Y, or the arrow next to + | new tab with another shell |
@@ -258,6 +260,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+F | search the output |
 | Ctrl+Shift+L | list the links and files on the screen |
 | Ctrl+Shift+P | move the preview to a tab, or back |
+| Ctrl+Shift+A | what the AI agent in this pane changed |
 | Ctrl+Shift+O | copy the output of the command |
 | Ctrl+Shift+E | fold the output of the command |
 | Ctrl+Shift+R | type the command again |
@@ -269,7 +272,8 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+click, Ctrl+Shift+click | open a link or file next to the shell, or outside of ffs |
 
 Shift selects text in programs that use the mouse, and Shift+right click opens the menu there. Ctrl+T does not reach
-the shell; to give it back, for example to fzf, write `new-default-tab = "Ctrl+Alt+T"` under `[keys]`. Any of these can be changed under `[keys]` in `ffs.toml`, by the
+the shell; to give it back, for example to fzf, write `new-default-tab = "Ctrl+Alt+T"` under `[keys]`. The same goes for
+Alt+T, which Claude Code uses to turn thinking on and off: `new-tab = "Ctrl+Shift+T"`. Any of these can be changed under `[keys]` in `ffs.toml`, by the
 names of the command palette: `new-tab = "Ctrl+Alt+N"`, `record = "F9"`.
 
 ## 5. Features, and how they work
@@ -385,7 +389,19 @@ Copilot have saved for the folder, and "Pin an agent or a session" keeps one [ab
 
 ![Claude Code in ffs has opened a GitHub page next to the conversation](docs/images/agent-web.png)
 
-`ffs agents on` adds ffs to Claude Code, Codex, Gemini CLI and opencode. From their next start they know that this
+![Next to an agent, the diff of the three files it changed](docs/images/agent-diff.png)
+
+**What an agent changes opens next to it**, as a diff that grows while it works: each file, with the lines that are new
+in green and the ones that are gone in red. This works with every agent of the list above and needs no setup. Close it
+and it stays closed for that run; Ctrl+Shift+A brings it back. The page Agents in the settings turns all of this
+on or off, and it is on by default.
+
+**How it works.** ffs sees that an agent starts in a pane, remembers the state of the folder, with git if it is a
+repository, and watches the files. So it shows what changes in the folder while the agent runs, also when you change it
+yourself. Files that git ignores are left out. It needs the shell integration, and does not follow an agent that runs
+in your home folder or at the root of a drive. The agent still prints in the conversation what it prints elsewhere.
+
+`ffs agents on`, or Connect on that page, adds ffs to Claude Code, Codex, Gemini CLI and opencode. From their next start they know that this
 terminal can show files and web pages, so "open the report", "show me the page you just made" or "open
 localhost:3000" opens it right next to the conversation. The preview follows changes of the file, so a page an agent is
 writing updates as it writes. `ffs agents off` takes it back.
@@ -401,7 +417,8 @@ agent only learns that the user sees the file, never its content. Outside ffs th
 is not told about something it cannot use.
 
 opencode 2 is different: one server in the background starts `ffs mcp` for all terminals, so it cannot tell which pane
-asked. Its previews open in the tab you used last, and it is offered the tools outside ffs too.
+asked. Its previews open next to the opencode that runs in ffs, the one in use if there are more, and it is offered the
+tools outside ffs too.
 
 ### Previews of files and web pages
 
@@ -508,7 +525,7 @@ it; phones that you paired before 3.1 keep it.
 | Terminal | Esc, Tab, Ctrl, arrows, Enter and paste above the keyboard. Drag to scroll, hold to select and copy, two fingers for the size of the text |
 | Files, once allowed | photos, Markdown, text, source code, PDF, video and HTML. Word files and others go to an app on the phone |
 | Localhost | a port of the computer, opened on the phone at the same number, with live reload. Only the ports you open, until you close them. While one is open, other apps on the phone can reach it too |
-| `ffs show` | what an agent or a script shows in a session is offered on the phone as well, if that session is open there |
+| Documents of agents | a document, picture or page that any agent writes, or shows with `ffs show`, is offered on the phone if that session is open there. Opening it needs access to files |
 
 A session has one size. While the phone uses it, it has the size of the phone; type at the computer and it is yours
 again. Leaving the app or losing the Wi-Fi never ends a session.
@@ -672,6 +689,7 @@ background = true        # stay in the background for a fast next window
 prewarm = true           # keep a shell ready for the next tab
 notifications = true
 updates = true
+agents = true            # show what AI agents change, and let them show you things
 remote = false           # let paired phones and computers connect
 sign_in = false          # start in the background when you sign in
 pins = []                # up to 6 folders above the tabs, like ["C:/code/ffs", { folder = "C:/code/app", icon = "rocket" }]
@@ -692,6 +710,7 @@ shape = "rounded"        # block, bar, underline, outline
 motion = "glide"         # jump, spring, stretch
 blink = "blink"          # fade, pulse
 glow = false
+animation = "off"        # ripple, echo, sparkle, fire, bubbles, orbit, lightning, petals, confetti
 
 [tabs]
 place = "top/left"       # the row of the tabs and the side of the sidebar: top/right, bottom/left, bottom/right
@@ -715,6 +734,8 @@ power = true
 image = ""               # a picture, "desktop" (Windows), or painted by ffs in the colors of the theme:
                          # aurora, gradient, haze, waves, ripples, mountains, sunset, stars,
                          # contours, hexagons, grid, dots, rain
+                         # or a video: northern-lights, canyon, summer-meadow, night-city, dunes, drift,
+                         # synthwave, or a file of yours
 style = "image"          # or "ascii", "ascii-theme"
 transparency = 70
 fit = "fill"             # or "whole"
@@ -733,6 +754,14 @@ args = ["-l", "-i"]
 ```
 
 Programs like vim can still ask for another cursor shape.
+
+### Videos behind the text
+
+The page Background of the settings has seven videos, from nature, anime, minimal and aesthetic, and "Add your own..."
+for more. MP4 and MOV with H.264 and GIF play everywhere, other formats like WebM and HEVC need
+[ffmpeg](https://ffmpeg.org) on your PATH. Videos you add are copied to `backgrounds` in the data folder. They play
+without sound, and only while the window can be seen. A video keeps the graphics card and a part of one processor core
+busy, a picture does not.
 
 ### Fonts
 
@@ -844,7 +873,8 @@ Corrections are welcome as issues.
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Themes come from [aniterm](https://github.com/Itshardtofindagoodname/aniterm) and belong to their
-authors. Font licenses are in `assets/fonts`.
+authors. Font licenses are in `assets/fonts`, and the sources of the videos in `assets/loops`. Videos are decoded with
+[OpenH264](https://github.com/cisco/openh264) (BSD-2-Clause).
 The icons of pins are [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache-2.0), from the symbols of
 [Nerd Fonts](https://www.nerdfonts.com).
 The phone's pages use [xterm.js](https://github.com/xtermjs/xterm.js) (MIT) and [pdf.js](https://github.com/mozilla/pdf.js)

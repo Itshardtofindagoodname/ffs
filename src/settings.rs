@@ -1,5 +1,6 @@
 use std::cell::RefCell;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -15,11 +16,13 @@ use crate::fx::{self, Effects, Style};
 use crate::gpu::{Frame, Rect};
 use crate::motion::Id;
 use crate::packs;
+use crate::preview::Picture as Drawing;
 use crate::remote::{Device, Status};
 use crate::shell::{self, Found};
 use crate::theme::{THEMES, Theme, mix};
 use crate::ui::{self, Action, PIN_ICONS, contains, icon};
 use crate::update::{self, State};
+use crate::video;
 
 pub enum Kind {
     Switch,
@@ -45,7 +48,10 @@ const fn setting(name: &'static str, path: &'static [&'static str], label: &'sta
 
 use Kind::*;
 
-static SETTINGS: [Setting; 45] = [
+const CURSOR_ANIMATIONS: [&str; 10] =
+    ["off", "ripple", "echo", "sparkle", "fire", "bubbles", "orbit", "lightning", "petals", "confetti"];
+
+static SETTINGS: [Setting; 47] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -62,6 +68,7 @@ static SETTINGS: [Setting; 45] = [
     setting("cursor-blink", &["cursor_blink"], "Blink", Switch),
     setting("blink-style", &["cursor", "blink"], "Blink style", Choice(&["blink", "fade", "pulse"])),
     setting("cursor-glow", &["cursor", "glow"], "Glow", Switch),
+    setting("cursor-animation", &["cursor", "animation"], "When it moves", Choice(&CURSOR_ANIMATIONS)),
     setting("tabs", &["tabs", "place"], "Position", Choice(&["top/left", "top/right", "bottom/left", "bottom/right"])),
     setting("sidebar", &["tabs", "sidebar"], "Sidebar", Switch),
     setting("tab-style", &["tabs", "style"], "Style", Choice(&["pill", "line", "block", "plain"])),
@@ -89,6 +96,7 @@ static SETTINGS: [Setting; 45] = [
     setting("prewarm", &["prewarm"], "Keep a shell ready for the next tab", Switch),
     setting("notifications", &["notifications"], "Notifications", Switch),
     setting("updates", &["updates"], "Look for new versions", Switch),
+    setting("agents", &["agents"], "Work with AI agents", Switch),
     setting("remote", &["remote"], "Let devices connect", Switch),
     setting("sign-in", &["sign_in"], "Start when you sign in", Switch),
 ];
@@ -290,7 +298,8 @@ pub fn command_line(args: &[&str]) -> Option<Result<String, String>> {
     if first == "remote" {
         return Some(crate::remote::command_line(values));
     }
-    let setting = find(first)?;
+    // It has a command of its own, which does more.
+    let setting = find(first).filter(|s| s.name != "agents")?;
     packs::load();
     Some(change(setting, values))
 }
@@ -304,14 +313,17 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
                 let ours: Vec<_> = crate::font::ours().collect();
                 format!("any installed monospace font, a font file (.ttf, .otf), or {}", ours.join(", "))
             }
-            Picture => format!("a file, or {}", pictures().join(", ")),
+            Picture => {
+                let videos: Vec<_> = video::SAMPLES.iter().map(|s| s.name).collect();
+                format!("a picture or a video, or {}\nvideos: {}", pictures().join(", "), videos.join(", "))
+            }
             Folder => "a folder, or home".into(),
             _ => setting.choices().join(", "),
         };
         return Ok(format!("{} is {now}\nchoose: {choices}", setting.name));
     };
     let value = match setting.kind {
-        Picture if value != "none" && !pictures().contains(&value) && !value.starts_with('~') => {
+        Picture if value != "none" && !is_known(value) && !value.starts_with('~') => {
             let path = std::path::absolute(value).map_err(|e| e.to_string())?;
             if !path.is_file() {
                 return Err(format!("There is no picture {}", path.display()));
@@ -346,16 +358,44 @@ fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
     Ok(done)
 }
 
+/// Turns something on or off and saves it.
+pub fn switch(name: &str, on: bool) -> Result<(), String> {
+    save(&find(name).expect("a setting").write(&file_text()?, if on { "on" } else { "off" })?)
+}
+
+/// What agents do in ffs: a title, some words and a picture.
+static SHOTS: [(&str, &str, &[u8]); 3] = [
+    (
+        "See every edit",
+        "While an agent works, its changes open in a window beside it: each file, with green and red lines. \
+         To close it is fine too: \"See what the agent changed\" in the command palette brings it back.",
+        include_bytes!("../assets/shots/diff.jpg"),
+    ),
+    (
+        "Previews beside the chat",
+        "Agents can show you documents, PDFs, pictures and web pages next to the conversation, \
+         instead of opening a browser.",
+        include_bytes!("../assets/shots/preview.jpg"),
+    ),
+    (
+        "On your phone too",
+        "When any agent writes a document, a picture or a page, the paired phone that watches it can open it \
+         with one tap.",
+        include_bytes!("../assets/shots/phone.jpg"),
+    ),
+];
+
 /// The name of a page and what it is for.
-const PAGES: [(&str, &str, char); 11] = [
+const PAGES: [(&str, &str, char); 12] = [
     ("Themes", "Colors for the text and everything around it", '\u{f0e0c}'),
     ("Window", "How much shows through, and how much space there is", '\u{f0614}'),
     ("Tabs", "Where the tabs are and what they look like", icon::SIDEBAR),
     ("Text", "Fonts, sizes and where you type", '\u{f06d6}'),
     ("Cursor", "How it looks, moves and blinks", '\u{f05e7}'),
-    ("Background", "A picture behind the text", '\u{f0976}'),
+    ("Background", "A picture or a video behind the text", '\u{f0976}'),
     ("Motion", "What happens when text comes and goes", '\u{f0a8f}'),
     ("Shell", "Where new tabs open, and what they start", icon::SHELL),
+    ("Agents", "What ffs does for Claude Code, Codex, opencode and the others", icon::AGENT),
     ("Devices", "Phones and other computers in the same network, and what they may do", icon::PHONE),
     ("General", "Updates and how ffs behaves", '\u{f08bb}'),
     ("Keyboard", "Every shortcut, and how to change it", '\u{f097b}'),
@@ -363,8 +403,10 @@ const PAGES: [(&str, &str, char); 11] = [
 pub const TABS: usize = 2;
 const CURSOR: usize = 4;
 const MOTION: usize = 6;
-pub const PHONE: usize = 8;
-pub const GENERAL: usize = 9;
+const BACKGROUND: usize = 5;
+const AGENTS: usize = 8;
+pub const PHONE: usize = 9;
+pub const GENERAL: usize = 10;
 /// Pins in a row.
 const PINS_ACROSS: usize = 3;
 const ICONS_ACROSS: usize = 12;
@@ -400,12 +442,26 @@ pub enum Row {
     Update(String, &'static str),
     /// Text in the font of the terminal, with the cursor.
     Sample,
+    /// Videos for the background, and at last one to add more.
+    Videos(Vec<Tile>),
+    /// To tell the agents about ffs.
+    Connect,
+    /// One of `SHOTS`.
+    Shot(usize),
     Note(&'static str),
+}
+
+pub struct Tile {
+    /// None adds one.
+    pub value: Option<String>,
+    label: String,
+    kind: &'static str,
+    on: bool,
 }
 
 impl Row {
     fn can_be_chosen(&self) -> bool {
-        !matches!(self, Row::Head(_) | Row::Note(_) | Row::Sample)
+        !matches!(self, Row::Head(_) | Row::Note(_) | Row::Sample | Row::Shot(_))
     }
 }
 
@@ -430,6 +486,10 @@ pub struct Panel {
     pub families: Vec<String>,
     /// What is known about phones, and since when.
     phones: RefCell<Option<(Instant, Rc<Status>)>>,
+    /// The videos the user has added.
+    videos: Vec<PathBuf>,
+    /// By the name of a video or of a shot. None if it cannot be read.
+    drawings: HashMap<String, Option<Drawing>>,
 }
 
 impl Panel {
@@ -451,13 +511,29 @@ impl Panel {
             opened: std::time::Instant::now(),
             families: crate::font::families(),
             phones: RefCell::default(),
+            videos: video::added(),
+            drawings: HashMap::new(),
         }
+    }
+
+    pub fn find_videos(&mut self) {
+        self.videos = video::added();
+    }
+
+    pub fn lose_gpu(&mut self) {
+        self.drawings.clear();
+    }
+
+    fn drawing(&mut self, name: &str, read: impl FnOnce() -> Option<image::DynamicImage>) -> Option<&mut Drawing> {
+        let new = || read().map(|picture| Drawing::new(picture.into_rgba8()));
+        self.drawings.entry(name.to_owned()).or_insert_with(new).as_mut()
     }
 
     /// Every page starts with a title, so the second row is the first to choose.
     pub fn show(&mut self, page: usize) {
         (self.page, self.first, self.selected, self.column) = (page % PAGES.len(), 0, 1, 0);
         (self.pin, self.capturing, self.demo_round) = (None, None, None);
+        self.videos = video::added();
     }
 
     pub fn forget_phones(&mut self) {
@@ -538,9 +614,11 @@ impl Panel {
                 look.push(Row::Sample);
                 section("Shape", look)
                     .chain(section("Movement", named(&["cursor-motion", "cursor-blink", "blink-style"])))
+                    .chain(section("Animation", named(&["cursor-animation"])))
                     .collect()
             }
-            5 => section("Picture", named(&["wallpaper", "wallpaper-style", "wallpaper-fit"]))
+            BACKGROUND => section("Picture", named(&["wallpaper", "wallpaper-style", "wallpaper-fit"]))
+                .chain(section("Videos", self.tiles(&config.wallpaper.image)))
                 .chain(section("Strength", named(&["transparency", "wallpaper-blur"])))
                 .collect(),
             MOTION => section("All animations", named(&["animations", "speed"]))
@@ -557,6 +635,12 @@ impl Panel {
                 rows.push(Row::Head("More"));
                 rows.push(Row::Note("The arrow next to + opens one tab with another shell."));
                 rows.push(Row::Note("Add your own under [[shells]] in ffs.toml, see the README."));
+                rows
+            }
+            AGENTS => {
+                let mut rows: Vec<Row> = section("In ffs", named(&["agents"])).collect();
+                rows.push(Row::Connect);
+                rows.extend(section("What that gives you", (0..SHOTS.len()).map(Row::Shot).collect()));
                 rows
             }
             PHONE => {
@@ -605,6 +689,22 @@ impl Panel {
         }
     }
 
+    fn tiles(&self, now: &str) -> Vec<Row> {
+        let ours = video::SAMPLES.iter().map(|s| (s.name.to_owned(), pretty(s.name), s.kind));
+        let theirs = self.videos.iter().map(|path| {
+            let label = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            (path.to_string_lossy().into_owned(), label, "Yours")
+        });
+        let tile = |(value, label, kind)| Tile { on: value == now, value: Some(value), label, kind };
+        let add = Tile { value: None, label: "Add your own...".into(), kind: "", on: false };
+        let mut tiles = ours.chain(theirs).map(tile).chain([add]).peekable();
+        let mut rows = Vec::new();
+        while tiles.peek().is_some() {
+            rows.push(Row::Videos(tiles.by_ref().take(ACROSS).collect()));
+        }
+        rows
+    }
+
     pub fn select(&mut self, down: bool, rows: &[Row]) {
         let next = if down {
             (self.selected + 1..rows.len()).find(|&i| rows[i].can_be_chosen())
@@ -623,6 +723,7 @@ impl Panel {
     pub fn step(&mut self, right: bool, rows: &[Row]) -> bool {
         let last = match rows.get(self.selected) {
             Some(Row::Themes(tiles)) => tiles.len() - 1,
+            Some(Row::Videos(tiles)) => tiles.len() - 1,
             Some(Row::Pins(_)) => PINS - 1,
             // The letter, the icons and the button.
             Some(Row::PinLook(..)) => PIN_ICONS.len() + 1,
@@ -718,8 +819,12 @@ impl Panel {
                 Some(*y - h)
             })
             .collect();
-        let in_card =
-            |i: usize| i < last && !matches!(rows[i], Row::Head(_) | Row::Themes(_) | Row::Pins(_) | Row::PinLook(..));
+        let in_card = |i: usize| {
+            let open = |row: &Row| {
+                matches!(row, Row::Head(_) | Row::Themes(_) | Row::Videos(_) | Row::Pins(_) | Row::PinLook(..))
+            };
+            i < last && !open(&rows[i])
+        };
         for i in self.first..last {
             let (row, y, h) = (&rows[i], tops[i - self.first], heights[i]);
             if in_card(i) && (i == self.first || !in_card(i - 1)) {
@@ -878,11 +983,75 @@ impl Panel {
                 frame.label(command::name(*command), (from, mid), Medium, 13.0 * s, theme.fg, room);
                 hits.push((whole, Action::Row(i, 0)));
             }
+            Row::Videos(tiles) => {
+                let gap = u(12.0);
+                let w = (right - left - gap * (ACROSS - 1) as f32) / ACROSS as f32;
+                for (k, tile) in tiles.iter().enumerate() {
+                    let area = [left + k as f32 * (w + gap), y + u(2.0), w, h - gap];
+                    let chosen = self.focused && self.selected == i && self.column.min(tiles.len() - 1) == k;
+                    let over = ui::hover(frame, Action::Row(i, k), area, mouse);
+                    self.draw_video(frame, theme, tile, if chosen { 1.0 } else { over }, area, s);
+                    hits.push((area, Action::Row(i, k)));
+                }
+            }
+            Row::Connect => {
+                let end = small_button(frame, theme, "Connect", false, (i, 0), (to, mid), space, hits);
+                let room = end - from - u(12.0);
+                frame.label("Let them open previews", (from, mid - u(9.0)), Medium, 13.0 * s, theme.fg, room);
+                let about = "Adds ffs to Claude Code, Codex, Gemini CLI and opencode";
+                frame.label(about, (from, mid + u(10.0)), Medium, 11.5 * s, ui.muted, room);
+            }
+            Row::Shot(n) => {
+                let (title, text, picture) = SHOTS[*n];
+                let (top, tall) = (y + u(14.0), h - u(28.0));
+                let shot = [from, top, (tall * 1.6).round(), tall];
+                frame.fill([shot[0] - 1.0, shot[1] - 1.0, shot[2] + 2.0, shot[3] + 2.0], 8.0 * s + 1.0, ui.line);
+                if let Some(drawing) = self.drawing(title, || image::load_from_memory(picture).ok()) {
+                    drawing.draw(frame, shot, 8.0 * s);
+                }
+                let x = from + shot[2] + u(16.0);
+                frame.label(title, (x, top + u(10.0)), SemiBold, 13.0 * s, theme.fg, to - x);
+                for (n, line) in fold(frame, text, 11.5 * s, to - x).iter().enumerate() {
+                    let at = (x, top + u(32.0) + n as f32 * u(17.0));
+                    frame.label(line, at, Medium, 11.5 * s, ui.muted, f32::MAX);
+                }
+            }
             Row::Sample => self.draw_sample(frame, config, space),
             Row::Note(text) => {
                 frame.label(text, (from, mid), Medium, 12.0 * s, ui.muted, to - from);
             }
         }
+    }
+
+    /// A small picture of a video with its name, or the place for one more.
+    fn draw_video(&mut self, frame: &mut Frame, theme: &Theme, tile: &Tile, near: f32, area: Rect, s: f32) {
+        let ui = theme.ui();
+        let u = |v: f32| (v * s).round();
+        let [x, y, w, h] = area;
+        let picture = [x, y, w, h - u(24.0)];
+        let mid = (x + w / 2.0, y + picture[3] / 2.0);
+        let (space, ring) = if tile.on { (u(2.0), u(2.0)) } else { (0.0, 1.0) };
+        let around = |by: f32| [x - by, y - by, w + 2.0 * by, picture[3] + 2.0 * by];
+        let edge = if tile.on { theme.accent } else { mix(ui.line, theme.accent, 0.6 * near) };
+        frame.fill(around(space + ring), 9.0 * s + space + ring, edge);
+        frame.fill(around(space), 9.0 * s + space, theme.bg);
+        let Some(value) = &tile.value else {
+            frame.icon(icon::ADD, mid.0, mid.1, 20.0 * s, mix(ui.muted, theme.fg, near));
+            frame.label(&tile.label, (x + u(2.0), y + h - u(10.0)), Medium, 12.0 * s, theme.fg, w);
+            return;
+        };
+        let read = || match video::SAMPLES.iter().find(|s| s.name == value) {
+            Some(sample) => image::load_from_memory(sample.small).ok(),
+            None => image::open(video::small(Path::new(value))).ok(),
+        };
+        match self.drawing(value, read) {
+            Some(drawing) => drawing.draw(frame, picture, 9.0 * s),
+            None => frame.icon(icon::PLAY, mid.0, mid.1, 20.0 * s, ui.muted),
+        }
+        let end = w - frame.label_width(tile.kind, Medium, 11.0 * s) - u(2.0);
+        let mid = y + h - u(10.0);
+        frame.label(&tile.label, (x + u(2.0), mid), Medium, 12.0 * s, theme.fg, end - u(8.0));
+        frame.label(tile.kind, (x + end, mid), Medium, 11.0 * s, ui.muted, f32::MAX);
     }
 
     /// The places for pins, like they are above the tabs. A click chooses the folder.
@@ -1167,6 +1336,11 @@ impl Panel {
         let alpha = if config.cursor_blink && typed == long { look.alpha(since) } else { 1.0 };
         let (up, tall) = ((cell.baseline - cell.glyph_h).round(), (cell.glyph_h * 1.25).round());
         let area = [place.x, place.y + up, cell.w + place.extra, tall];
+        if animated {
+            let from = frame.below();
+            cursor::animate(frame, look, &self.moves, (cell.w, tall, up), speed, theme, s);
+            frame.raise(from);
+        }
         // The card is above what `cursor::draw` paints, so it is painted again on top.
         cursor::draw_above(frame, look, area, theme.accent, alpha, s);
     }
@@ -1353,6 +1527,10 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
             }
         }
         Row::Themes(_) => (whole * 0.175).round().max(u(76.0)) + u(12.0),
+        // The picture and its name.
+        Row::Videos(_) => ((whole - u(24.0)) / 3.0 * 0.5625).round() + u(24.0) + u(12.0),
+        Row::Connect => u(58.0),
+        Row::Shot(_) => u(170.0),
         Row::Pins(_) => u(2.0 * 64.0 + 2.0 * 10.0),
         Row::PinLook(..) => u(60.0) + (PIN_ICONS.len() / ICONS_ACROSS + 1) as f32 * u(36.0) + u(8.0),
         Row::Pair(code, _) => u(if code.is_some() { 224.0 } else { 54.0 }),
@@ -1363,6 +1541,21 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
         Row::Update(..) => u(54.0),
         Row::Sample => frame.cell.h + u(28.0),
     }
+}
+
+/// Breaks text into lines that are not wider than the room.
+fn fold(frame: &Frame, text: &str, px: f32, room: f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let last = lines.last_mut().expect("one at least");
+        let longer = if last.is_empty() { word.to_owned() } else { format!("{last} {word}") };
+        if last.is_empty() || frame.label_width(&longer, Medium, px) <= room {
+            *last = longer;
+        } else {
+            lines.push(word.to_owned());
+        }
+    }
+    lines
 }
 
 fn mark_chosen(frame: &mut Frame, on: bool, (to, mid): (f32, f32), theme: &Theme, s: f32) {
@@ -1392,14 +1585,22 @@ fn hint(name: &str) -> &'static str {
         "input-width" => "100% goes from one edge of the pane to the other",
         "input-lines" => "Longer commands scroll, with the mouse over them",
         "letter-spacing" => "Less than 0 brings letters closer together",
-        "start-folder" => "The + button and Ctrl+T open there. With Shift it is the folder you are in",
+        "start-folder" => {
+            if cfg!(target_os = "macos") {
+                "The + button and Cmd+T open there. With Shift it is the folder you are in"
+            } else {
+                "The + button and Ctrl+T open there. Alt+T opens the folder you are in"
+            }
+        }
         "suggestions" => "From what you ran before",
         "tabs" => "The row of the tabs, and the side the sidebar opens at",
         "sidebar" => "The tabs move into it, with their folders",
         "tab-label" => "What a tab says while no program runs",
         "cursor-glow" => "A soft light around it",
         "cursor-motion" => "On the way to the next letter",
-        "wallpaper" => "Paint one in the colors of the theme, or use your own",
+        "wallpaper" => "Paint one in the colors of the theme, or use your own picture or video",
+        "cursor-animation" => "Plays around the cursor while you type",
+        "agents" => "Shows what they change, and lets them show you things",
         "wallpaper-fit" => "Fill cuts off the edges, whole shows all of it",
         "animations" => "Off means that text simply appears",
         "power" => "Little lights where you type and where the cursor goes",
@@ -1425,7 +1626,9 @@ fn chips(frame: &Frame, setting: &Setting, value: &str, width: f32, s: f32) -> (
         _ => return (Vec::new(), true),
     };
     if matches!(setting.kind, Picture) {
-        let own = !choices.iter().any(|c| c.1);
+        // Those have a tile below.
+        let added = Path::new(value).parent().is_some_and(|dir| Some(dir) == video::folder().as_deref());
+        let own = !choices.iter().any(|c| c.1) && !added && !is_known(value);
         choices.push(("Choose a file...".into(), own));
     }
     let gap = u(6.0);
@@ -1456,6 +1659,10 @@ fn pictures() -> &'static [&'static str] {
         std::iter::once("off").chain(desktop).chain(crate::backdrop::NAMES).collect()
     });
     &ALL
+}
+
+fn is_known(name: &str) -> bool {
+    pictures().contains(&name) || video::SAMPLES.iter().any(|s| s.name == name)
 }
 
 pub fn picture_choice(i: usize) -> Option<&'static str> {

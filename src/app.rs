@@ -23,6 +23,7 @@ use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
 use crate::config::{Config, PINS, Pin, Shell, TabLabel, TabPlace};
 use crate::cursor::{Blink, Motion, Moves};
+use crate::edits::Edits;
 use crate::font::{Cell, Fonts};
 use crate::form::{Form, Next, Part};
 use crate::fx::{Effects, Pressed};
@@ -44,6 +45,7 @@ use crate::settings::{self, Kind, Panel, Row as SettingRow};
 use crate::theme::{Rgb, Theme};
 use crate::ui::{self, Action, Find, Show};
 use crate::update::{self, State};
+use crate::video::{self, Player};
 use crate::warm::{self, Spare};
 use crate::{UserEvent, blocks, draw, font, keys, packs, platform, shell, trace, tray};
 
@@ -71,6 +73,8 @@ pub struct App {
     news: Option<String>,
     history: Option<History>,
     recorder: Option<Recorder>,
+    /// Behind the text.
+    player: Option<Player>,
     saving: Vec<std::thread::JoinHandle<()>>,
     clipboard: Option<arboard::Clipboard>,
     first_dir: Option<PathBuf>,
@@ -162,6 +166,8 @@ struct Pane {
     typed: Option<Typed>,
     ghost: Option<(String, Instant)>,
     shell_suggests: bool,
+    /// What the agent changes that runs here, or the last one that did.
+    edits: Option<Edits>,
 }
 
 struct Phone {
@@ -777,6 +783,12 @@ impl Win {
         Ok(())
     }
 
+    /// Windows does not say that a window is covered when it is minimized, and it keeps a size.
+    fn is_seen(&self) -> bool {
+        let minimized = cfg!(windows) && self.window.is_minimized() == Some(true);
+        !self.hidden && !minimized && self.size.width > 0 && self.size.height > 0
+    }
+
     fn render(
         &mut self,
         gpu: &mut Gpu,
@@ -788,7 +800,7 @@ impl Win {
     ) {
         let mut recorder = recorder.as_mut().filter(|r| r.window == self.window.id());
         let recording = recorder.as_ref().map(|r| r.started.elapsed());
-        if self.hidden || self.size.width == 0 || self.size.height == 0 || self.surface.is_none() {
+        if !self.is_seen() || self.surface.is_none() {
             return;
         }
         self.motions.begin(config.animations.on(), config.animations.speed);
@@ -839,8 +851,8 @@ impl Win {
         }
         self.vertices = Some(vertices);
 
-        let (motion, speed) = (config.cursor.motion, config.animations.speed);
-        let moving = |p: &Pane| p.fx.active() || (config.animations.on() && p.moves.active(motion, speed));
+        let speed = config.animations.speed;
+        let moving = |p: &Pane| p.fx.active() || (config.animations.on() && p.moves.active(&config.cursor, speed));
         let animating = self.tab().is_some_and(|t| t.panes[t.visible()].iter().any(moving));
         let animating = animating || (self.focused && self.panel.as_ref().is_some_and(|p| p.animating(config)));
         let pulsing = config.suggestions == Suggestions::Keycap
@@ -1028,6 +1040,7 @@ impl Win {
                     cursor_alpha,
                     cursor: &config.cursor,
                     moves: &moves,
+                    steps: animate.then_some((&pane.moves, config.animations.speed)),
                     preedit: if focused { &self.preedit } else { "" },
                     fx: &pane.fx,
                     scale,
@@ -1262,6 +1275,7 @@ impl App {
             news: None,
             history: None,
             recorder: None,
+            player: None,
             saving: Vec::new(),
             clipboard: None,
             first_dir,
@@ -1456,6 +1470,7 @@ impl App {
                 typed: None,
                 ghost: None,
                 shell_suggests: false,
+                edits: None,
             }),
             Err(e) => {
                 self.notice = Some(e);
@@ -1645,6 +1660,9 @@ impl App {
         }
         if let Some(preview) = tab.preview.take() {
             preview.release();
+            if preview.is_of_changes() {
+                tab.panes.iter_mut().filter_map(|p| p.edits.as_mut()).for_each(|edits| edits.closed = true);
+            }
         }
         tab.reading = false;
         win.layout(&self.config, &self.fonts);
@@ -1697,7 +1715,7 @@ impl App {
             Request::Open(dir) => self.open_window(event_loop, &dir, platform::current_env()),
             Request::Show { session, tab, target } => {
                 let Some(target) = links::resolve(&target, None) else { return };
-                if let Some((id, i, j)) = self.find(session) {
+                if let Some((id, i, j)) = self.find(session).or_else(|| self.agent_pane()) {
                     self.windows[&id].tabs[i].panes[j].session.tap.tell(&remote::offer(&target));
                 }
                 let place = self.tab_of(session).or_else(|| {
@@ -1709,7 +1727,11 @@ impl App {
                 }
             }
             Request::Hide(session) => {
-                let shown = |&(id, i): &(WindowId, usize)| self.windows[&id].tabs[i].preview.is_some();
+                // The list of changes is not theirs to close.
+                let shown = |&(id, i): &(WindowId, usize)| {
+                    let preview = self.windows[&id].tabs[i].preview.as_ref();
+                    preview.is_some_and(|p| !matches!(p.target, Target::Changes(_)))
+                };
                 if let Some((id, i)) = self.tab_of(session).filter(shown) {
                     self.close_preview(event_loop, id, i);
                 }
@@ -1746,6 +1768,7 @@ impl App {
 
     fn load_wallpaper(&mut self) {
         let wallpaper = self.config.wallpaper.clone();
+        self.player = None;
         if wallpaper.image.is_empty() {
             if let Some(gpu) = &mut self.gpu {
                 gpu.set_wallpaper(None);
@@ -1753,6 +1776,10 @@ impl App {
             return;
         }
         let (theme, proxy) = (self.config.theme(), self.proxy.clone());
+        if video::is_video(&wallpaper.image) {
+            self.player = Some(Player::new(wallpaper, theme, !self.config.animations.on(), proxy));
+            return;
+        }
         std::thread::spawn(move || {
             let picture = crate::wallpaper::load(&wallpaper, theme);
             let _ = proxy.send_event(UserEvent::Wallpaper(wallpaper, picture));
@@ -1799,10 +1826,15 @@ impl App {
         for tab in self.windows.values_mut().flat_map(|w| &mut w.tabs) {
             tab.pin = tab.pin.take().filter(|tab| self.config.pins.iter().any(|pin| pin.key() == *tab));
         }
-        let picture = |c: &Config| (c.wallpaper.image.clone(), c.wallpaper.style, c.wallpaper.blur, c.theme.clone());
+        let picture = |c: &Config| {
+            // Videos stand still without animations.
+            let moves = video::is_video(&c.wallpaper.image) && c.animations.on();
+            (c.wallpaper.image.clone(), c.wallpaper.style, c.wallpaper.blur, c.theme.clone(), moves)
+        };
         if picture(&old) != picture(&self.config) {
             self.load_wallpaper();
         }
+        self.follow_agents();
         for win in self.windows.values_mut() {
             if old.blurred() != self.config.blurred() {
                 platform::blur_behind(&win.window, self.config.blurred());
@@ -2463,6 +2495,7 @@ impl App {
             win.surface = None;
             win.vertices = None;
             win.tabs.iter_mut().filter_map(|t| t.preview.as_mut()).for_each(Preview::lose_gpu);
+            win.panel.iter_mut().for_each(Panel::lose_gpu);
         }
         self.start_gpu(event_loop);
     }
@@ -2592,6 +2625,7 @@ impl App {
             // Only the palette knows which one, see `choose`.
             Command::Link(_) | Command::Join(_) | Command::Branch(_) | Command::Agent(_) => {}
             Command::MovePreview => self.move_preview(id),
+            Command::Changes => self.show_changes(id),
             Command::Palette => {
                 win.palette = match win.palette {
                     Some(_) => None,
@@ -3072,6 +3106,19 @@ impl App {
                 panel.column = i;
                 self.set("theme", tiles[i].0.name, true);
             }
+            Some(SettingRow::Videos(tiles)) => {
+                let i = choice.unwrap_or(panel.column).min(tiles.len() - 1);
+                panel.column = i;
+                match &tiles[i].value {
+                    Some(value) => self.set("wallpaper", value, true),
+                    None => self.choose_video(),
+                }
+            }
+            Some(SettingRow::Connect) => {
+                self.say("Telling your agents about ffs...");
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || drop(proxy.send_event(UserEvent::Connected(agents::connect(true)))));
+            }
             Some(SettingRow::Pins(_)) => {
                 let k = choice.unwrap_or(panel.column);
                 panel.column = k % PINS;
@@ -3163,7 +3210,7 @@ impl App {
                 State::Looking | State::Installing(_) => {}
             },
             Some(&SettingRow::Key(command, ..)) => panel.capturing = Some(command),
-            Some(SettingRow::Note(_) | SettingRow::Head(_) | SettingRow::Sample) | None => {}
+            Some(SettingRow::Note(_) | SettingRow::Head(_) | SettingRow::Sample | SettingRow::Shot(_)) | None => {}
         }
     }
 
@@ -3206,12 +3253,25 @@ impl App {
         // macOS only opens dialogs from the main thread.
         let dialog = rfd::AsyncFileDialog::new()
             .set_title("Choose a wallpaper")
-            .add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
+            .add_filter("Pictures and videos", &[&["png", "jpg", "jpeg", "bmp", "webp"], &video::FILES[..]].concat())
             .pick_file();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             if let Some(file) = pollster::block_on(dialog) {
                 let _ = proxy.send_event(UserEvent::Picture(file.path().to_owned()));
+            }
+        });
+    }
+
+    fn choose_video(&self) {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Choose a video or GIF to add")
+            .add_filter("Videos", &video::FILES)
+            .pick_file();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            if let Some(file) = pollster::block_on(dialog) {
+                let _ = proxy.send_event(UserEvent::Video(video::add(file.path())));
             }
         });
     }
@@ -3708,7 +3768,76 @@ impl App {
     /// The tab of a shell. Without one: the tab that was used last.
     fn tab_of(&self, session: u64) -> Option<(WindowId, usize)> {
         let last = || self.windows.iter().max_by_key(|(_, w)| (w.focused, w.typed)).map(|(id, w)| (*id, w.active));
-        self.find(session).map(|(id, i, _)| (id, i)).or_else(last)
+        self.find(session).or_else(|| self.agent_pane()).map(|(id, i, _)| (id, i)).or_else(last)
+    }
+
+    /// Some agents, like opencode, ask without saying where they run. Then it is most likely this one.
+    fn agent_pane(&self) -> Option<(WindowId, usize, usize)> {
+        let panes = self.windows.iter().flat_map(|(id, win)| {
+            let panes = win.tabs.iter().enumerate().flat_map(|(i, t)| t.panes.iter().enumerate().map(move |p| (i, p)));
+            panes.map(move |(i, (j, pane))| (*id, i, j, pane, win.focused && i == win.active))
+        });
+        let running = panes.filter_map(|(id, i, j, pane, seen)| {
+            let (agent, _, since) = pane.agent()?;
+            Some(((agent.program == "opencode", pane.phone.is_some(), seen, since), (id, i, j)))
+        });
+        running.max_by_key(|found| found.0).map(|found| found.1)
+    }
+
+    /// Looks at what agents change from the moment they start.
+    fn follow_agents(&mut self) {
+        for pane in self.windows.values_mut().flat_map(|w| &mut w.tabs).flat_map(|t| &mut t.panes) {
+            let runs = self.config.agents && pane.agent().is_some();
+            let follows = pane.edits.as_ref().is_some_and(|edits| !edits.over);
+            if runs && !follows {
+                let folder = pane.place().map(|place| place.folder);
+                pane.edits = folder.and_then(|dir| Edits::follow(pane.session.id, &dir, self.proxy.clone()));
+            } else if !runs && let Some(edits) = &mut pane.edits {
+                edits.end();
+            }
+        }
+    }
+
+    /// The agent has changed files. They are shown next to it, and the documents are offered to phones.
+    fn edited(&mut self, session: u64, documents: &[PathBuf]) {
+        let Some((id, i, j)) = self.find(session).filter(|_| self.config.agents) else { return };
+        let Some(tab) = self.windows.get_mut(&id).and_then(|w| w.tabs.get_mut(i)) else { return };
+        let pane = &tab.panes[j];
+        if let Some(path) = documents.last() {
+            pane.session.tap.tell(&remote::offer(&Target::File(path.clone(), None)));
+        }
+        let Some(edits) = &pane.edits else { return };
+        let (target, opens) = (Target::Changes(edits.changes.clone()), !edits.closed);
+        // Two agents next to each other do not take the place from one another.
+        let others = |target: &Target| {
+            let mut edits = tab.panes.iter().filter_map(|p| p.edits.as_ref()).filter(|e| !e.over);
+            edits.any(|e| matches!(target, Target::Changes(changes) if *changes == e.changes))
+        };
+        match &tab.preview {
+            Some(preview) if preview.target != target => {
+                if !matches!(preview.target, Target::Changes(_)) || others(&preview.target) {
+                    return;
+                }
+            }
+            None if !opens => return,
+            _ => {}
+        }
+        match &mut tab.preview {
+            Some(preview) if preview.target == target => preview.refresh(),
+            _ => self.look_at(id, i, target, false),
+        }
+    }
+
+    fn show_changes(&mut self, id: WindowId) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        let i = win.active;
+        let edits = win.pane_mut().and_then(|pane| pane.edits.as_mut()).filter(|e| !e.changes.list().is_empty());
+        let Some(edits) = edits else {
+            return self.say("No agent has changed files from this pane yet.");
+        };
+        edits.closed = false;
+        let target = Target::Changes(edits.changes.clone());
+        self.look_at(id, i, target, false);
     }
 
     fn find(&self, session: u64) -> Option<(WindowId, usize, usize)> {
@@ -3820,7 +3949,9 @@ impl App {
                     let command: String = command.chars().filter(|c| !c.is_control()).take(80).collect();
                     self.call_user(session, &format!("{command} {how} after {}", blocks::time(took)));
                 }
+                self.follow_agents();
             }
+            ShellEvent::Started => self.follow_agents(),
             ShellEvent::Message(text) => self.call_user(session, &text),
         }
     }
@@ -4106,6 +4237,16 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Wallpaper(..) => {}
             UserEvent::Recorded(Ok(path)) => self.say(&format!("Saved {}", path.display())),
             UserEvent::Recorded(Err(e)) => self.complain(&e),
+            UserEvent::Frame => {
+                self.windows.values().filter(|w| w.is_seen()).for_each(|w| w.window.request_redraw());
+            }
+            UserEvent::Video(Ok(path)) => {
+                self.set("wallpaper", &path.to_string_lossy(), true);
+                self.windows.values_mut().filter_map(|w| w.panel.as_mut()).for_each(Panel::find_videos);
+            }
+            UserEvent::Connected(Ok(text)) => self.say(&text.replace('\n', " ")),
+            UserEvent::Video(Err(e)) | UserEvent::Connected(Err(e)) => self.complain(&e),
+            UserEvent::Edited(session, documents) => self.edited(session, &documents),
             UserEvent::Picture(path) => self.set("wallpaper", &path.to_string_lossy(), true),
             UserEvent::Fonts(files) => match font::add(&files) {
                 Ok(family) => {
@@ -4213,6 +4354,10 @@ impl ApplicationHandler<UserEvent> for App {
                 win.fit_boxes(&self.config, &self.fonts);
                 win.fit_previews();
                 let Some(gpu) = &mut self.gpu else { return };
+                // The video waits until its frame is taken, so it rests behind a window that nobody sees.
+                if let Some(frame) = self.player.as_ref().filter(|_| win.is_seen()).and_then(Player::take) {
+                    gpu.set_wallpaper(Some(frame));
+                }
                 let notice = notice(&self.notice, &self.news);
                 win.render(gpu, &mut self.fonts, &self.config, notice, self.history.as_ref(), &mut self.recorder);
                 if let Some(at) = win.key_at.take() {

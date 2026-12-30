@@ -56,6 +56,8 @@ pub struct Gpu {
     pipeline_layout: wgpu::PipelineLayout,
     atlas_group: wgpu::BindGroup,
     pub wallpaper: Option<(wgpu::BindGroup, (f32, f32))>,
+    /// Frames of a video go into the same one.
+    wallpaper_texture: Option<wgpu::Texture>,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     atlas: wgpu::Texture,
@@ -151,6 +153,7 @@ impl Gpu {
             effects: Vec::new(),
             pipeline_layout,
             wallpaper: None,
+            wallpaper_texture: None,
             layout,
             sampler,
             atlas_group,
@@ -254,14 +257,26 @@ impl Gpu {
     }
 
     pub fn set_wallpaper(&mut self, picture: Option<image::RgbaImage>) {
-        self.wallpaper = picture.map(|picture| {
-            let (width, height) = picture.dimensions();
-            (self.upload(&[picture]), (width as f32, height as f32))
-        });
+        let Some(picture) = picture else {
+            (self.wallpaper, self.wallpaper_texture) = (None, None);
+            return;
+        };
+        let (width, height) = picture.dimensions();
+        if let Some(texture) = self.wallpaper_texture.as_ref().filter(|t| (t.width(), t.height()) == (width, height)) {
+            return self.fill_texture(texture, &[picture]);
+        }
+        let texture = self.texture(&[picture]);
+        let group = bind(&self.device, &self.layout, &self.sampler, &texture);
+        self.wallpaper = Some((group, (width as f32, height as f32)));
+        self.wallpaper_texture = Some(texture);
     }
 
     /// A texture from a picture and its smaller versions, each half the size of the one before.
     pub fn upload(&self, levels: &[image::RgbaImage]) -> wgpu::BindGroup {
+        bind(&self.device, &self.layout, &self.sampler, &self.texture(levels))
+    }
+
+    fn texture(&self, levels: &[image::RgbaImage]) -> wgpu::Texture {
         let (width, height) = levels[0].dimensions();
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("picture"),
@@ -273,6 +288,11 @@ impl Gpu {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        self.fill_texture(&texture, levels);
+        texture
+    }
+
+    fn fill_texture(&self, texture: &wgpu::Texture, levels: &[image::RgbaImage]) {
         for (i, level) in levels.iter().enumerate() {
             let (width, height) = level.dimensions();
             let layout =
@@ -281,7 +301,6 @@ impl Gpu {
             let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
             self.queue.write_texture(to, level, layout, size);
         }
-        bind(&self.device, &self.layout, &self.sampler, &texture)
     }
 
     pub fn clear_glyphs(&mut self) {
@@ -503,10 +522,11 @@ impl<'a> Frame<'a> {
     }
 
     /// A picture from `upload`, `level` halvings smaller than it is.
-    pub fn show(&mut self, picture: &wgpu::BindGroup, rect: Rect, level: f32) {
+    pub fn show(&mut self, picture: &wgpu::BindGroup, rect: Rect, level: f32, radius: f32) {
         let (rect, uv) = self.cut(rect, [0.0, 0.0, 1.0, 1.0]);
         let mut quad = self.quad(rect, uv, [255; 3], PICTURE | (self.pictures.len() as u32) << 16);
-        quad.shape[2] = level.max(0.0);
+        // The shader adds the last one on every side.
+        quad.shape = [rect[2] - 2.0 * radius, rect[3] - 2.0 * radius, level.max(0.0), radius];
         self.pictures.push(picture.clone());
         self.over.push(quad);
     }
@@ -604,9 +624,14 @@ impl<'a> Frame<'a> {
     }
 
     /// The outline of a rounded rectangle, below the text.
-    pub fn outline(&mut self, [x, y, w, h]: Rect, radius: f32, width: f32, color: Rgb) {
+    pub fn outline(&mut self, rect: Rect, radius: f32, width: f32, color: Rgb) {
+        self.ring(rect, radius, width, color, 1.0);
+    }
+
+    pub fn ring(&mut self, [x, y, w, h]: Rect, radius: f32, width: f32, color: Rgb, alpha: f32) {
         let mut quad = self.quad([x - width, y - width, w + 2.0 * width, h + 2.0 * width], [0.0; 4], color, 4);
         quad.shape = [w, h, radius, width];
+        quad.color[3] = (alpha.clamp(0.0, 1.0) * 255.0) as u8;
         self.under.push(quad);
     }
 

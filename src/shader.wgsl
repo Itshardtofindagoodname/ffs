@@ -126,7 +126,14 @@ fn fragment(in: Pixel) -> @location(0) vec4<f32> {
             let rim = exp(-max(depth, 0.0) / in.shape.w) * (0.12 + 0.5 * facing);
             return vec4<f32>(in.color.rgb, clamp(depth + 0.5, 0.0, 1.0) * (sheen + rim) * in.color.a);
         }
-        default: { return vec4<f32>(texel.rgb, texel.a * in.color.a); }
+        default: {
+            var alpha = texel.a * in.color.a;
+            // Pictures may have round corners.
+            if (in.kind & 255u) == 5u && in.shape.w > 0.0 {
+                alpha *= coverage(in.from_center, vec4<f32>(in.shape.xy + 2.0 * in.shape.w, in.shape.w, 0.0));
+            }
+            return vec4<f32>(texel.rgb, alpha);
+        }
     }
 }
 

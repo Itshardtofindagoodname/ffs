@@ -5,6 +5,8 @@
 AppId={{6B1B0E0B-7C53-4C0E-9C0E-2F6C5A0F1D7A}
 AppName=ffs
 AppVersion={#Version}
+; Otherwise the list of installed apps says "ffs version 1.0.0".
+AppVerName=ffs {#Version}
 AppPublisher=Itshardtofindagoodname
 AppPublisherURL=https://github.com/Itshardtofindagoodname/ffs
 DefaultDirName={autopf}\ffs
