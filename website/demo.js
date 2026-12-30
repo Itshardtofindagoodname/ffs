@@ -141,7 +141,7 @@ class Shell {
     if (name === 'ls') return say('<b class="a4">src</b>  README.md  report.pdf  serve.sh  test.sh');
     if (name === 'ffs' && what === '--version') return say(`ffs ${this.el.dataset.version}`);
     if (name === 'help') return say('ffs theme dracula        <i>one of 88</i>', 'ffs typing neon          <i>one of 16 for typing</i>', 'ffs wallpaper canyon     <i>one of 7 videos, or off</i>', 'ls, git log, ./test.sh, echo, clear');
-    say({ text: `${name}: not in this window. It is a small copy of ffs, try help` });
+    say({ text: `${name}: not in this window. It is a small copy of ffs tty, try help` });
   }
   stop() { this.work++; }
   // Types for the visitor, until they type themselves.
@@ -268,43 +268,6 @@ if (coats) {
     return a;
   });
   coats.append(...all);
-}
-
-// The teletype. What is typed, on its keys or on real ones, is printed on its paper.
-const tty = $('.teletype');
-if (tty) {
-  const field = $('input', tty), box = $('.typed', tty), carriage = $('.carriage', tty), WIDE = 24;
-  const keys = new Map($$('.key', tty).map((k) => [k.dataset.key, k]));
-  let row = make('p');
-  box.append(row);
-  const place = () => (carriage.style.translate = `${272 + (row.textContent.length / WIDE) * 352}px 0`);
-  const type = (c) => {
-    c = c === "'" ? '’' : c.toUpperCase();
-    const key = keys.get(c);
-    if (c !== '\n' && !key) return;
-    key?.animate([{ transform: 'translateY(5px)' }, { transform: 'none' }], 220);
-    key?.classList.add('down');
-    setTimeout(() => key?.classList.remove('down'), 220);
-    if (c !== '\n') row.append(make('span', { textContent: c }));
-    if (c === '\n' || row.textContent.length >= WIDE) box.append(row = make('p'));
-    while (box.children.length > 5) box.firstElementChild.remove();
-    place();
-  };
-  place();
-  let mine = false;
-  const own = () => { if (!mine) mine = true, box.replaceChildren(row = make('p')), place(); };
-  field.oninput = () => { own(); [...field.value].forEach(type); field.value = ''; };
-  field.onkeydown = (e) => { if (e.key === 'Enter') own(), type('\n'); };
-  tty.onclick = (e) => { const key = e.target.closest('.key'); if (key) own(), type(key.dataset.key === '’' ? "'" : key.dataset.key); field.focus({ preventScroll: true }); };
-  const demo = async () => {
-    for (const c of "hello.\nfor fun's sake") {
-      if (mine) return;
-      type(c);
-      await new Promise((done) => setTimeout(done, still ? 0 : 130));
-    }
-  };
-  const seen = new IntersectionObserver(([s]) => { if (s.isIntersecting) seen.disconnect(), setTimeout(demo, still ? 0 : 1500); }, { threshold: 0.4 });
-  seen.observe(tty);
 }
 
 // The effects, one moment at a time.

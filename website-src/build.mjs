@@ -82,6 +82,12 @@ const KEYS = /\b(?:(?:Ctrl|Alt|Shift|Cmd)\+)+(?:Tab|Enter|Space|Plus|Minus|PageU
 const keyed = (html) => html.split(/(<(code|pre|kbd|h\d|title)\b[\s\S]*?<\/\2>|<[^>]+>)/).filter((_, i) => i % 3 !== 2).map((s) => (s?.startsWith('<') ? s : s?.replace(KEYS, '<kbd>$&</kbd>'))).join('');
 const CHECK = '<svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg>';
 
+// The website calls the project "ffs tty". Commands, the ffs remote app and words that ffs itself shows keep "ffs".
+const NAME = /(?<![\w./-])(?<!Open in |check the )ffs(?! tty| remote|[\w/-]|\.\w)/g;
+const named = (html) => html.split(/(<(?:code|pre|kbd|script)\b[\s\S]*?<\/(?:code|pre|kbd|script)>|<button[^>]* data-run=[\s\S]*?<\/button>|<!--[\s\S]*?-->|<[^>]+>)/)
+  .map((s, i) => (i % 2 ? (/^<(?:code|pre|kbd|script|button[^>]* data-run|!--)/.test(s) ? s : s.replace(/ (?:alt|aria-label|content)="[^"]*"/g, (a) => a.replace(NAME, 'ffs tty'))) : s.replace(NAME, 'ffs tty'))).join('');
+assert.equal(named('<img alt="ffs"> In ffs. <code>ffs theme</code> ffs.toml, ffs remote'), '<img alt="ffs tty"> In ffs tty. <code>ffs theme</code> ffs.toml, ffs remote');
+
 function render(markdown, file) {
   const up = file.includes('/') ? '../' : '';
   const link = (href) => {
@@ -137,7 +143,7 @@ const tape = (words) => {
 
 function frame({ file, title, about, body, kind = '' }) {
   const up = file.includes('/') ? '../' : file === '404.html' ? '/' : '';
-  return `<!doctype html>
+  return named(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -172,7 +178,7 @@ function frame({ file, title, about, body, kind = '' }) {
 ${body}
 </main>
 <footer class="foot">
-  ${tape("for fun's sake.  ffs, a terminal.  ")}
+  ${tape("for fun's sake.  ffs tty, a terminal.  ")}
   <div class="foot-in">
     <div class="foot-brand">${MARK}<p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br><a href="${REPO}">Star it on GitHub</a></p></div>
     <nav aria-label="Features"><h2>Features</h2>${FEATURES.map(([id, label]) => `<a href="${up}${id}.html">${label}</a>`).join('')}</nav>
@@ -182,7 +188,7 @@ ${body}
 </footer>
 </body>
 </html>
-`;
+`);
 }
 
 const write = (file, body) => writeFileSync(OUT + file, body.replace(/[ \t]+$/gm, ''));
@@ -193,7 +199,7 @@ for (const old of readdirSync(`${OUT}docs`)) rmSync(`${OUT}docs/${old}`);
 const index = [];
 const side = (now) => `<nav class="side" aria-label="Docs"><details open><summary>All pages</summary>${DOCS.map(([group, list]) => `<h2>${group}</h2>${list.map(([id, title]) => `<a href="${id}.html"${id === now ? ' aria-current="page"' : ''}>${title}</a>`).join('')}`).join('')}</details></nav>`;
 for (const [n, page] of pages.entries()) {
-  let html = whole(page);
+  let html = named(whole(page));
   // A command or key can be found, and linked to, on its own.
   if (['commands', 'keys'].includes(page.id)) html = html.replace(/<tr>\s*<td>([\s\S]*?)<\/td>\s*<td>([\s\S]*?)<\/td>/g, (row, what, does) => {
     const id = slug(what).slice(0, 48);
@@ -201,12 +207,12 @@ for (const [n, page] of pages.entries()) {
     return row.replace('<tr>', `<tr id="${id}">`);
   });
   const heads = [...html.matchAll(/<h([23]) id="(.+?)"><a[^>]*>(.+?)<\/a>/g)];
-  index.push({ t: page.title, s: page.about, u: page.file, k: 'Docs' });
+  index.push({ t: named(page.title), s: named(page.about), u: page.file, k: 'Docs' });
   const chunks = html.split(/(?=<h[23] id=)/);
   for (const chunk of chunks) {
     const head = chunk.match(/^<h[23] id="(.+?)"><a[^>]*>(.+?)<\/a><\/h\d>/);
     const words = text((head ? chunk.slice(head[0].length) : chunk).replace(/<table>[\s\S]*?<\/table>|<svg[\s\S]*?<\/svg>/g, ' ').replace(/Copy<\/button>/g, ''));
-    index.push(head ? { t: text(head[2]), s: words.slice(0, 700), u: `${page.file}#${head[1]}`, k: page.title } : { t: page.title, s: words.slice(0, 700), u: page.file, k: 'Docs', more: 1 });
+    index.push(head ? { t: text(head[2]), s: words.slice(0, 700), u: `${page.file}#${head[1]}`, k: page.title } : { t: named(page.title), s: words.slice(0, 700), u: page.file, k: 'Docs', more: 1 });
   }
   const toc = heads.length > 1 ? `<aside class="toc" aria-label="On this page"><h2>On this page</h2>${heads.map(([, depth, id, label]) => `<a class="d${depth}" href="#${id}">${label}</a>`).join('')}</aside>` : '<aside class="toc"></aside>';
   const near = (p, label) => (p ? `<a href="${p.id}.html"><span>${label}</span>${p.title}</a>` : '<span></span>');
@@ -246,22 +252,6 @@ const fill = {
     <code style="--at:34">ffs detach build</code><code style="--at:70">ffs attach build</code>
   </div>`,
   tape: tape('404  not found  '),
-  teletype: (() => {
-    const rows = ['1234567890', 'QWERTYUIOP', "ASDFGHJKL'", 'ZXCVBNM,.-'];
-    const key = (c, x, y) => `<g class="key" data-key="${c}" role="button" tabindex="-1" aria-label="${c}"><circle cx="${x}" cy="${y}" r="16"/><text x="${x}" y="${y + 6}">${c}</text></g>`;
-    return `<div class="teletype"><svg viewBox="0 0 900 560" role="group" aria-label="A teletype with a keyboard">
-      <path class="paper-sheet" d="M250 210V14L262 6 274 14 286 6 298 14 310 6 322 14 334 6 346 14 358 6 370 14 382 6 394 14 406 6 418 14 430 6 442 14 454 6 466 14 478 6 490 14 502 6 514 14 526 6 538 14 550 6 562 14 574 6 586 14 598 6 610 14 622 6 634 14 650 6V210Z"/>
-      <path class="pen" d="M264 30V210M636 30V210" stroke-dasharray="1 13"/>
-      <path class="pen body" d="M150 214H750L782 300 846 498Q850 520 828 520H72Q50 520 54 498L118 300Z"/>
-      <path class="pen" d="M118 300H782M196 214V196H704V214M212 196V206M688 196V206M172 232H728L748 286H152ZM100 520V542H176V520M724 520V542H800V520"/>
-      <path class="pen thin" d="M190 246H710M184 259H716M178 272H722"/>
-      <g class="knob"><circle class="pen" cx="118" cy="214" r="22"/><path class="pen" d="M118 192V236M96 214H140"/></g>
-      <g class="knob"><circle class="pen" cx="782" cy="214" r="22"/><path class="pen" d="M782 192V236M760 214H804"/></g>
-      <path class="pen carriage" d="M-14 190H14V206H-14ZM0 190V180"/>
-      ${rows.map((row, r) => [...row].map((c, i) => key(c === "'" ? '’' : c, 232 + i * 46 + r * 13 - 12, 336 + r * 42)).join('')).join('\n      ')}
-      <g class="key" data-key=" " role="button" tabindex="-1" aria-label="Space"><rect x="300" y="486" width="300" height="24" rx="12"/></g>
-    </svg><div class="typed" aria-hidden="true"></div><input type="text" aria-label="Type on the teletype" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
-  })(),
   names: 'Claude Code, Codex, Gemini CLI, opencode, GitHub Copilot, Cursor, Antigravity, Amp, Auggie, Droid, Kimi, Kiro, Qwen Code'.split(', ').map((n) => `<li>${n}</li>`).join(''),
   'speed-notes': render(parts.Speed.join('\n'), 'compare.html'),
   'memory-notes': render(parts['Memory with a page and a PDF open'].join('\n'), 'compare.html'),
@@ -273,7 +263,7 @@ for (const file of readdirSync('pages')) {
   const source = read(`pages/${file}`, 'utf8'), [first, title, about] = source.match(/^<!-- (.+?) \| (.+?) -->\r?\n/);
   const body = source.slice(first.length).replace(/\{\{(.+?)\}\}/g, (_, key) => fill[key] ?? assert.fail(`${file}: no {{${key}}}`));
   write(file, frame({ file, title, about, body: keyed(body) }));
-  if (!['404.html', 'index.html'].includes(file)) index.push({ t: title.split(',')[0], s: about, u: file, k: 'Website' });
+  if (!['404.html', 'index.html'].includes(file)) index.push({ t: title.split(',')[0], s: named(about), u: file, k: 'Website' });
 }
 write('search.js', `window.SEARCH = ${JSON.stringify(index)};\n`);
 
