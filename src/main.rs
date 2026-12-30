@@ -1,8 +1,13 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[macro_use]
+mod log;
+
+mod access;
 mod agents;
 mod app;
 mod backdrop;
+mod bidi;
 mod blocks;
 mod boxdraw;
 mod command;
@@ -96,8 +101,20 @@ pub enum UserEvent {
     Remote(remote::Ask),
     /// Something about the sessions without a window, and where the answer goes.
     Sessions(String, std::sync::mpsc::SyncSender<Result<String, String>>),
+    /// A slow folder was read, so there may be more to suggest.
+    FolderRead,
+    /// From a screen reader.
+    Access(accesskit_winit::Event),
+    /// The key for the drop-down window, from anywhere.
+    DropDown,
     #[cfg(windows)]
     Guest(handoff::Guest),
+}
+
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Access(event)
+    }
 }
 
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -113,6 +130,8 @@ const HELP: &str = "ffs, a fast, animated terminal
 
   ffs            open a window
   ffs <folder>   open a window in that folder
+  ffs drop-down  show or hide a window at the top of the screen, for a
+                 key of your desktop. ffs drop-down-key has one of its own
   ffs quit       close every window and stop ffs
 
   ffs show <file or address>   look at it next to the shell: Markdown, PDF,
@@ -155,6 +174,7 @@ const HELP: &str = "ffs, a fast, animated terminal
 
   ffs update                 install the newest ffs
   ffs why-slow               what makes your shell start slowly
+  ffs log                    what went wrong, for a bug report
 
   ffs --version
   ffs --help";
@@ -184,6 +204,7 @@ fn main() -> ExitCode {
                 Err(e) => say(&e, false),
             };
         }
+        ["drop-down"] => return open(None, Some(resident::Request::DropDown)),
         ["mcp"] => {
             agents::serve();
             return ExitCode::SUCCESS;
@@ -212,6 +233,7 @@ fn main() -> ExitCode {
         ["--version" | "-V"] => return say(concat!("ffs ", env!("CARGO_PKG_VERSION")), true),
         ["update"] => return say_result(update()),
         ["sessions" | "detach" | "attach" | "end", ..] => return say_result(sessions(&args)),
+        ["log"] => return say_result(log::show()),
         ["why-slow"] => return say_result(why::report()),
         ["add", from] => return say_result(packs::add(from)),
         ["remove", name] => return say_result(packs::remove(name)),
@@ -233,7 +255,11 @@ fn main() -> ExitCode {
 fn sessions(args: &[&str]) -> Result<String, String> {
     platform::let_others_take_focus();
     let own = std::env::var("FFS_SESSION").unwrap_or("0".into());
-    let words = format!("{} {own} {}", args[0], args[1..].join(" "));
+    let words = match args {
+        // For test/smoke.sh.
+        ["sessions", "poke", rest @ ..] => format!("poke {own} {}", rest.join(" ")),
+        _ => format!("{} {own} {}", args[0], args[1..].join(" ")),
+    };
     match resident::ask(&resident::Request::Sessions(words)) {
         Some(answer) => match answer.split_once('\n') {
             Some(("yes", text)) => Ok(text.into()),
@@ -267,6 +293,7 @@ fn open(dir: Option<PathBuf>, request: Option<resident::Request>) -> ExitCode {
         trace("handed to the running ffs");
         return ExitCode::SUCCESS;
     }
+    log::catch_crashes();
     font::warm_up();
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(event_loop) => event_loop,
@@ -296,7 +323,7 @@ fn open(dir: Option<PathBuf>, request: Option<resident::Request>) -> ExitCode {
         },
     );
     if let Err(e) = &resident {
-        eprintln!("ffs: later windows will open on their own: {e}");
+        log!("later windows will open on their own: {e}");
     }
     #[cfg(windows)]
     {

@@ -39,7 +39,7 @@ pub fn show(proxy: winit::event_loop::EventLoopProxy<crate::UserEvent>) -> Optio
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()
-        .inspect_err(|e| eprintln!("ffs: no icon next to the clock: {e}"))
+        .inspect_err(|e| log!("no icon next to the clock: {e}"))
         .ok()
 }
 

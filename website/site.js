@@ -8,14 +8,12 @@ const make = (tag, more = {}, ...children) => {
   return el;
 };
 
-// Headings relax and measures grow when they are first seen.
+// The race is run once, when it is first seen.
 document.documentElement.classList.add('js');
 const first = new IntersectionObserver((all) => all.forEach(({ target, isIntersecting }) => {
-  if (!isIntersecting) return;
-  target.classList.add(target.matches('.chart') ? 'seen' : 'loose');
-  first.unobserve(target);
-}), { threshold: 0.2 });
-$$('main h1, main h2, .chart').forEach((el) => first.observe(el));
+  if (isIntersecting) first.unobserve(target), target.classList.add('seen');
+}), { threshold: 0.15 });
+$$('.chart').forEach((el) => first.observe(el));
 
 // The header, on narrow screens
 const top_ = $('.top'), burger = $('.burger');

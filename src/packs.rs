@@ -101,7 +101,7 @@ pub fn load() {
         }
         match parse(&texts) {
             Ok(pack) => packs.push(pack),
-            Err(e) => eprintln!("ffs: the pack in {} is broken: {e}", dir.display()),
+            Err(e) => log!("the pack in {} is broken: {e}", dir.display()),
         }
     }
     packs.sort_by(|a, b| a.name.cmp(&b.name));

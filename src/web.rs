@@ -107,6 +107,9 @@ document.adoptedStyleSheets=[s,...document.adoptedStyleSheets]}}catch{{}}"
 
         pub fn show(&self, on: bool) {
             let _ = self.0.set_visible(on);
+            if !on {
+                self.release();
+            }
         }
 
         /// The terminal gets the keys again.
@@ -128,6 +131,13 @@ document.adoptedStyleSheets=[s,...document.adoptedStyleSheets]}}catch{{}}"
 
         pub fn url(&self) -> Option<String> {
             self.0.url().ok().filter(|url| url.starts_with("http"))
+        }
+    }
+
+    /// A page that is closed would take the keyboard with it.
+    impl Drop for Web {
+        fn drop(&mut self) {
+            self.release();
         }
     }
 

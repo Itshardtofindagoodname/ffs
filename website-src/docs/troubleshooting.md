@@ -3,6 +3,15 @@
 The files are not signed yet. On Windows choose "More info", then "Run anyway". On macOS, allow ffs under System Settings,
 Privacy & Security. The [install command](#install) checks the download against the checksums of the release.
 
+## ffs stopped, or something went wrong
+
+```sh
+ffs log
+```
+
+shows the last errors and where their files are. Attach them to an issue. They can name folders of yours, so have a look
+at them first.
+
 ## A new tab is slow
 
 It is usually the shell profile. This shows which of its lines cost the time:

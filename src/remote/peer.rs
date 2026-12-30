@@ -222,7 +222,7 @@ pub fn forward(folder: &Path, computer: &Computer, port: u16) -> Result<String, 
         let (folder, computer) = (folder.to_owned(), computer.clone());
         std::thread::spawn(move || {
             if let Err(e) = tunnel(&folder, &computer, port, &socket) {
-                eprintln!("{e}");
+                log!("{e}");
             }
             let _ = socket.shutdown(std::net::Shutdown::Both);
         });

@@ -52,7 +52,7 @@ use Kind::*;
 const CURSOR_ANIMATIONS: [&str; 10] =
     ["off", "ripple", "echo", "sparkle", "fire", "bubbles", "orbit", "lightning", "petals", "confetti"];
 
-static SETTINGS: [Setting; 50] = [
+static SETTINGS: [Setting; 53] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -97,6 +97,14 @@ static SETTINGS: [Setting; 50] = [
     setting("background", &["background"], "Keep running for a fast next start", Switch),
     setting("keep-sessions", &["keep_sessions"], "Keep shells when a window closes", Switch),
     setting("tmux-keys", &["tmux_keys"], "Keys of tmux", Switch),
+    setting("paste-warning", &["paste_warning"], "Ask before a paste that runs by itself", Switch),
+    setting(
+        "drop-down-key",
+        &["drop_down_key"],
+        "Key for a drop-down window",
+        Choice(&["off", "Ctrl+`", "Alt+`", "Alt+Space", "F12"]),
+    ),
+    setting("drop-down-height", &["drop_down_height"], "Height of the drop-down window", Number(10.0, 100.0, 5.0, "%")),
     setting("prewarm", &["prewarm"], "Keep a shell ready for the next tab", Switch),
     setting("notifications", &["notifications"], "Notifications", Switch),
     setting("updates", &["updates"], "Look for new versions", Switch),
@@ -172,6 +180,8 @@ impl Setting {
             Kind::Font | Picture | Folder => value.into(),
             Kind::Theme if Theme::find(value).is_some() => value.into(),
             _ if choices.iter().any(|c| c == value) => value.into(),
+            // Others work too, these are only the usual ones.
+            _ if self.name == "drop-down-key" && command::normalize(value).is_some() => value.into(),
             _ => return Err(format!("{} cannot be \"{value}\". Choose one of: {}", self.name, choices.join(", "))),
         };
         if self.name == "tabs" && Config::parse(text).is_ok_and(|c| !c.tabs.sidebar) {
@@ -712,7 +722,8 @@ impl Panel {
                 section("Updates", updates)
                     .chain(section("Start", named(&["background", "prewarm"])))
                     .chain(section("Sessions", named(&["keep-sessions", "tmux-keys"])))
-                    .chain(section("Terminal", named(&["notifications", "scrollback", "recording"])))
+                    .chain(section("Drop-down window", named(&["drop-down-key", "drop-down-height"])))
+                    .chain(section("Terminal", named(&["paste-warning", "notifications", "scrollback", "recording"])))
                     .chain([Row::Head("Packs"), Row::Note("Drop a pack (.zip) here to add its themes and effects.")])
                     .collect()
             }
@@ -1686,6 +1697,8 @@ fn hint(name: &str) -> &'static str {
         "background" => "Windows open at once, even after you closed the last one",
         "keep-sessions" => "They go on in the background, ffs attach brings them back",
         "tmux-keys" => "Ctrl+B, then d detaches, s lists sessions, % and \" split",
+        "paste-warning" => "Some shells run every line at once, like cmd",
+        "drop-down-key" => "Shows it from any program, and hides it again. ffs has to be running",
         "prewarm" => "New tabs do not have to wait for their prompt",
         "notifications" => "When a long command ends or a program needs you",
         _ => "",

@@ -56,7 +56,7 @@ pub fn notify(title: &str, text: &str) {
     }
     std::thread::spawn(move || {
         if let Err(e) = message.show() {
-            eprintln!("ffs: could not show a notification: {e}");
+            log!("could not show a notification: {e}");
         }
     });
 }
@@ -227,7 +227,7 @@ pub fn open(target: &crate::links::Target) {
             Command::new("xdg-open").arg(what).status().map(drop)
         };
         if let Err(e) = done {
-            eprintln!("ffs: could not open it: {e}");
+            log!("could not open it: {e}");
         }
     });
 }
@@ -356,7 +356,7 @@ impl Awake {
         }
         let none = std::process::Stdio::null;
         let helper = command.stdin(none()).stdout(none()).stderr(none()).spawn();
-        Self { helper: helper.inspect_err(|e| eprintln!("ffs: the computer may fall asleep: {e}")).ok() }
+        Self { helper: helper.inspect_err(|e| log!("the computer may fall asleep: {e}")).ok() }
     }
 }
 

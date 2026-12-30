@@ -20,10 +20,11 @@ const DOCS = [
   ]],
   ['Use it', [
     ['commands', 'Commands', 'Every ffs command, for any shell.', ['Commands']],
-    ['keys', 'Keys', 'The default shortcuts, and how to change them.', ['Keys']],
+    ['keys', 'Keys', 'The default shortcuts, how to change them, and which keys programs get.', ['Keys', 'Keys for programs', 'Pasting']],
     ['blocks', 'Command blocks', 'Run times, exit codes, folding, and the input box.', ['Command blocks']],
     ['suggestions', 'Suggestions and search', 'Bring back what you ran, and find what it printed.', ['Suggestions and the dropdown of recent commands', 'Search']],
     ['sessions', 'Sessions', 'Detach a tab, close the window, and bring it back later.', ['Sessions that go on without a window']],
+    ['readers', 'Screen readers, right to left', 'What screen readers get, and how Hebrew and Arabic are shown.', ['Screen readers and right-to-left text']],
     ['pictures', 'Pictures from programs', 'Sixel, the kitty protocol and iTerm2 pictures in the output.', ['Pictures from programs']],
     ['panes', 'Panes, tabs and pins', 'Split, drag, group, and keep folders above the tabs.', ['Panes and tabs']],
     ['git', 'Git', 'Commit, push, branches and pull requests from the branch menu.', ['Git']],
@@ -125,6 +126,14 @@ const TABS = [...FEATURES, ['docs/index', 'Docs'], ['compare', 'Compare'], ['dow
 const MARK = '<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15"/><path d="M16 12H24V28H16ZM12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/></svg>';
 const LENS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9ZM10.300 10.300 14 14"/></svg>';
 
+// Punched tape with eight holes a letter, in ASCII. The small holes move it.
+const tape = (words) => {
+  const holes = [...words].flatMap((c, x) => [...Array(8).keys()].filter((bit) => (c.charCodeAt(0) >> bit) & 1).map((bit) => `M${x * 12 + 6} ${(bit < 3 ? bit : bit + 1) * 12 + 8}h0`)).join('');
+  const feed = [...words].map((_, x) => `M${x * 12 + 6} 44h0`).join(''), wide = words.length * 12;
+  const strip = `<svg viewBox="0 0 ${wide} 112" width="${wide}" height="112"><path d="${holes}"/><path class="feed" d="${feed}"/></svg>`;
+  return `<div class="tape" aria-hidden="true"><div>${strip.repeat(Math.ceil(2600 / wide))}</div></div>`;
+};
+
 function frame({ file, title, about, body, kind = '' }) {
   const up = file.includes('/') ? '../' : file === '404.html' ? '/' : '';
   return `<!doctype html>
@@ -134,7 +143,7 @@ function frame({ file, title, about, body, kind = '' }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(about)}">
-<meta name="theme-color" content="#121a24">
+<meta name="theme-color" content="#eff5ec">
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(about)}">
 <meta property="og:type" content="website">
@@ -142,7 +151,7 @@ function frame({ file, title, about, body, kind = '' }) {
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="${up}favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="${up}apple-touch-icon.png">
-<link rel="preload" href="${up}fonts/Recursive.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="${up}fonts/Handjet.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${up}style.css">
 <script src="${up}fx.js" defer></script>
 <script src="${up}site.js" data-root="${up}" defer></script>${/data-demo/.test(body) ? `\n<script src="${up}themes.js" defer></script>\n<script src="${up}demo.js" defer></script>` : ''}
@@ -162,8 +171,9 @@ function frame({ file, title, about, body, kind = '' }) {
 ${body}
 </main>
 <footer class="foot">
+  ${tape("for fun's sake.  ffs, a terminal.  ")}
   <div class="foot-in">
-    <div class="foot-brand">${MARK}<p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br>Made by <a href="https://devtag.fun">Debarjun Thakur</a>.</p></div>
+    <div class="foot-brand">${MARK}<p>A terminal, for fun's sake.<br>Free software under the GPL-3.0.<br><a href="${REPO}">Star it on GitHub</a></p></div>
     <nav aria-label="Features"><h2>Features</h2>${FEATURES.map(([id, label]) => `<a href="${up}${id}.html">${label}</a>`).join('')}</nav>
     <nav aria-label="Docs"><h2>Docs</h2><a href="${up}docs/first-steps.html">First steps</a><a href="${up}docs/keys.html">Keys</a><a href="${up}docs/commands.html">Commands</a><a href="${up}docs/settings.html">Settings</a><a href="${up}docs/troubleshooting.html">Troubleshooting</a></nav>
     <nav aria-label="Project"><h2>Project</h2><a href="${up}download.html">Download</a><a href="${up}compare.html">Compare</a><a href="${REPO}">Source code</a><a href="${REPO}/releases">Release notes</a><a href="${REPO}/issues">Report a problem</a></nav>
@@ -218,23 +228,39 @@ const table = (part) => parts[part].filter((l) => l.startsWith('|')).slice(2).ma
 const fill = {
   shell: read('shell.html', 'utf8'),
   version,
-  // Dimension lines, as long as the time they stand for.
+  // A dot is 5 ms, and the race is run at an eighth of the real speed.
   timing: (() => {
     const rows = table('Speed').map(([name, start, window, shell]) => ({ name, start, window, shell })).sort((a, b) => a.shell - b.shell);
-    const most = Math.max(...rows.flatMap((r) => [r.window, r.shell]));
-    return `<ol class="chart">${rows.map((r) => `<li${r.name.startsWith('ffs') ? ' class="own"' : ''}><b>${r.name}<small>${r.start}</small></b>${[['shell', r.shell], ['window', r.window]].map(([k, ms]) => `<span class="dim ${k}" style="--to:${(ms / most * 100).toFixed(1)}%"><i></i><em>${ms} ms ${k}</em></span>`).join('')}</li>`).join('')}</ol>`;
+    const most = Math.ceil(Math.max(...rows.flatMap((r) => [r.window, r.shell])) / 5);
+    return `<ol class="chart" style="--most:${most}">${rows.map((r) => `<li${r.name.startsWith('ffs') ? ' class="own"' : ''}><b>${r.name}<small>${r.start}</small></b>${[['shell', r.shell], ['window', r.window]].map(([k, ms]) => `<span class="run" style="--n:${Math.round(ms / 5)};--ms:${ms}"><i></i><em>${ms} ms ${k}</em></span>`).join('')}</li>`).join('')}</ol>\n  <p class="legend">One dot is 5 ms</p>`;
   })(),
   memory: (() => {
-    const rows = table('Memory with a page and a PDF open'), most = Math.max(...rows.flatMap((r) => r.slice(1, 3)));
-    const bar = (mb, who, own) => `<span class="dim${own ? ' own' : ''}" style="--to:${(mb / most * 100).toFixed(1)}%"><i></i><em>${mb} MB ${who}</em></span>`;
-    return `<ol class="chart memory">${rows.map(([what, ffs, apart]) => `<li><b>${what === 'and a PDF' ? 'With a PDF as well' : 'With a web page'}</b>${bar(ffs, 'in ffs', true)}${bar(apart, 'in Windows Terminal and Edge')}</li>`).join('')}</ol>`;
+    const wide = 32, dots = (mb, own) => { const n = Math.round(mb / 4), high = Math.ceil(n / wide); return `<svg class="${own ? 'own' : ''}" viewBox="0 0 ${wide * 10} ${high * 10}" aria-hidden="true"><path d="${Array.from({ length: n }, (_, i) => `M${(i % wide) * 10 + 5} ${Math.floor(i / wide) * 10 + 5}h0`).join('')}"/></svg>`; };
+    return `<ul class="grids">${table('Memory with a page and a PDF open').map(([what, ffs, apart]) => `<li><b>${what === 'and a PDF' ? 'With a PDF as well' : 'With a web page'}</b><span>${ffs} MB in ffs</span>${dots(ffs, true)}<span>${apart} MB in Windows Terminal and Edge</span>${dots(apart)}</li>`).join('')}</ul>\n    <p class="legend">One dot is 4 MB</p>`;
   })(),
-  // One line is the program, the other is there while a window shows it.
+  // The tape is the program, a window is there while somebody looks.
   sessions: `<div class="life" role="img" aria-label="A build starts in a window. After ffs detach build the window closes and the build goes on. ffs attach build shows it again.">
     <p style="--from:0;--to:34">&gt; cargo build --release<br>Compiling 41 of 318</p><p style="--from:70;--to:100">&gt; cargo build --release<br>Compiling 318 of 318<br><b>Finished in 2m 37s</b></p>
-    <p class="run" style="--from:0;--to:100"><b>cargo build</b></p>
+    ${tape('cargo build --release  ')}
     <code style="--at:34">ffs detach build</code><code style="--at:70">ffs attach build</code>
   </div>`,
+  tape: tape('404  not found  '),
+  teletype: (() => {
+    const rows = ['1234567890', 'QWERTYUIOP', "ASDFGHJKL'", 'ZXCVBNM,.-'];
+    const key = (c, x, y) => `<g class="key" data-key="${c}" role="button" tabindex="-1" aria-label="${c}"><circle cx="${x}" cy="${y}" r="16"/><text x="${x}" y="${y + 6}">${c}</text></g>`;
+    return `<div class="teletype"><svg viewBox="0 0 900 560" role="group" aria-label="A teletype with a keyboard">
+      <path class="paper-sheet" d="M250 210V14L262 6 274 14 286 6 298 14 310 6 322 14 334 6 346 14 358 6 370 14 382 6 394 14 406 6 418 14 430 6 442 14 454 6 466 14 478 6 490 14 502 6 514 14 526 6 538 14 550 6 562 14 574 6 586 14 598 6 610 14 622 6 634 14 650 6V210Z"/>
+      <path class="pen" d="M264 30V210M636 30V210" stroke-dasharray="1 13"/>
+      <path class="pen body" d="M150 214H750L782 300 846 498Q850 520 828 520H72Q50 520 54 498L118 300Z"/>
+      <path class="pen" d="M118 300H782M196 214V196H704V214M212 196V206M688 196V206M172 232H728L748 286H152ZM100 520V542H176V520M724 520V542H800V520"/>
+      <path class="pen thin" d="M190 246H710M184 259H716M178 272H722"/>
+      <g class="knob"><circle class="pen" cx="118" cy="214" r="22"/><path class="pen" d="M118 192V236M96 214H140"/></g>
+      <g class="knob"><circle class="pen" cx="782" cy="214" r="22"/><path class="pen" d="M782 192V236M760 214H804"/></g>
+      <path class="pen carriage" d="M-14 190H14V206H-14ZM0 190V180"/>
+      ${rows.map((row, r) => [...row].map((c, i) => key(c === "'" ? '’' : c, 232 + i * 46 + r * 13 - 12, 336 + r * 42)).join('')).join('\n      ')}
+      <g class="key" data-key=" " role="button" tabindex="-1" aria-label="Space"><rect x="300" y="486" width="300" height="24" rx="12"/></g>
+    </svg><div class="typed" aria-hidden="true"></div><input type="text" aria-label="Type on the teletype" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
+  })(),
   names: 'Claude Code, Codex, Gemini CLI, opencode, GitHub Copilot, Cursor, Antigravity, Amp, Auggie, Droid, Kimi, Kiro, Qwen Code'.split(', ').map((n) => `<li>${n}</li>`).join(''),
   'speed-notes': render(parts.Speed.join('\n'), 'compare.html'),
   'memory-notes': render(parts['Memory with a page and a PDF open'].join('\n'), 'compare.html'),

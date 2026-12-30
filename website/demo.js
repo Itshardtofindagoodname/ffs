@@ -3,7 +3,9 @@ const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 const mix = (a, b, amount) => `rgb(${hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * amount)).join(' ')})`;
 const bright = (c) => { const [r, g, b] = hex(c).map((v) => (v / 255) ** 2.2); return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05; };
 const isLight = (t) => bright(t.bg) / 0.05 > 1.05 / bright(t.bg);
-const theme = (name) => THEMES.find((t) => t.name === name);
+// The first look of the terminal, in the ink of the page. Not a theme of ffs, any other is.
+const INK = { name: 'ink', bg: '#f8fbf6', fg: '#00573a', dim: '#4c8a70', accent: '#00573a', selection: '#cfe3d6', ansi: Array(16).fill('#00573a') };
+const theme = (name) => (name === 'ink' ? INK : THEMES.find((t) => t.name === name));
 // The shades around the panes, like Theme::ui in src/theme.rs.
 function paint(el, t) {
   const up = (n) => mix(t.bg, t.fg, n), light = isLight(t), black = hex(t.bg).every((v) => v < 26);
@@ -228,11 +230,11 @@ for (const wall of $$('.wall')) {
     box.onpointerenter = play;
     return play;
   });
-  let timer = 0, n = 0;
-  if (!still) new IntersectionObserver(([seen]) => {
-    clearInterval(timer);
-    if (seen.isIntersecting) timer = setInterval(() => words[(n += 7) % words.length](), 700);
-  }, { threshold: 0.2 }).observe(wall);
+  // Each arrives once. After that they wait for the mouse.
+  const once = new IntersectionObserver(([seen]) => {
+    if (seen.isIntersecting) once.disconnect(), words.forEach((play, i) => setTimeout(play, i * 60));
+  }, { threshold: 0.3 });
+  if (!still) once.observe(wall);
 }
 
 // One letter, as the drawings it is made of.
@@ -253,16 +255,56 @@ function strip(row, style, char, count, leaves = false) {
   }
 }
 
-// The face in the colors of all themes.
+// The face in all themes, in one ink. The one that is pointed at has its own colors.
 const coats = $('.coats');
 if (coats) {
   const name = $('.coat-name');
-  coats.append(...THEMES.map((t) => {
+  const shade = (c) => mix('#00573a', '#f8fbf6', Math.min(1, bright(c) ** 0.5));
+  const all = THEMES.map((t) => {
     const a = make('a', { href: `themes.html#${t.name}`, ariaLabel: `Theme ${t.name}` });
-    a.innerHTML = `<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="1" y="1" width="62" height="62" rx="15" fill="${t.bg}" stroke="#fff" stroke-opacity=".18" stroke-width="1"/><path d="M16 12H24V28H16Z" fill="${t.ansi[4]}"/><path class="wink" d="M40 20H52V28H40Z" fill="${t.ansi[5]}"/><path class="wide" d="M40 12H48V28H40Z" fill="${t.ansi[5]}"/><path d="M12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z" fill="${t.accent}"/></svg>`;
+    [t.bg, t.ansi[4], t.ansi[5], t.accent].forEach((c, i) => (a.style.setProperty(`--c${i}`, c), a.style.setProperty(`--m${i}`, shade(c))));
+    a.innerHTML = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="1" y="1" width="62" height="62" rx="15"/><path class="eye" d="M16 12H24V28H16Z"/><path class="wink" d="M40 20H52V28H40Z"/><path class="wide" d="M40 12H48V28H40Z"/><path class="smile" d="M12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z"/></svg>';
     a.onpointerenter = a.onfocus = () => (name.textContent = `ffs theme ${t.name}`);
     return a;
-  }));
+  });
+  coats.append(...all);
+}
+
+// The teletype. What is typed, on its keys or on real ones, is printed on its paper.
+const tty = $('.teletype');
+if (tty) {
+  const field = $('input', tty), box = $('.typed', tty), carriage = $('.carriage', tty), WIDE = 24;
+  const keys = new Map($$('.key', tty).map((k) => [k.dataset.key, k]));
+  let row = make('p');
+  box.append(row);
+  const place = () => (carriage.style.translate = `${272 + (row.textContent.length / WIDE) * 352}px 0`);
+  const type = (c) => {
+    c = c === "'" ? '’' : c.toUpperCase();
+    const key = keys.get(c);
+    if (c !== '\n' && !key) return;
+    key?.animate([{ transform: 'translateY(5px)' }, { transform: 'none' }], 220);
+    key?.classList.add('down');
+    setTimeout(() => key?.classList.remove('down'), 220);
+    if (c !== '\n') row.append(make('span', { textContent: c }));
+    if (c === '\n' || row.textContent.length >= WIDE) box.append(row = make('p'));
+    while (box.children.length > 5) box.firstElementChild.remove();
+    place();
+  };
+  place();
+  let mine = false;
+  const own = () => { if (!mine) mine = true, box.replaceChildren(row = make('p')), place(); };
+  field.oninput = () => { own(); [...field.value].forEach(type); field.value = ''; };
+  field.onkeydown = (e) => { if (e.key === 'Enter') own(), type('\n'); };
+  tty.onclick = (e) => { const key = e.target.closest('.key'); if (key) own(), type(key.dataset.key === '’' ? "'" : key.dataset.key); field.focus({ preventScroll: true }); };
+  const demo = async () => {
+    for (const c of "hello.\nfor fun's sake") {
+      if (mine) return;
+      type(c);
+      await new Promise((done) => setTimeout(done, still ? 0 : 130));
+    }
+  };
+  const seen = new IntersectionObserver(([s]) => { if (s.isIntersecting) seen.disconnect(), setTimeout(demo, still ? 0 : 1500); }, { threshold: 0.4 });
+  seen.observe(tty);
 }
 
 // The effects, one moment at a time.

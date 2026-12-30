@@ -61,8 +61,11 @@ What it does differently:
   brings it back, as in tmux. See [Sessions](#sessions-that-go-on-without-a-window).
 - **Pictures and ligatures.** Programs can draw pictures with sixel, kitty or iTerm2, also on Windows, and `->` or `!=`
   become one sign in fonts that have it.
-- **It starts fast.** On the computer it was built on, a cold start shows a window in about 250 ms and a new window
-  from the background in about 56 ms. See [the comparison](#7-comparison-with-other-terminals).
+- **For every keyboard, language and reader.** Programs get every key with the kitty keyboard protocol, Hebrew and Arabic
+  run from right to left, and screen readers read the output. See [Keys for programs](#keys-for-programs) and
+  [Screen readers](#screen-readers-and-right-to-left-text).
+- **It starts fast.** On the computer it was built on, a cold start shows a window in about 275 ms and a new window
+  from the background in about 55 ms. See [the comparison](#7-comparison-with-other-terminals).
 
 Why you might like it: you want a terminal that feels alive without plugins or a JavaScript runtime, you work with AI
 agents and want their documents and pages where the conversation is, or you record terminals for docs and talks.
@@ -139,7 +142,7 @@ Tests and checks, the same as in CI:
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-test/smoke.sh target/release/ffs     # opens a real window, waits for a prompt, changes a setting, quits
+test/smoke.sh target/release/ffs     # opens a real window, drags, splits and detaches tabs, changes a setting, quits
 ```
 
 The Android app is in `android/` and needs JDK 17 and the Android SDK. Its web pages are in `assets/remote`, inside
@@ -194,6 +197,7 @@ readme, and depends on libxkbcommon, libxcursor, libxi and Vulkan or OpenGL. The
 | `fonts/`, `packs/` | next to `ffs.toml` | fonts you added, packs you installed |
 | `claude/` | next to `ffs.toml` | the add-on for Claude Code, once you connect it, see [AI agents](#ai-agents) |
 | `history.txt` | `%LOCALAPPDATA%\ffs`, `~/.local/share/ffs`, `~/Library/Application Support/ffs` | the commands you ran, for suggestions |
+| `ffs.log`, `ffs.old.log`, `crash.txt` | the same folder | what went wrong, up to 1 MB. `ffs log` shows it. Nothing is sent anywhere |
 | `shell/` | the same folder | the scripts that mark prompts and commands, see [Command blocks](#command-blocks) |
 | `web/` | the same folder | the cache and cookies of web previews, Windows only |
 
@@ -210,6 +214,7 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 |---|---|
 | `ffs` | open a window |
 | `ffs <folder>` | open a window in that folder |
+| `ffs drop-down` | a window at the top of the screen, or hide it, see [Drop-down window](#a-drop-down-window) |
 | `ffs quit` | close everything, also the part in the background |
 | `ffs show <file or address>` | look at it next to the shell. `--tab` for a tab of its own, `--close` to close it |
 | `ffs detach`, `ffs detach <name>` | this tab goes on without a window, see [Sessions](#sessions-that-go-on-without-a-window) |
@@ -241,6 +246,7 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs remote port <computer> <port>` | open its `localhost` port here |
 | `ffs remote leave <computer>` | forget that computer |
 | `ffs update` | install the newest ffs |
+| `ffs log` | what went wrong lately, and where the files for a bug report are |
 | `ffs why-slow` | find the slow lines in your shell profile |
 
 ### Keys
@@ -264,6 +270,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+I | pin this tab or the agent in it, or unpin it |
 | Ctrl+Shift+W | close the pane, preview or tab |
 | Ctrl+Shift+D, Ctrl+Shift+S | split to the right, split down |
+| Ctrl+Shift+X | type in all panes of this tab, or only one |
 | Ctrl+Shift+J, Ctrl+Shift+Z | next pane, show only this pane (and all again) |
 | Ctrl+Shift+H, Ctrl+Shift+U | detach this tab, attach a detached session |
 | Ctrl+Shift+F | search the output |
@@ -285,6 +292,18 @@ Shift selects text in programs that use the mouse, and Shift+right click opens t
 the shell; to give it back, for example to fzf, write `new-default-tab = "Ctrl+Alt+T"` under `[keys]`. The same goes for
 Alt+T, which Claude Code uses to turn thinking on and off: `new-tab = "Ctrl+Shift+T"`. Any of these can be changed under `[keys]` in `ffs.toml`, by the
 names of the command palette: `new-tab = "Ctrl+Alt+N"`, `record = "F9"`.
+
+### Keys for programs
+
+ffs speaks the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/). A program that asks for it can
+tell Shift+Enter from Enter, Ctrl+I from Tab and Esc from the start of another key, and hears when a key is let go.
+Neovim, Helix and fish 4 ask by themselves. Programs that do not ask get the keys as before.
+
+### Pasting
+
+Shells that know bracketed paste, like PowerShell 7, bash, zsh and fish, get pasted text as one piece and wait for Enter.
+Others, like the Command Prompt, run each line as it arrives. There ffs asks first and shows the first line.
+`ffs paste-warning off` stops the question.
 
 ## 5. Features, and how they work
 
@@ -381,7 +400,8 @@ question for a password: if a remote needs one, sign in to it once in the shell.
 While you type, ffs completes the command in grey from what you ran before; Right or End takes it. Ctrl+Space opens a
 dropdown of recent commands that contain what you typed, and of files once you type a path. Up and Down choose,
 Enter puts it in the box, Esc closes it. Commands that start with what you typed come first, then those that contain
-it, and those you ran in this folder come before those from elsewhere.
+it, and those you ran in this folder come before those from elsewhere. A slow folder, for example on a network drive,
+does not hold up your typing: its files are added to the list when they are there.
 
 **How it works.** The history is `history.txt` in the data folder, with the folder of each command, plus the
 histories of PowerShell, bash, zsh and fish, which ffs reads but never writes. Commands that start with a space or
@@ -489,10 +509,20 @@ mark shows where they will go, and Esc cancels.
 | the top line of a pane | the tabs | gives it a tab of its own |
 | a tab | between other tabs | changes the order |
 
+Ctrl+Shift+X types in all panes of the tab at once, for example on three servers. Each pane says so at its top until you
+turn it off with the same keys. Pasting goes to all of them too.
+
 A tab brings all its panes with it and they stay a group. So put B below A, then drag C to the right edge: A and B
 share the left side, C has the right one.
 
 A right click on a tab opens a menu to copy it, pin it, close it or close the others.
+
+#### A drop-down window
+
+`ffs drop-down-key F12` opens a window at the top of the screen from any program, and hides it again. Ctrl+\`, Alt+\` and
+Alt+Space are in the settings, and other combinations work too. Its tabs go on while it is hidden, and
+`ffs drop-down-height 40` makes it lower. On Wayland, programs cannot take a key for themselves: there, let your desktop
+run `ffs drop-down` with the key you like.
 
 #### Pins
 
@@ -725,6 +755,19 @@ fn effect(l: Letter) -> vec4<f32> {
 | `glyph(l, p)` | coverage of the glyph at `p` |
 | `noise(p)` | random, 0 to 1 |
 
+### Screen readers and right-to-left text
+
+Screen readers get the text on the screen, the line of the cursor and the tabs, and read new output when it is complete.
+Menus, questions and suggestions are read as you move through them. So far this was only tested on Windows. If something
+is read wrong, or not at all, please open an issue.
+
+Hebrew, Arabic and other languages from right to left are shown in the right order, also in the middle of an English
+line, with Arabic letters joined. Selecting and clicking follow what you see, and what you copy keeps the order it was
+written in.
+
+**How it works.** Screen readers are reached with [AccessKit](https://accesskit.dev), and only get something while one is
+running. The order of a line follows the Unicode bidirectional algorithm, for each line on its own.
+
 ## 6. Settings
 
 ![The settings panel, with the two themes of ffs first](docs/images/settings.png)
@@ -763,6 +806,9 @@ opacity = 100            # 10 to 100
 blur = false
 background = true        # stay in the background for a fast next window
 prewarm = true           # keep a shell ready for the next tab
+paste_warning = true     # ask before a shell without bracketed paste runs what you paste
+drop_down_key = "off"    # opens a window at the top of the screen from everywhere, like "F12" or "Ctrl+`"
+drop_down_height = 50    # percent of the screen, from 10
 notifications = true
 updates = true
 agents = true            # show what AI agents change, and let them show you things
@@ -865,12 +911,12 @@ the terminals took turns.
 
 | terminal | start | window | shell |
 |---|---|---:|---:|
-| ffs 5.3.0 | from the background | **56 ms** | **120 ms** |
-| ffs 5.3.0 | cold | 251 ms | **127 ms** |
-| Windows Terminal 1.25 | already running | 191 ms | 219 ms |
-| Windows Terminal 1.25 | cold | 398 ms | 429 ms |
-| Alacritty 0.17.0 | cold | 172 ms | 285 ms |
-| WezTerm 20240203 | cold | 347 ms | 301 ms |
+| ffs 5.4.0 | from the background | **55 ms** | **113 ms** |
+| ffs 5.4.0 | cold | 275 ms | **140 ms** |
+| Windows Terminal 1.25 | already running | 194 ms | 223 ms |
+| Windows Terminal 1.25 | cold | 425 ms | 452 ms |
+| Alacritty 0.17.0 | cold | 176 ms | 278 ms |
+| WezTerm 20240203 | cold | 390 ms | 327 ms |
 
 A new ffs window from the background is there in less than a third of the time Windows Terminal takes for one, and your
 shell is ready first in every case, because ffs starts it while the window is still being made.
@@ -932,7 +978,7 @@ ffs makes a few choices on purpose. This is what they cost, and for whom it matt
 | what | why | when it matters |
 |---|---|---|
 | A window with only a shell uses about 180 MB. Windows Terminal, WezTerm and Alacritty use 70 to 85 MB | ffs keeps the next shell and the parts for effects and previews ready, that is where the quick start comes from. `ffs prewarm off` gives a part of it back | on a computer with 4 GB, or with many windows that only hold a shell |
-| Alacritty shows its first window about 80 ms sooner on a cold start | ffs prepares more before it shows one. It stays in the background, so this happens once | if you turn `background` off |
+| Alacritty shows its first window about 100 ms sooner on a cold start | ffs prepares more before it shows one. It stays in the background, so this happens once | if you turn `background` off |
 | Detached sessions end when the computer restarts | they live in ffs, on your computer | for work on a server that must survive your laptop. Run tmux there, it works in ffs like anywhere |
 | On Linux, web pages and PDFs open in your browser | there is no web view that every Linux system has | if previews of pages are why you want ffs on Linux |
 | No scripting language for the settings | a panel, one file and `ffs <setting>` do it for most people | if your setup is a program in Lua, WezTerm is made for that |

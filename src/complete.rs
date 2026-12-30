@@ -1,4 +1,7 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
@@ -10,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::blocks::{self, Blocks};
 use crate::history::History;
+use crate::session::lock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -128,7 +132,71 @@ fn last_word(typed: &str) -> &str {
     &typed[start..]
 }
 
-// TODO: move to a thread, network drives block the UI.
+/// What is in a folder: whether it is a file, and its name.
+type Names = Arc<Vec<(bool, String)>>;
+
+#[derive(Default)]
+struct Listing {
+    names: Option<Names>,
+    /// Since when, if it is being read right now.
+    reading: Option<Instant>,
+    read: Option<Instant>,
+}
+
+static LISTINGS: LazyLock<Mutex<HashMap<PathBuf, Listing>>> = LazyLock::new(Mutex::default);
+static ON_READ: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+/// Folders on this computer are read in that time, so their files are there at once.
+const PATIENCE: Duration = Duration::from_millis(30);
+/// After that a folder is read again.
+const FRESH: Duration = Duration::from_secs(2);
+/// Then a list that waits for it closes.
+const GIVE_UP: Duration = Duration::from_secs(20);
+const MOST_LISTINGS: usize = 100;
+
+/// Calls this when a slow folder was read after all.
+pub fn on_read(tell: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_READ.set(Box::new(tell));
+}
+
+/// Whether a slow folder may still bring more.
+pub fn reading() -> bool {
+    lock(&LISTINGS).values().any(|listing| listing.reading.is_some_and(|since| since.elapsed() < GIVE_UP))
+}
+
+/// Reads a folder on a thread of its own, a network drive can take minutes. None if that is not done yet.
+fn list(place: &Path) -> Option<Names> {
+    let mut all = lock(&LISTINGS);
+    if all.len() > MOST_LISTINGS {
+        all.retain(|_, listing| listing.reading.is_some());
+    }
+    let listing = all.entry(place.to_owned()).or_default();
+    if listing.reading.is_some() || listing.read.is_some_and(|at| at.elapsed() < FRESH) {
+        return listing.names.clone();
+    }
+    listing.reading = Some(Instant::now());
+    drop(all);
+    let (send, done) = mpsc::channel();
+    let folder = place.to_owned();
+    std::thread::spawn(move || {
+        let entries = std::fs::read_dir(&folder).into_iter().flatten().take(5000).flatten();
+        let name = |entry: std::fs::DirEntry| Some((!entry.path().is_dir(), entry.file_name().into_string().ok()?));
+        // A newline in a file name would run the command.
+        let names = entries.filter_map(name).filter(|(_, name)| !name.contains(char::is_control)).collect();
+        let listing = Listing { names: Some(Arc::new(names)), reading: None, read: Some(Instant::now()) };
+        lock(&LISTINGS).insert(folder, listing);
+        // Nobody waits anymore.
+        if send.send(()).is_err()
+            && let Some(tell) = ON_READ.get()
+        {
+            tell();
+        }
+    });
+    let _ = done.recv_timeout(PATIENCE);
+    // From here on the thread tells the window.
+    drop(done);
+    lock(&LISTINGS).get(place).and_then(|listing| listing.names.clone())
+}
+
 fn files(word: &str, folder: Option<&Path>, slash: char) -> Vec<Item> {
     let path = word.replace(['"', '\''], "");
     let is_slash = |c| c == '/' || (cfg!(windows) && c == '\\');
@@ -144,18 +212,10 @@ fn files(word: &str, folder: Option<&Path>, slash: char) -> Vec<Item> {
         return Vec::new();
     };
     let lower = start.to_lowercase();
-    let mut found: Vec<(bool, String)> = std::fs::read_dir(&place)
-        .into_iter()
-        .flatten()
-        .take(5000)
-        .flatten()
-        .filter_map(|entry| Some((!entry.path().is_dir(), entry.file_name().into_string().ok()?)))
-        .filter(|(_, name)| {
-            name.to_lowercase().starts_with(&lower) && (start.starts_with('.') || !name.starts_with('.'))
-        })
-        // A newline in a file name would run the command.
-        .filter(|(_, name)| !name.contains(char::is_control))
-        .collect();
+    let Some(names) = list(&place) else { return Vec::new() };
+    let fits =
+        |name: &str| name.to_lowercase().starts_with(&lower) && (start.starts_with('.') || !name.starts_with('.'));
+    let mut found: Vec<(bool, String)> = names.iter().filter(|(_, name)| fits(name)).cloned().collect();
     found.sort_by_cached_key(|(file, name)| (*file, name.to_lowercase()));
     found
         .into_iter()
@@ -229,6 +289,12 @@ mod tests {
             std::fs::write(root.join(file), "").unwrap();
         }
         let history = History::default();
+        // A busy computer may take longer than anybody would wait.
+        for folder in [root.join(""), root.join("My Docs/")] {
+            while list(&folder).is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         let find = |typed: &str| -> Vec<(String, usize, String)> {
             items(typed, Some(&root), &history, '/').into_iter().map(|i| (i.text, i.delete, i.insert)).collect()
         };

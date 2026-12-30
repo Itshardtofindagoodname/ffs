@@ -103,6 +103,8 @@ enum What {
     Request,
     /// Only a question.
     Sure(Do),
+    /// Whether to type this, which the shell runs right away.
+    Paste(String),
 }
 
 pub struct Form {
@@ -137,6 +139,7 @@ pub enum Next {
     /// Ask the server for its branches. Those there are wanted, or all.
     Refresh(bool),
     Go(Do),
+    Type(String),
 }
 
 const SHOWN: usize = 6;
@@ -333,6 +336,22 @@ impl Form {
         Self::new(repo, What::Sure(Do::Delete(name, lost)), title, about.into(), vec![button])
     }
 
+    pub fn paste(text: String) -> Self {
+        let lines = text.lines().filter(|line| !line.trim().is_empty()).count();
+        let title = if lines == 1 { "Paste and run it?".into() } else { format!("Paste and run {lines} lines?") };
+        let about = "This shell runs a line as soon as it arrives, without waiting for Enter. The first one is:";
+        let first: String = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().into();
+        let first: String = first.chars().filter(|c| !c.is_control()).take(60).collect();
+        let about = format!("{about} {first}");
+        Self::new(PathBuf::new(), What::Paste(text), title, about, vec!["Paste and run"])
+    }
+
+    /// For a screen reader.
+    pub fn said(&self) -> String {
+        let field = self.fields.get(self.focus).map_or("", |field| field.label);
+        [self.title.as_str(), &self.about, &self.wrong, field].join("\n").trim().to_owned()
+    }
+
     pub fn fail(&mut self, why: String) {
         (self.busy, self.wrong) = (false, why);
     }
@@ -344,6 +363,9 @@ impl Form {
     fn submit(&mut self, button: usize) -> Next {
         if self.busy {
             return Next::Stay;
+        }
+        if let What::Paste(text) = &self.what {
+            return Next::Type(text.clone());
         }
         let text = |i: usize| self.fields.get(i).map(|f| f.text.trim().to_owned()).unwrap_or_default();
         let files = || self.files.iter().filter(|f| f.1).map(|f| f.0.clone()).collect::<Vec<_>>();
@@ -372,6 +394,7 @@ impl Form {
             What::Rename(old) => Do::Rename(old.clone(), name()),
             What::Request => Do::Request { title: text(0), about: text(1), base: text(2) },
             What::Sure(what) => what.clone(),
+            What::Paste(_) => return Next::Stay,
         })
     }
 

@@ -431,6 +431,11 @@ impl Fonts {
             shift = ((room - advance * squeeze) / 2.0).round();
         } else if !is_main && advance > room {
             px *= room / advance;
+        } else if advance > 0.0
+            && matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
+        {
+            // Hebrew and Arabic letters have many widths and few fonts for terminals.
+            shift = ((room - advance) / 2.0).round();
         }
         let mut scaler = self.scaler.builder(font).size(px).hint(true).build();
         Render::new(&[Ink::ColorOutline(0), Ink::ColorBitmap(StrikeWith::BestFit), Ink::Outline])

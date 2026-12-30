@@ -351,7 +351,7 @@ impl Port {
         std::thread::Builder::new().name("phones".into()).spawn(serve).map_err(|e| e.to_string())?;
         let mdns = announce(identity, name, number);
         if let Err(e) = &mdns {
-            eprintln!("ffs: phones have to know the address, it could not be announced: {e}");
+            log!("phones have to know the address, it could not be announced: {e}");
         }
         Ok(Self { number, stopped, mdns: mdns.ok() })
     }

@@ -119,7 +119,7 @@ impl Session {
                     env.insert("TERM".into(), "xterm-ffs".into());
                     env.insert("TERMINFO".into(), dir.to_string_lossy().into_owned());
                 }
-                Err(e) => eprintln!("ffs: TERM stays xterm-256color, xterm-ffs could not be written: {e}"),
+                Err(e) => log!("TERM stays xterm-256color, xterm-ffs could not be written: {e}"),
             }
         }
         env.extend(launch.env);
@@ -393,6 +393,7 @@ fn term_config(config: &Config) -> TermConfig {
     TermConfig {
         scrolling_history: config.scrollback,
         default_cursor_style: config.cursor.style(),
+        kitty_keyboard: true,
         ..Default::default()
     }
 }

@@ -46,7 +46,7 @@ impl History {
         if let (Some(file), Some(name)) = (&self.file, folder.to_str().filter(|f| !f.contains(char::is_control)))
             && let Err(e) = write_private(file, &format!("{name}\t{command}\n"))
         {
-            eprintln!("ffs: could not save the history: {e}");
+            log!("could not save the history: {e}");
         }
         self.entries.push(Entry { folder: Some(folder.to_owned()), command });
     }

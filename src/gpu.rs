@@ -86,7 +86,7 @@ impl Gpu {
         .map_err(|e| format!("The GPU did not start: {e}"))?;
         device.set_device_lost_callback(move |reason, message| {
             if reason != wgpu::DeviceLostReason::Destroyed {
-                eprintln!("ffs: GPU lost: {message}");
+                log!("GPU lost: {message}");
                 on_lost();
             }
         });

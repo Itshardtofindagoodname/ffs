@@ -6,15 +6,14 @@
     <p class="actions"><a class="button" data-os href="download.html">Download ffs</a><a href="docs/first-steps.html">First steps</a></p>
   </div>
   <div class="hero-show">
-    <div class="ffs" id="shell" data-theme="ffs-dark" data-version="{{version}}" data-play="ffs typing particles|echo &quot;for fun's sake&quot;">
+    <div class="ffs" id="shell" data-theme="ink" data-version="{{version}}" data-play="ffs typing particles|echo &quot;for fun's sake&quot;">
 {{shell}}
     </div>
-    <div class="dim"><span>56 ms to a new window</span></div>
     <div class="tries" role="group" aria-label="Have the terminal type"><button type="button" data-run="ffs typing neon">ffs typing neon</button><button type="button" data-run="ffs theme tokyostorm">ffs theme tokyostorm</button><button type="button" data-run="ffs wallpaper dunes">ffs wallpaper dunes</button><button type="button" data-run="help">help</button></div>
   </div>
 </section>
 
-<section class="sheet ink">
+<section class="sheet">
   <div class="top-line"><h2>23 ways for a letter to arrive</h2><a href="effects.html">Try them</a></div>
   <div class="wall" aria-hidden="true"></div>
 </section>
@@ -24,8 +23,8 @@
   {{timing}}
 </section>
 
-<section class="sheet ink split">
-  <img src="images/beside.webp" width="1438" height="898" loading="lazy" alt="A shell in ffs with a chart and a photo in its output, and report.pdf open next to it">
+<section class="sheet split">
+  <span class="print"><img src="images/ink/beside.webp" width="1438" height="898" loading="lazy" alt="A shell in ffs with a chart and a photo in its output, and report.pdf open next to it"></span>
   <div class="say">
     <h2>The shell, the page and the PDF in one window</h2>
     {{memory}}
@@ -39,18 +38,18 @@
     <ul class="names">{{names}}</ul>
     <a href="agents.html">ffs with agents</a>
   </div>
-  <div class="film"><video src="films/agents.mp4" poster="films/agents.jpg" width="1438" height="898" muted loop playsinline preload="none" aria-label="Claude Code changes two files, each is one line in the conversation and a diff next to it, then it opens a PDF"></video></div>
+  <div class="film"><video src="films/agents-ink.mp4" poster="films/agents-ink.jpg" width="1438" height="898" muted loop playsinline preload="none" aria-label="Claude Code changes two files, each is one line in the conversation and a diff next to it, then it opens a PDF"></video></div>
 </section>
 
-<section class="sheet ink">
+<section class="sheet">
   <div class="top-line"><h2>Pictures and ligatures, also on Windows</h2><a href="docs/pictures.html">How it works</a></div>
   <div class="duo">
-    <img src="images/pictures.webp" width="1438" height="898" loading="lazy" alt="A bar chart drawn with sixel and a photo drawn with the kitty protocol in the output of two commands">
-    <img src="images/ligatures.webp" width="682" height="302" loading="lazy" alt="Arrows, comparisons and pipes, each joined into one sign, in ffs with JetBrains Mono">
+    <span class="print"><img src="images/ink/pictures.webp" width="1438" height="898" loading="lazy" alt="A bar chart drawn with sixel and a photo drawn with the kitty protocol in the output of two commands"></span>
+    <span class="print"><img src="images/ink/ligatures.webp" width="682" height="302" loading="lazy" alt="Arrows, comparisons and pipes, each joined into one sign, in ffs with JetBrains Mono"></span>
   </div>
 </section>
 
-<section class="sheet gold">
+<section class="sheet">
   <div class="top-line"><h2>Close the window. The build goes on.</h2><a href="docs/sessions.html">Sessions</a></div>
   {{sessions}}
 </section>
@@ -61,12 +60,17 @@
     <dl class="facts"><div><dt>0</dt><dd>accounts, and no server</dd></div><div><dt>TLS 1.3</dt><dd>with a certificate on both sides</dd></div><div><dt>5 min</dt><dd>until a pairing code is void</dd></div></dl>
     <a href="remote.html">ffs remote</a>
   </div>
-  <img src="images/phone.webp" width="800" height="500" loading="lazy" alt="The Android app offers discounts.md, which an agent has just written, and shows it">
+  <span class="print"><img src="images/ink/phone.webp" width="800" height="500" loading="lazy" alt="The Android app offers discounts.md, which an agent has just written, and shows it"></span>
 </section>
 
-<section class="sheet ink coats-sheet" data-demo>
+<section class="sheet coats-sheet" data-demo>
   <div class="top-line"><h2>88 themes</h2><code class="coat-name">ffs theme ffs-dark</code><a href="themes.html">Try them on</a></div>
   <div class="coats"></div>
+</section>
+
+<section class="sheet tty" data-demo>
+  <div class="top-line"><h2>tty is short for teletype. Type on one.</h2></div>
+  {{teletype}}
 </section>
 
 <section class="sheet get">

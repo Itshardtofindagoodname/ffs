@@ -8,6 +8,7 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 
+use crate::bidi::Order;
 use crate::blocks::{self, Blocks, Row};
 use crate::cursor::{self, Cursor, Moves, Place, Shape};
 use crate::font::{PLAIN, UiFont, Variant};
@@ -75,10 +76,16 @@ pub struct Pane<'a, T> {
 }
 
 impl<T> Pane<'_, T> {
+    /// Where the columns of a row are, if some of them are read from right to left.
+    fn order(&self, row: &Row) -> Option<Order> {
+        Order::of(&self.term.grid()[row.line], row.skip..self.term.columns().min(row.end))
+    }
+
     /// The top left corner of a cell, if its line is on screen.
     fn place(&self, line: i32, column: f32, cell: crate::font::Cell) -> Option<(f32, f32)> {
         let here = |r: &&Row| r.line.0 == line && r.skip as f32 <= column && column < r.end as f32;
         let row = self.rows.iter().find(here)?;
+        let column = self.order(row).map_or(column, |order| order.place(column as usize) as f32 + column.fract());
         Some((self.at.0 + (column + row.shift as f32) * cell.w, self.at.1 + row.y))
     }
 }
@@ -151,9 +158,10 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
         let end = term.columns().min(row.end);
         // Signs that the font joins, from this column to that one.
         let (mut joined, mut first, mut last) = (None, 0, 0);
+        let order = pane.order(row);
         for column in row.skip..end {
             let item = &grid[row.line][Column(column)];
-            if frame.fonts.ligatures && column >= last && item.c.is_ascii_punctuation() {
+            if frame.fonts.ligatures && order.is_none() && column >= last && item.c.is_ascii_punctuation() {
                 let here = &grid[row.line];
                 let alike = |c: &usize| {
                     let next = &here[Column(*c)];
@@ -173,7 +181,9 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
             }
             let point = Point::new(row.line, Column(column));
             let flags = item.flags;
-            let x = at.0 + (column as i32 + row.shift) as f32 * cell.w;
+            let place = order.as_ref().map_or(column, |order| order.place(column));
+            let x = at.0 + (place as i32 + row.shift) as f32 * cell.w;
+            let letter = order.as_ref().map_or(item.c, |order| order.letter(&grid[row.line], column));
             let span = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
             let (mut fg, mut bg, variant) = look(item, colors, default_bg, theme);
             if content.selection.is_some_and(|s| s.contains(point)) {
@@ -199,11 +209,11 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
                     frame.moved(was, (x, y), &motion, ui.alert, pane.scale)
                 }
                 Some((was, motion, false)) if was.c == item.c => {
-                    frame.moved(Shown { color: fg, ..was }, (x, y), &motion, theme.accent, pane.scale);
+                    frame.moved(Shown { c: letter, color: fg, ..was }, (x, y), &motion, theme.accent, pane.scale);
                 }
                 _ => match joined.as_ref().filter(|_| column < last).and_then(|glyphs| glyphs[column - first]) {
                     Some(glyph) => frame.joined(glyph, x, y, fg, variant),
-                    None => frame.char(item.c, x, y, fg, variant, span),
+                    None => frame.char(letter, x, y, fg, variant, span),
                 },
             }
             for &mark in item.zerowidth().unwrap_or_default() {
@@ -310,10 +320,16 @@ pub fn highlights<T>(
     let place = |line: i32, range: &Range<usize>| -> Vec<Rect> {
         let part = |row: &Row| {
             let (start, end) = (range.start.max(row.skip), range.end.min(row.end));
-            let x = pane.at.0 + (start as i32 + row.shift) as f32 * cell.w;
-            (start < end).then(|| [x, pane.at.1 + row.y, (end - start) as f32 * cell.w, cell.h])
+            let rect = |start: usize, count: usize| {
+                let x = pane.at.0 + (start as i32 + row.shift) as f32 * cell.w;
+                [x, pane.at.1 + row.y, count as f32 * cell.w, cell.h]
+            };
+            match pane.order(row) {
+                Some(order) => (start..end).map(|column| rect(order.place(column), 1)).collect(),
+                None => (start < end).then(|| rect(start, end - start)).into_iter().collect::<Vec<_>>(),
+            }
         };
-        pane.rows.iter().filter(|r| r.line.0 == line).filter_map(part).collect()
+        pane.rows.iter().filter(|r| r.line.0 == line).flat_map(part).collect()
     };
     for (line, range, current) in found {
         for rect in place(*line, range) {

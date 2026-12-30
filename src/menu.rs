@@ -122,6 +122,11 @@ fn open_with(place: Option<Place>) -> Entry {
 }
 
 impl Menu {
+    /// For a screen reader.
+    pub fn said(&self) -> &str {
+        self.selected.and_then(|i| self.entries.get(i)).map_or(&self.title, |entry| &entry.name)
+    }
+
     fn new(at: (f32, f32), entries: Vec<Entry>) -> Self {
         let (title, about) = Default::default();
         Self { at, title, about, entries, selected: None, first: 0, shown: 1, repo: None }

@@ -151,7 +151,7 @@ pub fn listen(on_guest: impl Fn(Guest) + Send + Sync + 'static) {
         };
         match registered {
             Ok(_) => crate::trace("listening for programs"),
-            Err(e) => eprintln!("ffs: cannot be the default terminal: {e}"),
+            Err(e) => log!("cannot be the default terminal: {e}"),
         }
         loop {
             std::thread::park();

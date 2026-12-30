@@ -29,7 +29,7 @@ impl Launch {
         if config.shell_integration {
             match write_files("shell", SCRIPTS) {
                 Ok(dir) => launch.add_scripts(&dir),
-                Err(e) => eprintln!("ffs: no command blocks, the shell scripts could not be written: {e}"),
+                Err(e) => log!("no command blocks, the shell scripts could not be written: {e}"),
             }
         }
         launch

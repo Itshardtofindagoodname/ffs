@@ -77,11 +77,6 @@ fn tools() -> Value {
                     "target": {
                         "type": "string",
                         "description": "Path of the file or folder, or a web address. path:12 goes to line 12."
-                    },
-                    "place": {
-                        "type": "string",
-                        "enum": ["side", "tab"],
-                        "description": "Next to the conversation (default), or in a tab of its own."
                     }
                 },
                 "required": ["target"]
@@ -101,7 +96,8 @@ fn call(params: &Value, send: &impl Fn(&Request) -> bool) -> Result<String, Stri
     let request = match params["name"].as_str() {
         Some("show_preview") => {
             let target = params["arguments"]["target"].as_str().ok_or("target is missing")?;
-            show(target, params["arguments"]["place"] == "tab")?
+            // Always next to the agent. The user can move it to a tab of its own.
+            show(target, false)?
         }
         Some("close_preview") => hide(),
         _ => return Err("There is no such tool.".into()),
@@ -963,7 +959,10 @@ mod tests {
         let sent = sent.borrow();
         assert_eq!(sent.len(), 2);
         assert!(matches!(&sent[0], Request::Show { tab: false, target, .. } if target == "http://localhost:3000"));
-        assert!(matches!(&sent[1], Request::Show { tab: true, target, .. } if target.ends_with("Cargo.toml:3")));
+        assert!(
+            matches!(&sent[1], Request::Show { tab: false, target, .. } if target.ends_with("Cargo.toml:3")),
+            "never a tab"
+        );
         assert_eq!(ask(true, json!({"id": 3, "method": "resources/list"})).unwrap()["error"]["code"], -32601);
     }
 }

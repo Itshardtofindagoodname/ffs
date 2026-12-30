@@ -24,6 +24,8 @@ pub enum Command {
     SplitDown,
     OtherPane,
     Zoomed,
+    /// What is typed goes to every pane of the tab.
+    Together,
     /// The nearest pane in this direction, to the right and down.
     PaneAt(i32, i32),
     /// The tab goes on without a window.
@@ -77,7 +79,7 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 30] = [
+const LISTED: [Listed; 31] = [
     listed(icon::ADD, "New tab", "new-default-tab", "T", Command::NewTab),
     listed(icon::ADD, "New tab in this folder", "new-tab", "T", Command::CopyTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
@@ -86,6 +88,7 @@ const LISTED: [Listed; 30] = [
     listed(icon::SPLIT, "Split pane down", "split-down", "S", Command::SplitDown),
     listed(icon::SPLIT, "Go to the next pane", "other-pane", "J", Command::OtherPane),
     listed(icon::MAXIMIZE, "Show only this pane, or all", "zoom-pane", "Z", Command::Zoomed),
+    listed(icon::SPLIT, "Type in all panes of this tab, or only one", "type-in-all", "X", Command::Together),
     listed(icon::MINIMIZE, "Detach this tab, it goes on in the background", "detach", "H", Command::Detach),
     listed(icon::TAB, "Attach a detached session", "sessions", "U", Command::Sessions),
     listed(icon::SEARCH, "Search in the output", "find", "F", Command::Find),

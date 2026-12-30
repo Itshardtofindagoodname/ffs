@@ -196,6 +196,12 @@ pub struct Config {
     pub keep_sessions: bool,
     /// Ctrl+B and a letter, as in tmux.
     pub tmux_keys: bool,
+    /// Asks before a paste that the shell would run by itself.
+    pub paste_warning: bool,
+    /// Works everywhere and shows a window at the top of the screen, like "Ctrl+`", or "off".
+    pub drop_down_key: String,
+    /// How much of the screen that window takes, in percent.
+    pub drop_down_height: u8,
     pub shell_integration: bool,
     pub cursor_blink: bool,
     pub opacity: u8,
@@ -265,6 +271,9 @@ impl Default for Config {
             sign_in: false,
             keep_sessions: false,
             tmux_keys: false,
+            paste_warning: true,
+            drop_down_key: "off".into(),
+            drop_down_height: 50,
             shell_integration: true,
             cursor_blink: true,
             opacity: 100,
@@ -340,6 +349,7 @@ impl Config {
             ("padding", config.padding, 0.0, 200.0),
             ("input_width", config.input_width as f32, 30.0, 100.0),
             ("input_lines", config.input_lines as f32, 1.0, 40.0),
+            ("drop_down_height", config.drop_down_height as f32, 10.0, 100.0),
             ("scrollback", config.scrollback as f32, 0.0, 1_000_000.0),
             ("opacity", config.opacity as f32, 10.0, 100.0),
             ("wallpaper.blur", config.wallpaper.blur as f32, 0.0, 100.0),
@@ -385,6 +395,10 @@ impl Config {
             }
         }
         crate::settings::check_keys(&config.keys)?;
+        let key = &config.drop_down_key;
+        if key != "off" && crate::command::normalize(key).is_none() {
+            return Err(format!("ffs.toml: drop_down_key cannot be \"{key}\". Try \"Ctrl+`\" or \"F12\""));
+        }
         Ok(config)
     }
 

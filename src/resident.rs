@@ -20,6 +20,8 @@ pub enum Request {
     Remote(String),
     /// What to do with sessions that have no window. It is answered with text.
     Sessions(String),
+    /// Shows or hides the window at the top of the screen.
+    DropDown,
     Quit,
 }
 
@@ -35,6 +37,7 @@ impl Request {
             Request::Update(version) => format!("update {version}\n"),
             Request::Remote(words) => format!("remote {}\n", Some(words).filter(|w| !w.contains('\n'))?),
             Request::Sessions(words) => format!("sessions {}\n", Some(words).filter(|w| !w.contains('\n'))?),
+            Request::DropDown => "drop-down\n".into(),
             Request::Quit => "quit\n".into(),
         })
     }
@@ -52,6 +55,7 @@ impl Request {
             Some(("update", version)) => Some(Request::Update(version.into())),
             Some(("remote", words)) => Some(Request::Remote(words.into())),
             Some(("sessions", words)) => Some(Request::Sessions(words.into())),
+            None if line == "drop-down" => Some(Request::DropDown),
             _ => (line == "quit").then_some(Request::Quit),
         }
     }
@@ -148,6 +152,7 @@ mod tests {
             Request::Update("1.2.3".into()),
             Request::Remote("remove My phone".into()),
             Request::Sessions("attach 7 my work".into()),
+            Request::DropDown,
             Request::Quit,
         ] {
             assert_eq!(Request::parse(&r.to_line().unwrap()), Some(r));

@@ -378,7 +378,7 @@ impl Remote {
         if now() - was.min(now()) > 60
             && let Err(e) = write_phones(&self.folder, &state.phones)
         {
-            eprintln!("ffs: {e}");
+            log!("{e}");
         }
         drop(state);
         if first {

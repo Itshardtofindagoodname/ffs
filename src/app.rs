@@ -7,17 +7,22 @@ use alacritty_terminal::event::{Event as TermEvent, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{ClipboardType, TermMode};
 use alacritty_terminal::vte::ansi::Rgb as TermRgb;
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use notify::Watcher;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId};
+use winit::keyboard::{Key, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId, WindowLevel};
 
 use crate::agents::{self, Agent, Past, Place, Told};
+use crate::bidi::Order;
 use crate::blocks::{Boxed, Field, Row};
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
@@ -30,6 +35,7 @@ use crate::fx::{Effects, Pressed};
 use crate::git::{self, Do, News, Want};
 use crate::gpu::{Frame, Gpu, Layers, Rect};
 use crate::history::History;
+use crate::keys::Phase;
 use crate::links::{self, Link, Target};
 use crate::menu::{Act, Clicked, Menu};
 use crate::motion::Motions;
@@ -47,7 +53,7 @@ use crate::ui::{self, Action, Find, Show};
 use crate::update::{self, State};
 use crate::video::{self, Player};
 use crate::warm::{self, Spare};
-use crate::{UserEvent, blocks, draw, font, keys, packs, platform, shell, trace, tray};
+use crate::{UserEvent, access, blocks, draw, font, keys, packs, platform, shell, trace, tray};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const AZURE: &str = "https://shell.azure.com";
@@ -88,6 +94,9 @@ pub struct App {
     tray: Option<tray::Tray>,
     /// Phones that wait for an answer, the first one is shown.
     newcomers: Vec<Newcomer>,
+    /// The window at the top of the screen, also while it is hidden.
+    drop_down: Option<WindowId>,
+    hotkey: Option<(GlobalHotKeyManager, HotKey)>,
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
@@ -95,6 +104,8 @@ pub struct App {
 struct Tab {
     panes: Vec<Pane>,
     focus: usize,
+    /// What is typed goes to all panes.
+    together: bool,
     tree: Option<Tree>,
     /// Only the pane in use is shown.
     zoomed: bool,
@@ -209,6 +220,9 @@ struct Suggest {
 struct Win {
     // Declared before `window`, so it is dropped first.
     surface: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
+    /// For screen readers, and what they have said.
+    access: Option<accesskit_winit::Adapter>,
+    said: access::Said,
     vertices: Option<wgpu::Buffer>,
     window: Arc<Window>,
     tabs: Vec<Tab>,
@@ -222,6 +236,8 @@ struct Win {
     mods: ModifiersState,
     /// Ctrl+B was pressed, the next key is for ffs.
     prefix: bool,
+    /// Keys that the program knows are down, so it hears when they are not.
+    down: Vec<PhysicalKey>,
     preedit: String,
     palette: Option<Palette>,
     menu: Option<Menu>,
@@ -262,7 +278,24 @@ impl Tab {
     fn new(pane: Option<Pane>, preview: Option<Preview>) -> Self {
         let tree = pane.as_ref().map(|p| Tree::Pane(p.session.id));
         let panes = pane.into_iter().collect();
-        Self { panes, focus: 0, tree, zoomed: false, preview, part: 0.5, reading: false, pin: None, name: None }
+        Self {
+            panes,
+            focus: 0,
+            together: false,
+            tree,
+            zoomed: false,
+            preview,
+            part: 0.5,
+            reading: false,
+            pin: None,
+            name: None,
+        }
+    }
+
+    /// The panes that get what is typed. The one in use is the first.
+    fn typing(&self) -> Vec<usize> {
+        let others = self.visible().filter(|&j| self.together && j != self.focus);
+        std::iter::once(self.focus).filter(|&j| j < self.panes.len()).chain(others).collect()
     }
 
     fn visible(&self) -> std::ops::Range<usize> {
@@ -678,7 +711,12 @@ impl Win {
         let cols = pane.session.grid().cols;
         let end = cols.min(row.end);
         let side = if x.fract() < 0.5 && (x as usize) < end { Side::Left } else { Side::Right };
-        Some((row, (x as usize).min(end - 1), side))
+        let place = (x as usize).min(end - 1);
+        let term = pane.session.term.lock();
+        // The window may have more lines than another computer has sent.
+        let kept = row.line >= term.topmost_line() && row.line <= term.bottommost_line();
+        let order = if kept { Order::of(&term.grid()[row.line], row.skip..end) } else { None };
+        Some((row, order.map_or(place, |order| order.column(place)), side))
     }
 
     fn link_at_mouse(&self) -> Option<Link> {
@@ -840,7 +878,7 @@ impl Win {
             wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface = None;
                 if let Err(e) = self.attach(gpu) {
-                    eprintln!("ffs: {e}");
+                    log!("{e}");
                 }
                 return;
             }
@@ -995,6 +1033,7 @@ impl Win {
             if !active {
                 continue;
             }
+            let together = tab.together && tab.panes.len() > 1;
             for j in tab.visible() {
                 let focused = j == tab.focus;
                 let pane = &mut tab.panes[j];
@@ -1038,7 +1077,9 @@ impl Win {
                 let cursor = term.grid().cursor.point;
                 let (at, mut room) = (cursor.column.0, usize::MAX);
                 if let Some(row) = pane.rows.iter().find(|r| r.line == cursor.line && r.skip <= at && at < r.end) {
-                    let x = (cursor.column.0 as i32 + row.shift) as f32 * self.cell.w;
+                    let order = Order::of(&term.grid()[row.line], row.skip..term.columns().min(row.end));
+                    let place = order.map_or(at, |order| order.place(at));
+                    let x = (place as i32 + row.shift) as f32 * self.cell.w;
                     pane.cursor = (pane.at.0 + x, pane.at.1 + row.y);
                     room = row.end - at;
                 }
@@ -1054,7 +1095,7 @@ impl Win {
                     at: pane.at,
                     boxes,
                     hidden: pane.hidden,
-                    active: focused,
+                    active: focused || together,
                     focused: focused && in_use,
                     cursor_alpha,
                     cursor: &config.cursor,
@@ -1130,7 +1171,7 @@ impl Win {
                             }
                             None => open.items.clear(),
                         }
-                        if open.items.is_empty() {
+                        if open.items.is_empty() && !complete::reading() {
                             self.suggest = None;
                         }
                     }
@@ -1148,7 +1189,10 @@ impl Win {
                     alert: pane.alert,
                     empty: boxes.filter(|_| empty).map(|b| b[0]),
                     phone: pane.phone.as_ref().map(|phone| phone.name.clone()),
-                    guests: pane.guests.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "),
+                    guests: match together {
+                        true => "all panes of this tab".into(),
+                        false => pane.guests.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "),
+                    },
                 });
             }
         }
@@ -1178,7 +1222,9 @@ impl Win {
         if let Some(panel) = self.panel.as_mut().filter(|_| self.palette.is_none()) {
             panel.draw(&mut frame, config, scale, view.mouse, &mut hits);
         }
-        if let (Some(open), Some(at), None) = (&self.suggest, anchor, &self.palette) {
+        if let (Some(open), Some(at), None) =
+            (self.suggest.as_ref().filter(|s| !s.items.is_empty()), anchor, &self.palette)
+        {
             ui::suggestions(&mut frame, at, &open.items, open.selected, theme, scale, view.mouse, &mut hits);
         }
         let mouse = (self.mouse.x as f32, self.mouse.y as f32);
@@ -1198,6 +1244,76 @@ impl Win {
         let layers = frame.finish();
         (self.hits, self.settle, self.motions) = (hits, settle, motions);
         layers
+    }
+
+    /// Tells a screen reader what is on the screen, if one is there.
+    fn tell(&mut self, config: &Config, notice: Option<&str>) {
+        // Taken out, so that the rest can be looked at. Both are back before anything else happens.
+        let Some(mut access) = self.access.take() else { return };
+        let mut said = std::mem::take(&mut self.said);
+        let mut wait = None;
+        access.update_if_active(|| {
+            let (tree, again) = said.tree(&self.shown(config, notice), Instant::now());
+            wait = again;
+            tree
+        });
+        (self.access, self.said) = (Some(access), said);
+        if let Some(wait) = wait {
+            let at = Instant::now() + wait;
+            self.next_frame = Some(self.next_frame.map_or(at, |next| next.min(at)));
+        }
+    }
+
+    fn shown(&self, config: &Config, notice: Option<&str>) -> access::Shown {
+        let mut shown = access::Shown {
+            size: self.across(),
+            title: self.tab().map_or("ffs".into(), |t| t.label(TabLabel::Both)),
+            tabs: self.tabs.iter().map(|t| t.label(TabLabel::Both)).collect(),
+            active: self.active,
+            ..Default::default()
+        };
+        if let Some(pane) = self.pane() {
+            let term = pane.session.term.lock();
+            let (grid, history) = (term.grid(), term.history_size() as i64);
+            let (top, end) = (term.topmost_line(), term.bottommost_line());
+            let mut last = None;
+            for row in pane.rows.iter().filter(|row| row.line >= top && row.line <= end) {
+                // A line can be in more than one piece.
+                if last.replace(row.line) == Some(row.line) {
+                    continue;
+                }
+                let mut text = String::new();
+                for column in 0..term.columns() {
+                    let cell = &grid[row.line][Column(column)];
+                    if row.line == grid.cursor.point.line && column == grid.cursor.point.column.0 {
+                        shown.cursor = Some((shown.lines.len(), text.chars().count()));
+                    }
+                    if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                        text.push(if cell.c.is_control() { ' ' } else { cell.c });
+                    }
+                }
+                // Not the empty rest of the line, but what is left of the cursor.
+                let typed = shown.cursor.filter(|c| c.0 == shown.lines.len()).map_or(0, |c| c.1);
+                let long = text.trim_end().chars().count().max(typed);
+                shown.lines.push((row.line.0 as i64 + history, text.chars().take(long).collect()));
+            }
+            (shown.session, shown.area) = (pane.session.id, pane.area);
+        }
+        shown.front = if let Some((name, check)) = &self.newcomer {
+            format!("{name} wants to connect. It shows {check}")
+        } else if let Some(form) = &self.form {
+            form.said()
+        } else if let Some(menu) = &self.menu {
+            menu.said().to_owned()
+        } else if let Some(palette) = &self.palette {
+            let entries = self.entries(palette, config);
+            entries.get(palette.selected).map_or("Nothing found".into(), |entry| format!("{} {}", entry.1, entry.2))
+        } else if let Some(open) = &self.suggest {
+            open.items.get(open.selected).map_or(String::new(), |item| item.text.clone())
+        } else {
+            notice.unwrap_or_default().to_owned()
+        };
+        shown
     }
 
     fn entries(&self, palette: &Palette, config: &Config) -> Vec<(char, String, String, Command)> {
@@ -1301,7 +1417,7 @@ impl App {
             detached: Vec::new(),
             next_session: 0,
             notice: config_error.or(font_error),
-            news: None,
+            news: crate::log::crashed().then(|| "ffs broke the last time. ffs log shows where the report is.".into()),
             history: None,
             recorder: None,
             player: None,
@@ -1315,6 +1431,8 @@ impl App {
             warming: None,
             tray: None,
             newcomers: Vec::new(),
+            drop_down: None,
+            hotkey: None,
         }
     }
 
@@ -1343,15 +1461,69 @@ impl App {
     }
 
     fn open_window(&mut self, event_loop: &ActiveEventLoop, dir: &Path, env: HashMap<String, String>) {
-        if let Some(id) = self.new_window(event_loop) {
+        if let Some(id) = self.new_window(event_loop, false) {
             self.open_tab(id, dir, env, None);
             trace("shell started");
             self.present(id);
         }
     }
 
-    /// A window without tabs, not on the screen yet.
-    fn new_window(&mut self, event_loop: &ActiveEventLoop) -> Option<WindowId> {
+    /// Shows the window at the top of the screen, or hides it if it is in use.
+    fn drop_down(&mut self, event_loop: &ActiveEventLoop) {
+        let screen = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next());
+        let height = self.config.drop_down_height as u32;
+        let place = |window: &Window, resize: bool| {
+            let Some(screen) = &screen else { return };
+            window.set_outer_position(screen.position());
+            if resize {
+                let size = screen.size();
+                let _ = window.request_inner_size(PhysicalSize::new(size.width, size.height * height / 100));
+            }
+        };
+        if let Some((id, win)) = self.drop_down.and_then(|id| Some((id, self.windows.get_mut(&id)?))) {
+            let hide = !win.hidden && win.focused;
+            win.hidden = hide;
+            if hide {
+                return platform::hide(&win.window);
+            }
+            win.window.set_minimized(false);
+            place(&win.window, false);
+            win.window.set_visible(true);
+            win.window.focus_window();
+            win.typed = Instant::now();
+            return self.windows[&id].window.request_redraw();
+        }
+        let Some(id) = self.new_window(event_loop, true) else { return };
+        self.drop_down = Some(id);
+        place(&self.windows[&id].window, true);
+        let folder = self.config.start_folder();
+        self.open_tab(id, &folder, platform::current_env(), None);
+        self.present(id);
+    }
+
+    /// Takes the key of the settings from everywhere.
+    fn take_hotkey(&mut self) {
+        self.hotkey = None;
+        if self.config.drop_down_key == "off" {
+            return;
+        }
+        let taken = self.config.drop_down_key.parse::<HotKey>().map_err(|e| e.to_string()).and_then(|key| {
+            let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
+            manager.register(key).map_err(|e| e.to_string())?;
+            Ok((manager, key))
+        });
+        match taken {
+            Ok(taken) => self.hotkey = Some(taken),
+            Err(e) => {
+                log!("no key for the drop-down window: {e}");
+                let key = &self.config.drop_down_key;
+                self.complain(&format!("{key} cannot open the drop-down window, another program may have it."));
+            }
+        }
+    }
+
+    /// A window without tabs, not on the screen yet. The one at the top of the screen stays in front.
+    fn new_window(&mut self, event_loop: &ActiveEventLoop, at_top: bool) -> Option<WindowId> {
         let opened = Instant::now();
         let attributes = Window::default_attributes()
             .with_title("ffs")
@@ -1359,12 +1531,14 @@ impl App {
             .with_transparent(true)
             .with_visible(false)
             .with_min_inner_size(LogicalSize::new(480.0, 280.0))
-            .with_inner_size(LogicalSize::new(1240.0, 780.0));
+            .with_inner_size(LogicalSize::new(1240.0, 780.0))
+            .with_window_level(if at_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
         #[cfg(windows)]
         let attributes = {
             use winit::platform::windows::{CornerPreference, IconExtWindows, WindowAttributesExtWindows};
             attributes
                 .with_undecorated_shadow(true)
+                .with_skip_taskbar(at_top)
                 .with_corner_preference(CornerPreference::Round)
                 .with_window_icon(winit::window::Icon::from_resource(1, None).ok())
                 // Avoids a white backing surface when transparent.
@@ -1376,15 +1550,18 @@ impl App {
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
-                eprintln!("ffs: could not open a window: {e}");
+                log!("could not open a window: {e}");
                 return None;
             }
         };
         window.set_ime_allowed(true);
+        let access = accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
         platform::blur_behind(&window, self.config.blurred());
         trace("window");
         let mut win = Win {
             surface: None,
+            access: Some(access),
+            said: access::Said::default(),
             vertices: None,
             size: window.inner_size(),
             window,
@@ -1397,6 +1574,7 @@ impl App {
             hidden: false,
             mods: ModifiersState::empty(),
             prefix: false,
+            down: Vec::new(),
             preedit: String::new(),
             palette: None,
             menu: None,
@@ -1513,7 +1691,7 @@ impl App {
     /// Opens a window for a program that has no terminal.
     #[cfg(windows)]
     fn take_guest(&mut self, event_loop: &ActiveEventLoop, guest: crate::handoff::Guest) {
-        let Some(id) = self.new_window(event_loop) else { return };
+        let Some(id) = self.new_window(event_loop, false) else { return };
         let win = &self.windows[&id];
         let (area, cell) = (win.area(), win.cell);
         let grid = win.place(&self.config, area, false).1;
@@ -1770,6 +1948,7 @@ impl App {
                 }
             }
             Request::Update(version) => self.install_update(version),
+            Request::DropDown => self.drop_down(event_loop),
             Request::Quit => {
                 (self.spare, self.tray) = (None, None);
                 self.detached.clear();
@@ -1844,7 +2023,7 @@ impl App {
             return;
         }
         let last = self.windows.iter().max_by_key(|(_, w)| (w.focused, w.typed)).map(|(id, _)| *id);
-        let Some(id) = last.or_else(|| self.new_window(event_loop)) else { return };
+        let Some(id) = last.or_else(|| self.new_window(event_loop, false)) else { return };
         let mut tab = self.detached.remove(k);
         if let Some(preview) = &mut tab.preview {
             preview.refresh();
@@ -1902,6 +2081,8 @@ impl App {
             }
         };
         match what {
+            // For the tests, see test/smoke.sh.
+            "poke" if *crate::TRACE => self.poke(event_loop, name),
             "detach" => {
                 let session = own.and_then(|n| n.parse().ok()).unwrap_or(0);
                 let place = self.find(session).ok_or("Run this in a shell of ffs, or press the key for it.")?;
@@ -1924,6 +2105,79 @@ impl App {
             }
             _ => Ok(list().join("\n")),
         }
+    }
+
+    /// Does what a hand would do, and says where everything is after that.
+    fn poke(&mut self, event_loop: &ActiveEventLoop, words: &str) -> Result<String, String> {
+        let words: Vec<&str> = words.split(' ').collect();
+        let id = self.windows.iter().max_by_key(|(_, w)| w.typed).map(|(id, _)| *id);
+        match (words[..].split_first(), id) {
+            (Some((&"drop-down", _)), _) => self.drop_down(event_loop),
+            (Some((&"run", [command])), Some(id)) => {
+                let command = command::by_id(command).ok_or("There is no such command.")?;
+                self.run(event_loop, id, command);
+            }
+            (Some((&"type", text)), Some(id)) => self.paste(id, &text.join(" ").replace("\\n", "\n")),
+            (Some((&"drag", [from, to])), Some(id)) => {
+                let (from, to) = (self.spot(id, from)?, self.spot(id, to)?);
+                self.mouse_moved(id, from);
+                self.mouse_button(event_loop, id, MouseButton::Left, true);
+                // Not in one jump, like a hand.
+                for part in [0.5, 1.0] {
+                    let at = PhysicalPosition::new(from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part);
+                    self.mouse_moved(id, at);
+                }
+                self.mouse_button(event_loop, id, MouseButton::Left, false);
+            }
+            (Some((&"state", _)), _) => {}
+            _ => return Err("poke run <command>, type <text>, drag <from> <to>, drop-down or state".into()),
+        }
+        // The session that was seen first is a, the next one b.
+        static SEEN: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+        let mut ids = crate::session::lock(&SEEN);
+        let tabs = self.windows.values().flat_map(|w| &w.tabs).chain(&self.detached);
+        for pane in tabs.flat_map(|tab| &tab.panes) {
+            if !ids.contains(&pane.session.id) {
+                ids.push(pane.session.id);
+            }
+        }
+        let tab = |tab: &Tab| {
+            let place = |pane: &Pane| ids.iter().position(|&id| id == pane.session.id).unwrap_or(0) as u8;
+            tab.panes.iter().map(|pane| char::from(b'a' + place(pane)).to_string()).collect::<Vec<_>>().join("+")
+        };
+        let all = |tabs: &[Tab]| tabs.iter().map(tab).collect::<Vec<_>>().join(" ");
+        let mut windows: Vec<String> = self
+            .windows
+            .values()
+            .filter(|w| !w.hidden)
+            .map(|w| {
+                let form = if w.form.is_some() { " asks" } else { "" };
+                format!("[{}] at {}{form}", all(&w.tabs), w.active)
+            })
+            .collect();
+        windows.sort();
+        Ok(format!("{} detached [{}]", windows.join(" "), all(&self.detached)))
+    }
+
+    /// Places have names like `tab1`, `pane0-right`, which is its right half, and `head0`, which a pane is held at.
+    fn spot(&self, id: WindowId, name: &str) -> Result<PhysicalPosition<f64>, String> {
+        let win = self.windows.get(&id).ok_or("no window")?;
+        let (what, part) = name.split_once('-').unwrap_or((name, ""));
+        let end = what.find(|c: char| c.is_ascii_digit()).ok_or("a place has a number")?;
+        let i: usize = what[end..].parse().map_err(|_| "a place has a number")?;
+        let action = match &what[..end] {
+            "tab" => Action::Tab(i),
+            "pane" => Action::Pane(i),
+            "head" => Action::PaneHead(i),
+            _ => return Err(format!("There is no place {name}.")),
+        };
+        let [x, y, w, h] = win.hits.iter().find(|hit| hit.1 == action).ok_or(format!("{name} is not there"))?.0;
+        let across = match part {
+            "left" => 0.1,
+            "right" => 0.9,
+            _ => 0.5,
+        };
+        Ok(PhysicalPosition::new((x + w * across) as f64, (y + h * 0.5) as f64))
     }
 
     /// A pane of a tab without a window.
@@ -2003,6 +2257,9 @@ impl App {
         if shell(&old) != shell(&self.config) {
             // Also one that is still starting.
             (self.spare, self.warming) = (None, None);
+        }
+        if old.drop_down_key != self.config.drop_down_key {
+            self.take_hotkey();
         }
         self.update_tray();
         self.load_effects();
@@ -2088,7 +2345,7 @@ impl App {
                 };
                 let before = all(self);
                 if self.windows.is_empty() && line.is_some() {
-                    self.new_window(event_loop);
+                    self.new_window(event_loop, false);
                 }
                 match self.windows.iter().max_by_key(|(_, w)| w.typed).map(|(id, w)| (*id, w.active)) {
                     Some((id, active)) => {
@@ -2522,6 +2779,10 @@ impl App {
                     self.ask_git(id, repo, git::Ask::Names(there));
                 }
             }
+            Next::Type(text) => {
+                win.form = None;
+                self.type_in(id, |mode| Some(keys::paste(&text, mode)));
+            }
             Next::Go(what) => {
                 if let Some(repo) = win.form.as_ref().map(|form| form.repo.clone()) {
                     self.ask_git(id, repo, git::Ask::Do(what));
@@ -2737,16 +2998,41 @@ impl App {
         }
     }
 
+    /// Asks first if the shell would run it by itself.
     fn paste(&mut self, id: WindowId, text: &str) {
         let Some(win) = self.windows.get_mut(&id) else { return };
+        let runs = win.tab().is_some_and(|tab| {
+            let mode = |j: usize| *tab.panes[j].session.term.lock().mode();
+            tab.typing().into_iter().any(|j| keys::runs_at_once(text, mode(j)))
+        });
+        if runs && self.config.paste_warning {
+            win.form = Some(Form::paste(text.to_owned()));
+            return win.window.request_redraw();
+        }
+        self.type_in(id, |mode| Some(keys::paste(text, mode)));
+    }
+
+    /// Sends to the pane in use, or to all panes of the tab. What it is depends on what the program there expects.
+    fn type_in(&mut self, id: WindowId, bytes: impl Fn(TermMode) -> Option<Vec<u8>>) -> bool {
+        let Some(win) = self.windows.get_mut(&id) else { return false };
+        let Some(tab) = win.tabs.get(win.active) else { return false };
+        let typing = tab.typing();
+        let written: Vec<_> = typing.iter().map(|&j| bytes(*tab.panes[j].session.term.lock().mode())).collect();
+        if written.iter().all(Option::is_none) {
+            return false;
+        }
         win.take_back(&self.config, &self.fonts);
-        let Some(pane) = win.pane_mut() else { return };
-        let mut term = pane.session.term.lock();
-        let bytes = keys::paste(text, *term.mode());
-        term.scroll_display(Scroll::Bottom);
-        drop(term);
-        pane.session.write(bytes);
-        pane.back = 0;
+        let Some(tab) = win.tabs.get_mut(win.active) else { return false };
+        for (j, bytes) in typing.into_iter().zip(written) {
+            let (pane, Some(bytes)) = (&mut tab.panes[j], bytes) else { continue };
+            let mut term = pane.session.term.lock();
+            term.selection = None;
+            term.scroll_display(Scroll::Bottom);
+            drop(term);
+            pane.session.write(bytes);
+            pane.back = 0;
+        }
+        true
     }
 
     fn run(&mut self, event_loop: &ActiveEventLoop, id: WindowId, command: Command) {
@@ -2808,6 +3094,18 @@ impl App {
                     tab.zoomed = !tab.zoomed && tab.panes.len() > 1;
                 }
                 win.layout(&self.config, &self.fonts);
+            }
+            Command::Together => {
+                let Some(tab) = win.tabs.get_mut(win.active).filter(|tab| tab.together || tab.panes.len() > 1) else {
+                    return self.say("This tab has only one pane. Split it first.");
+                };
+                tab.together = !tab.together;
+                let on = tab.together;
+                self.say(if on {
+                    "What you type goes to all panes of this tab."
+                } else {
+                    "You type in one pane again."
+                });
             }
             Command::PaneAt(right, down) => {
                 let places = win.tab().map(|t| (t.places(win.area()).panes, t.focus));
@@ -3078,9 +3376,24 @@ impl App {
         let typed = complete::typed(&pane.session.term.lock(), &pane.session.blocks());
         let items = typed.as_ref().map_or(Vec::new(), |t| suggestions(&pane.session, &t.text, history));
         match typed {
-            Some(typed) if !items.is_empty() => win.suggest = Some(Suggest { typed: typed.text, items, selected: 0 }),
+            Some(typed) if !items.is_empty() || complete::reading() => {
+                win.suggest = Some(Suggest { typed: typed.text, items, selected: 0 })
+            }
             Some(_) => self.say("Nothing to suggest here."),
             None => self.say("Suggestions work at a prompt."),
+        }
+    }
+
+    /// The files of a slow folder are there now.
+    fn suggest_again(&mut self) {
+        let Some(history) = &self.history else { return };
+        for win in self.windows.values_mut() {
+            let Some(open) = win.suggest.as_ref() else { continue };
+            let items = win.pane().map_or(Vec::new(), |pane| suggestions(&pane.session, &open.typed, history));
+            if let Some(open) = &mut win.suggest {
+                open.items = items;
+            }
+            win.window.request_redraw();
         }
     }
 
@@ -3100,7 +3413,7 @@ impl App {
     fn suggestion_key(&mut self, id: WindowId, key: &Key) -> bool {
         let Some(win) = self.windows.get_mut(&id).filter(|w| w.mods.is_empty()) else { return false };
         let Key::Named(key) = key else { return false };
-        if let Some(open) = &mut win.suggest {
+        if let Some(open) = win.suggest.as_mut().filter(|open| !open.items.is_empty()) {
             let n = open.items.len().max(1);
             match key {
                 NamedKey::Escape => win.suggest = None,
@@ -3756,21 +4069,47 @@ impl App {
                 tab.reading = false;
             }
         }
-        let Some(pane) = win.pane() else { return };
-        let mode = *pane.session.term.lock().mode();
-        let Some(bytes) = keys::encode(&event.logical_key, event.text.as_deref(), mods, mode) else { return };
-        win.take_back(&self.config, &self.fonts);
-        let Some(pane) = win.pane_mut() else { return };
-        let mut term = pane.session.term.lock();
-        term.selection = None;
-        term.scroll_display(Scroll::Bottom);
-        drop(term);
-        pane.back = 0;
-        pane.fx.press(pressed(&event.logical_key, mods), &self.config.animations);
-        pane.session.write(bytes);
+        let phase = if event.repeat { Phase::Repeat } else { Phase::Press };
+        if !self.send_key(id, &event, phase) {
+            return;
+        }
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        if !win.down.contains(&event.physical_key) {
+            win.down.push(event.physical_key);
+        }
+        if let Some(pane) = win.pane_mut() {
+            pane.fx.press(pressed(&event.logical_key, mods), &self.config.animations);
+        }
         win.key_at = Some(Instant::now());
         if self.notice.take().is_some() | self.news.take().is_some() {
             self.redraw_all();
+        }
+    }
+
+    fn send_key(&mut self, id: WindowId, event: &KeyEvent, phase: Phase) -> bool {
+        let Some(mods) = self.windows.get(&id).map(|win| win.mods) else { return false };
+        let base = event.key_without_modifiers();
+        let press = keys::Press {
+            key: &event.logical_key,
+            base: &base,
+            text: event.text.as_deref(),
+            mods,
+            right: event.location == KeyLocation::Right,
+            numpad: event.location == KeyLocation::Numpad,
+            phase,
+        };
+        self.type_in(id, |mode| keys::send(&press, mode))
+    }
+
+    fn key_up(&mut self, id: WindowId, event: &KeyEvent) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        // Only if the program got it, and not a shortcut of ours.
+        let Some(i) = win.down.iter().position(|key| *key == event.physical_key) else { return };
+        win.down.remove(i);
+        // shortcut: not while something is typed together, the panes would each need their own list.
+        let hears = win.pane().is_some_and(|p| p.session.term.lock().mode().contains(TermMode::REPORT_EVENT_TYPES));
+        if hears {
+            self.send_key(id, event, Phase::Release);
         }
     }
 
@@ -3802,6 +4141,10 @@ impl App {
                 self.say(NO_ROOM);
             }
             return;
+        }
+        if pressed && !win.focused {
+            // A web page has the keyboard. It can be in another tab than this one.
+            win.tabs.iter().filter_map(|tab| tab.preview.as_ref()).for_each(Preview::release);
         }
         let mut clicks = 1;
         if pressed && button == MouseButton::Left {
@@ -4072,7 +4415,11 @@ impl App {
 
     /// The tab of a shell. Without one: the tab that was used last.
     fn tab_of(&self, session: u64) -> Option<(WindowId, usize)> {
-        let last = || self.windows.iter().max_by_key(|(_, w)| (w.focused, w.typed)).map(|(id, w)| (*id, w.active));
+        // The drop-down window may be hidden.
+        let there = |(id, win): &(&WindowId, &Win)| self.drop_down != Some(**id) || !win.hidden;
+        let last = || {
+            self.windows.iter().filter(there).max_by_key(|(_, w)| (w.focused, w.typed)).map(|(id, w)| (*id, w.active))
+        };
         self.find(session).or_else(|| self.agent_pane()).map(|(id, i, _)| (id, i)).or_else(last)
     }
 
@@ -4504,6 +4851,15 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(dir) = self.first_dir.take() {
             self.open_window(event_loop, &dir, HashMap::new());
         }
+        let keys = self.proxy.clone();
+        GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+            if event.state == HotKeyState::Pressed {
+                let _ = keys.send_event(UserEvent::DropDown);
+            }
+        }));
+        self.take_hotkey();
+        let slow = self.proxy.clone();
+        complete::on_read(move || drop(slow.send_event(UserEvent::FolderRead)));
         if let Some(request) = self.first_request.take() {
             self.request(event_loop, request);
         }
@@ -4558,11 +4914,11 @@ impl ApplicationHandler<UserEvent> for App {
                         self.spare = Some(spare);
                         early.into_iter().for_each(|event| self.spare_event(id, event));
                     }
-                    Err(e) => eprintln!("ffs: no spare shell: {e}"),
+                    Err(e) => log!("no spare shell: {e}"),
                 }
             }
             UserEvent::GpuReady(Err(e)) => {
-                eprintln!("ffs: {e}");
+                log!("{e}");
                 platform::notify("ffs cannot draw", &e);
             }
             UserEvent::GpuLost => self.lose_gpu(event_loop),
@@ -4616,7 +4972,7 @@ impl ApplicationHandler<UserEvent> for App {
                         self.complain(&e);
                     }
                     // Without a connection there is nothing to tell.
-                    Err(e) => eprintln!("ffs: {e}"),
+                    Err(e) => log!("{e}"),
                 }
                 self.redraw_all();
             }
@@ -4672,6 +5028,21 @@ impl ApplicationHandler<UserEvent> for App {
                     preview.open(Target::Web(url));
                 }
             }
+            UserEvent::DropDown => self.drop_down(event_loop),
+            UserEvent::FolderRead => self.suggest_again(),
+            UserEvent::Access(event) => {
+                let Some(win) = self.windows.get_mut(&event.window_id) else { return };
+                match event.window_event {
+                    accesskit_winit::WindowEvent::ActionRequested(request) => {
+                        if let Some(i) = access::tab(&request).filter(|i| *i < win.tabs.len()) {
+                            win.select_tab(i);
+                        }
+                    }
+                    accesskit_winit::WindowEvent::InitialTreeRequested => win.said = access::Said::default(),
+                    accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
+                }
+                win.window.request_redraw();
+            }
             #[cfg(windows)]
             UserEvent::Guest(guest) => self.take_guest(event_loop, guest),
         }
@@ -4679,6 +5050,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(win) = self.windows.get_mut(&id) else { return };
+        if let Some(access) = &mut win.access {
+            access.process_event(&win.window, &event);
+        }
         match event {
             WindowEvent::CloseRequested => self.close_window(event_loop, id),
             WindowEvent::Resized(size) => {
@@ -4710,12 +5084,14 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 let notice = notice(&self.notice, &self.news);
                 win.render(gpu, &mut self.fonts, &self.config, notice, self.history.as_ref(), &mut self.recorder);
+                win.tell(&self.config, notice.map(|n| n.0));
                 if let Some(at) = win.key_at.take() {
                     trace(&format!("key to frame {:.2} ms, at", at.elapsed().as_secs_f64() * 1e3));
                 }
             }
             WindowEvent::Focused(focused) => {
                 win.focused = focused;
+                win.down.clear();
                 if !focused && win.held.is_some() {
                     win.let_go();
                 }
@@ -4736,6 +5112,9 @@ impl ApplicationHandler<UserEvent> for App {
             {
                 self.key(event_loop, id, event);
             }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                self.key_up(id, &event)
+            }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 if let Some(pane) = win.pane() {
                     let size = PhysicalSize::new(win.cell.w, win.cell.h);
@@ -4755,10 +5134,8 @@ impl ApplicationHandler<UserEvent> for App {
                     search.query.push_str(&text);
                     return self.search_again(id);
                 } else {
-                    win.take_back(&self.config, &self.fonts);
-                    if let Some(pane) = win.pane() {
-                        pane.session.write(text.into_bytes());
-                    }
+                    self.type_in(id, |_| Some(text.clone().into_bytes()));
+                    return self.redraw_all();
                 }
                 win.window.request_redraw();
             }
@@ -4796,5 +5173,77 @@ mod tests {
     fn titles() {
         assert_eq!(short_title(r"C:\Program Files\PowerShell\pwsh.exe".into()), "pwsh");
         assert_eq!(short_title("vim src/main.rs".into()), "vim src/main.rs");
+    }
+
+    fn row(line: i32, joined: bool) -> Row {
+        let line = alacritty_terminal::index::Line(line);
+        Row { line, block: None, head: false, hidden: 0, skip: 0, end: 80, shift: 0, joined, y: 0.0 }
+    }
+
+    #[test]
+    fn output_is_above_the_input_box() {
+        let cell = Cell { w: 10.0, h: 20.0, baseline: 15.0, glyph_h: 18.0, stroke: 1.0 };
+        // Two lines of output, and two of input of which the second goes on where the first ends.
+        let mut rows = [row(0, false), row(1, false), row(2, false), row(2, true), row(3, false)];
+        let area = [0.0, 0.0, 800.0, 600.0];
+        let [output, input] = arrange(&mut rows, 2, area, (20.0, 40.0), cell, 1.0, None);
+        assert!(output[1] + output[3] <= input[1] && input[1] + input[3] <= 600.0, "{output:?} {input:?}");
+        assert_eq!(rows[1].y + cell.h, output[3], "the last line touches the end");
+        assert_eq!(rows[1].y - rows[0].y, cell.h);
+        assert_eq!((rows[2].y, rows[3].y + cell.h), (rows[3].y, rows[4].y));
+        // A narrow box in the middle moves its text along.
+        let [_, narrow] = arrange(&mut rows, 2, area, (20.0, 40.0), cell, 1.0, Some((30, 25)));
+        assert_eq!((rows[1].shift, rows[2].shift), (0, 25));
+        assert!(narrow[0] >= 250.0 && narrow[2] < input[2]);
+    }
+
+    #[test]
+    fn keys_start_the_effect_that_fits() {
+        let (none, ctrl, alt) = (ModifiersState::empty(), ModifiersState::CONTROL, ModifiersState::ALT);
+        let letter = Key::Character("q".into());
+        assert!(matches!(pressed(&letter, none), Pressed::Text('q')));
+        assert!(matches!(pressed(&letter, ctrl), Pressed::Other));
+        assert!(matches!(pressed(&letter, ctrl | alt), Pressed::Text('q')), "AltGr");
+        assert!(matches!(pressed(&Key::Named(NamedKey::Enter), none), Pressed::Enter));
+        assert!(matches!(pressed(&Key::Named(NamedKey::ArrowUp), ctrl), Pressed::Other));
+        assert!(matches!(pressed(&Key::Named(NamedKey::Backspace), ctrl), Pressed::Delete));
+    }
+
+    #[test]
+    fn a_notification_has_no_control_characters() {
+        let text = finished("cargo\x1b[31m build\n", Duration::from_secs(90), true);
+        assert!(text.starts_with("cargo[31m build failed after ") && !text.contains(char::is_control), "{text}");
+    }
+
+    #[test]
+    fn what_is_wrong_comes_before_news() {
+        let (wrong, news) = (Some("wrong".to_owned()), Some("news".to_owned()));
+        assert_eq!(notice(&wrong, &news), Some(("wrong", true)));
+        assert_eq!(notice(&None, &news), Some(("news", false)));
+        assert_eq!(notice(&None, &None), None);
+    }
+
+    #[test]
+    fn pins_are_named_after_their_folder() {
+        let pin = |folder: &str, name: Option<&str>| {
+            pin_name(&Pin { folder: folder.into(), name: name.map(Into::into), ..Default::default() })
+        };
+        assert_eq!(pin("/home/me/app", None), "app");
+        assert_eq!(pin("/home/me/app", Some("Shop")), "Shop");
+        assert_eq!(pin("/", None), "");
+    }
+
+    #[test]
+    fn a_tab_without_a_shell() {
+        let mut tab = Tab::new(None, None);
+        tab.together = true;
+        assert!(tab.typing().is_empty() && tab.visible().is_empty());
+        assert!(tab.take_pane(7).is_none() && tab.read().is_none());
+        assert_eq!(tab.places([0.0, 0.0, 9.0, 9.0]).shells, [0.0, 0.0, 9.0, 9.0]);
+        tab.name = Some("build".into());
+        assert_eq!(tab.label(TabLabel::Both), "build");
+        let mut pinned = Tab::new(None, None);
+        pinned.pin = Some("app".into());
+        assert_eq!(others(&[Tab::new(None, None), pinned, tab], 2), [0], "a pinned tab stays");
     }
 }

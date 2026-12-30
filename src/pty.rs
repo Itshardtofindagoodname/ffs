@@ -84,7 +84,7 @@ pub fn spawn<T: EventListener + Send + 'static>(
         Loop { pty, term, tap, listener, poller, rx, unsent: VecDeque::new(), encoded: false, on_mark, after_turn };
     std::thread::Builder::new().name("shell".into()).spawn(move || {
         if let Err(e) = shell.run() {
-            eprintln!("ffs: lost a shell: {e}");
+            log!("lost a shell: {e}");
         }
         let _ = shell.pty.deregister(&shell.poller);
     })?;

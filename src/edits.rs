@@ -117,7 +117,7 @@ impl Edits {
         std::thread::spawn(move || {
             let mut told = |documents| proxy.send_event(UserEvent::Edited(session, documents)).is_ok();
             if let Err(e) = run(&ours, send, &messages, &mut told) {
-                eprintln!("ffs: cannot follow what the agent changes: {e}");
+                log!("cannot follow what the agent changes: {e}");
             }
         });
         Some(Self { changes, closed: false, over: false, stop })
