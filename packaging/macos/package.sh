@@ -13,4 +13,7 @@ done
 iconutil -c icns -o "$app/Contents/Resources/ffs.icns" "$work/ffs.iconset"
 codesign --force --sign - "$app"
 ln -s /Applications "$work/image/Applications"
-hdiutil create -volname ffs -srcfolder "$work/image" -ov -format UDZO "dist/ffs-$version-macos.dmg"
+df -h "$work"
+# hdiutil can guess the volume too small for the app. Unused space is compressed away.
+# shortcut: fixed size, raise it when the app comes near 500 MB
+hdiutil create -volname ffs -size 500m -srcfolder "$work/image" -ov -format UDZO "dist/ffs-$version-macos.dmg"
