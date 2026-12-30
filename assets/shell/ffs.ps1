@@ -1,8 +1,9 @@
 # ffs shell integration for PowerShell (OSC 133 and 7).
 
 if ($global:FfsShell) { return }
-$global:FfsShell = @{ Prompt = $function:prompt; ReadLine = $function:PSConsoleHostReadLine; Ran = $false; Settings = $env:FFS_SETTINGS }
-Remove-Item Env:\FFS_SETTINGS -ErrorAction Ignore
+$global:FfsShell = @{ Prompt = $function:prompt; ReadLine = $function:PSConsoleHostReadLine; Ran = $false; Settings = $env:FFS_SETTINGS; Key = "ffs=$env:FFS_KEY$([char]7)" }
+# With the key ffs knows that a mark is ours and not part of some text, so no program gets to see it.
+Remove-Item Env:\FFS_SETTINGS, Env:\FFS_KEY -ErrorAction Ignore
 
 # Whether ffs hides the prompt above a box of its own. Read each time, the setting may change.
 function global:Test-FfsBox {
@@ -18,12 +19,12 @@ function global:prompt {
     $marks = ''
     if ($ffs.Ran) {
         $exit = if ($ok) { 0 } elseif ($code) { $code } else { 1 }
-        $marks = "$([char]27)]133;D;$exit$([char]7)"
+        $marks = "$([char]27)]133;D;$exit;$($ffs.Key)"
         $ffs.Ran = $false
     }
     $folder = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
     $folder = [uri]::EscapeDataString($folder.Replace('\', '/').TrimStart('/')).Replace('%2F', '/').Replace('%3A', ':')
-    [Console]::Write("$marks$([char]27)]7;file:///$folder$([char]7)$([char]27)]133;A$([char]7)")
+    [Console]::Write("$marks$([char]27)]7;file:///$folder#$($ffs.Key)$([char]27)]133;A;$($ffs.Key)")
 
     $global:LASTEXITCODE = $code
     if (-not $ok) { Write-Error 'ffs' -ErrorAction Ignore }
@@ -32,7 +33,7 @@ function global:prompt {
     # PSReadLine loses its place for good when a prompt wraps in a narrow pane, and then types over it.
     if (-not $text -or (Test-FfsBox)) { $text = 'PS> ' }
     $ffs.Lines = $text.Split("`n").Count - 1
-    "$text$([char]27)]133;B$([char]7)"
+    "$text$([char]27)]133;B;$($ffs.Key)"
 }
 
 # ffs pastes several lines with this key, so that they do not run one by one.
@@ -72,7 +73,7 @@ if ($global:FfsShell.ReadLine) {
         $line = & $global:FfsShell.ReadLine
         if ("$line".Trim()) {
             $text = if ($line.Length -lt 8000) { ';cmdline_url=' + [uri]::EscapeDataString($line) }
-            [Console]::Write("$([char]27)]133;C$text$([char]7)")
+            [Console]::Write("$([char]27)]133;C$text;$($global:FfsShell.Key)")
             $global:FfsShell.Ran = $true
         }
         $line

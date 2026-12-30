@@ -44,6 +44,7 @@ const DOCS = [
     ['shells', 'Shells', 'Choose a shell, add one, and be the default terminal on Windows.', ['Shells', 'Default terminal on Windows', 'TERM on Linux']],
   ]],
   ['Reference', [
+    ['safety', 'Safety', 'What printed text, folders and agents cannot do in ffs.', ['Safety']],
     ['files', 'What it installs', 'Every file, folder and registry key, and how to remove them.', ['3. What it installs']],
     ['troubleshooting', 'Troubleshooting', 'Slow prompts, missing devices, warnings and unknown terminals.', ['file:troubleshooting.md', 'Starts fast, stays out of the way']],
     ['build', 'Build from source', 'Toolchains, tests and packages.', ['Build from source']],
@@ -143,7 +144,7 @@ function frame({ file, title, about, body, kind = '' }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(about)}">
-<meta name="theme-color" content="#eff5ec">
+<meta name="theme-color" content="#f2f2f2">
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(about)}">
 <meta property="og:type" content="website">
@@ -209,7 +210,7 @@ for (const [n, page] of pages.entries()) {
   }
   const toc = heads.length > 1 ? `<aside class="toc" aria-label="On this page"><h2>On this page</h2>${heads.map(([, depth, id, label]) => `<a class="d${depth}" href="#${id}">${label}</a>`).join('')}</aside>` : '<aside class="toc"></aside>';
   const near = (p, label) => (p ? `<a href="${p.id}.html"><span>${label}</span>${p.title}</a>` : '<span></span>');
-  if (page.id === 'index') html = `<figure class="film"><video src="../films/main.mp4" poster="../films/main.jpg" width="1438" height="898" muted loop playsinline preload="none" aria-label="Commands with run times, a chart and a photo in the output, a PDF and code next to the shell, a split, a session that is detached and attached, and four themes"></video></figure>\n${html}`;
+  if (page.id === 'index') html = `<figure class="film"><video src="../films/main.mp4" poster="../films/main.jpg" width="1438" height="898" muted loop playsinline preload="none" aria-label="Commands with run times, a chart and a photo in the output, a PDF and code next to the shell, a split, one command typed in two panes, a session that is detached and attached, and four themes"></video></figure>\n${html}`;
   write(page.file, frame({ file: page.file, title: `${page.title}, ffs docs`, about: page.about, kind: 'docs', body: `<div class="book">
 ${side(page.id)}
 <article class="prose">

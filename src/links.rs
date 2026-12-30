@@ -129,6 +129,24 @@ fn candidate(chars: &[char], at: usize) -> Option<Range<usize>> {
     (start..end).contains(&at).then_some(start..end)
 }
 
+/// The host of a web address, with its port. None if a browser could read it in another way.
+pub fn host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', '\\', '?', '#']).next()?.rsplit('@').next()?.to_lowercase();
+    let plain = |c: char| c.is_ascii_alphanumeric() || ".-:[]".contains(c);
+    (!host.is_empty() && host.chars().all(plain)).then_some(host)
+}
+
+/// Whether a web address stays on this computer.
+pub fn is_here(url: &str) -> bool {
+    let Some(host) = host(url) else { return false };
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => &host,
+    };
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]") || name.ends_with(".localhost")
+}
+
 pub fn resolve(word: &str, folder: Option<&Path>) -> Option<Target> {
     static PLACE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(.+?)(?::([0-9]+)(?::[0-9]+)?|\(([0-9]+)(?:,[0-9]+)?\))$").expect("a pattern"));
@@ -147,7 +165,7 @@ pub fn resolve(word: &str, folder: Option<&Path>) -> Option<Target> {
     };
     let file = |name: &str| {
         // Windows signs in to \\server\share just to look whether a file is there.
-        if name.is_empty() || name.replace('/', "\\").starts_with("\\\\") {
+        if name.is_empty() || name.replace('/', "\\").starts_with("\\\\") || crate::marks::is_away(name) {
             return None;
         }
         let path = match name.strip_prefix('~').filter(|rest| rest.starts_with(['/', '\\'])) {
@@ -220,6 +238,18 @@ mod tests {
         let chars: Vec<char> = text.chars().collect();
         let at = text[..text.find(under).unwrap()].chars().count();
         candidate(&chars, at).map(|range| chars[range].iter().collect())
+    }
+
+    #[test]
+    fn addresses_that_leave_this_computer_are_known() {
+        for url in ["http://localhost:3000/a", "http://127.0.0.1", "https://[::1]:80/", "http://app.localhost/?q=a"] {
+            assert!(is_here(url), "{url}");
+        }
+        let away = ["https://a.b", "http://localhost.a.b", "http://a.b\\@localhost", "http://localhost@a.b"];
+        for url in away.into_iter().chain(["http://a.b/@localhost", "http://a.b?@localhost", "http://local\thost.a"]) {
+            assert!(!is_here(url), "{url}");
+        }
+        assert_eq!(host("https://me@A.b:80/c?d").as_deref(), Some("a.b:80"));
     }
 
     #[test]

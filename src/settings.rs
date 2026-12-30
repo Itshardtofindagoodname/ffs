@@ -52,7 +52,7 @@ use Kind::*;
 const CURSOR_ANIMATIONS: [&str; 10] =
     ["off", "ripple", "echo", "sparkle", "fire", "bubbles", "orbit", "lightning", "petals", "confetti"];
 
-static SETTINGS: [Setting; 53] = [
+static SETTINGS: [Setting; 54] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -98,6 +98,7 @@ static SETTINGS: [Setting; 53] = [
     setting("keep-sessions", &["keep_sessions"], "Keep shells when a window closes", Switch),
     setting("tmux-keys", &["tmux_keys"], "Keys of tmux", Switch),
     setting("paste-warning", &["paste_warning"], "Ask before a paste that runs by itself", Switch),
+    setting("program-copy", &["program_copy"], "Let programs copy to the clipboard", Switch),
     setting(
         "drop-down-key",
         &["drop_down_key"],
@@ -723,7 +724,10 @@ impl Panel {
                     .chain(section("Start", named(&["background", "prewarm"])))
                     .chain(section("Sessions", named(&["keep-sessions", "tmux-keys"])))
                     .chain(section("Drop-down window", named(&["drop-down-key", "drop-down-height"])))
-                    .chain(section("Terminal", named(&["paste-warning", "notifications", "scrollback", "recording"])))
+                    .chain(section(
+                        "Terminal",
+                        named(&["paste-warning", "program-copy", "notifications", "scrollback", "recording"]),
+                    ))
                     .chain([Row::Head("Packs"), Row::Note("Drop a pack (.zip) here to add its themes and effects.")])
                     .collect()
             }
@@ -1697,6 +1701,7 @@ fn hint(name: &str) -> &'static str {
         "background" => "Windows open at once, even after you closed the last one",
         "keep-sessions" => "They go on in the background, ffs attach brings them back",
         "tmux-keys" => "Ctrl+B, then d detaches, s lists sessions, % and \" split",
+        "program-copy" => "Only the one you are in, and ffs tells you",
         "paste-warning" => "Some shells run every line at once, like cmd",
         "drop-down-key" => "Shows it from any program, and hides it again. ffs has to be running",
         "prewarm" => "New tabs do not have to wait for their prompt",

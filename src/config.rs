@@ -198,6 +198,7 @@ pub struct Config {
     pub tmux_keys: bool,
     /// Asks before a paste that the shell would run by itself.
     pub paste_warning: bool,
+    pub program_copy: bool,
     /// Works everywhere and shows a window at the top of the screen, like "Ctrl+`", or "off".
     pub drop_down_key: String,
     /// How much of the screen that window takes, in percent.
@@ -272,6 +273,7 @@ impl Default for Config {
             keep_sessions: false,
             tmux_keys: false,
             paste_warning: true,
+            program_copy: true,
             drop_down_key: "off".into(),
             drop_down_height: 50,
             shell_integration: true,

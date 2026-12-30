@@ -534,7 +534,7 @@ impl Shell {
         let size = GridSize { cols: 120, lines: 30 };
         let window = WindowSize { num_cols: 120, num_lines: 30, cell_width: 10, cell_height: 20 };
         let term = Arc::new(FairMutex::new(Term::new(term::Config::default(), &size, VoidListener)));
-        let source = pty::Source::Shell(tty::new(&options, window, 0).unwrap());
+        let source = pty::Source::Shell(tty::new(&options, window, 0).unwrap(), None);
         let tap = Arc::new(Tap::default());
         let pty = pty::spawn(source, term.clone(), tap.clone(), VoidListener, |_, _| None, || {}).unwrap();
         Self { term, tap, pty }

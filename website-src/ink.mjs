@@ -6,8 +6,8 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 process.chdir(import.meta.dirname);
 const OUT = '../website/';
 const pages = readdirSync('pages').map((f) => readFileSync(`pages/${f}`, 'utf8')).join('');
-// From #00573a, where the picture is black, to white.
-const INK = 'format=gray,format=rgb24,lutrgb=r=val:g=87+val*168/255:b=58+val*197/255';
+// From #2b6777, where the picture is black, to white.
+const INK = 'format=gray,format=rgb24,lutrgb=r=43+val*212/255:g=103+val*152/255:b=119+val*136/255';
 const print = (from, to, ...how) => execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', OUT + from, '-vf', INK, ...how, OUT + to]);
 mkdirSync(`${OUT}images/ink`, { recursive: true });
 for (const name of new Set([...pages.matchAll(/images\/ink\/([\w-]+\.(?:webp|jpg))/g)].map((m) => m[1]))) {

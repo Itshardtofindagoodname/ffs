@@ -11,6 +11,8 @@ pub enum Request {
     Show {
         session: u64,
         tab: bool,
+        /// An agent wants it, so the user decides about addresses that are not on this computer.
+        ask: bool,
         target: String,
     },
     /// Close the preview next to this shell.
@@ -29,8 +31,14 @@ impl Request {
     fn to_line(&self) -> Option<String> {
         Some(match self {
             Request::Open(dir) => format!("open {}\n", dir.to_str().filter(|d| !d.contains('\n'))?),
-            Request::Show { session, tab, target } => {
-                let place = if *tab { "tab" } else { "side" };
+            Request::Show { session, tab, ask, target } => {
+                let place = if *ask {
+                    "ask"
+                } else if *tab {
+                    "tab"
+                } else {
+                    "side"
+                };
                 format!("show {session} {place} {}\n", Some(target).filter(|t| !t.contains('\n'))?)
             }
             Request::Hide(session) => format!("hide {session}\n"),
@@ -49,7 +57,7 @@ impl Request {
             Some(("show", rest)) => {
                 let mut parts = rest.splitn(3, ' ');
                 let (session, place, target) = (parts.next()?.parse().ok()?, parts.next()?, parts.next()?);
-                Some(Request::Show { session, tab: place == "tab", target: target.into() })
+                Some(Request::Show { session, tab: place == "tab", ask: place == "ask", target: target.into() })
             }
             Some(("hide", session)) => Some(Request::Hide(session.parse().ok()?)),
             Some(("update", version)) => Some(Request::Update(version.into())),
@@ -147,7 +155,8 @@ mod tests {
     fn requests_survive_the_trip() {
         for r in [
             Request::Open("C:/my projects/ünï".into()),
-            Request::Show { session: 7, tab: true, target: "C:/my notes/a b.md:12".into() },
+            Request::Show { session: 7, tab: true, ask: false, target: "C:/my notes/a b.md:12".into() },
+            Request::Show { session: 7, tab: false, ask: true, target: "https://a.b".into() },
             Request::Hide(3),
             Request::Update("1.2.3".into()),
             Request::Remote("remove My phone".into()),

@@ -1,6 +1,7 @@
 //! The small dialogs of git: a commit, a branch, a pull request, and questions before something is lost.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -8,6 +9,7 @@ use crate::font::UiFont::{self, Medium, Mono, SemiBold};
 use crate::fx::ease_out;
 use crate::git::{Change, Do, Draft, Status};
 use crate::gpu::{Frame, Rect};
+use crate::links;
 use crate::motion::Id;
 use crate::theme::{Theme, Ui, mix};
 use crate::ui::{self, Action, icon};
@@ -105,6 +107,8 @@ enum What {
     Sure(Do),
     /// Whether to type this, which the shell runs right away.
     Paste(String),
+    /// Whether an agent may open this address next to the shell with this number.
+    Page(u64, String),
 }
 
 pub struct Form {
@@ -128,6 +132,7 @@ pub struct Form {
     pick: Option<Pick>,
     /// What became of asking the server for new branches.
     news: &'static str,
+    since: Instant,
 }
 
 /// What a key or a click leads to.
@@ -140,8 +145,11 @@ pub enum Next {
     Refresh(bool),
     Go(Do),
     Type(String),
+    Look(u64, String),
 }
 
+/// How long a question that nobody asked for has to be there before Enter counts.
+const READ: Duration = Duration::from_millis(1500);
 const SHOWN: usize = 6;
 const FILE: f32 = 28.0;
 const CHOICE: f32 = 30.0;
@@ -173,6 +181,7 @@ impl Form {
             busy,
             pick,
             news,
+            since: Instant::now(),
         }
     }
 
@@ -346,6 +355,15 @@ impl Form {
         Self::new(PathBuf::new(), What::Paste(text), title, about, vec!["Paste and run"])
     }
 
+    pub fn page(session: u64, url: String) -> Self {
+        let title = links::host(&url).map_or("Open this address?".into(), |host| format!("Open a page of {host}?"));
+        let long = url.chars().count();
+        let shown: String = url.chars().filter(|c| !c.is_control()).take(100).collect();
+        let about =
+            format!("An agent wants to show it. Its owner gets to know all {long} characters of the address: {shown}");
+        Self::new(PathBuf::new(), What::Page(session, url), title, about, vec!["Open it"])
+    }
+
     /// For a screen reader.
     pub fn said(&self) -> String {
         let field = self.fields.get(self.focus).map_or("", |field| field.label);
@@ -366,6 +384,9 @@ impl Form {
         }
         if let What::Paste(text) = &self.what {
             return Next::Type(text.clone());
+        }
+        if let What::Page(session, url) = &self.what {
+            return Next::Look(*session, url.clone());
         }
         let text = |i: usize| self.fields.get(i).map(|f| f.text.trim().to_owned()).unwrap_or_default();
         let files = || self.files.iter().filter(|f| f.1).map(|f| f.0.clone()).collect::<Vec<_>>();
@@ -394,7 +415,7 @@ impl Form {
             What::Rename(old) => Do::Rename(old.clone(), name()),
             What::Request => Do::Request { title: text(0), about: text(1), base: text(2) },
             What::Sure(what) => what.clone(),
-            What::Paste(_) => return Next::Stay,
+            What::Paste(_) | What::Page(..) => return Next::Stay,
         })
     }
 
@@ -428,6 +449,8 @@ impl Form {
         let long = field.as_ref().is_some_and(|f| f.lines > 1);
         match key {
             Key::Named(NamedKey::Escape) => return Next::Close,
+            // It comes while the user types to the agent, so an Enter may still be meant for that.
+            Key::Named(NamedKey::Enter) if matches!(self.what, What::Page(..)) && self.since.elapsed() < READ => {}
             Key::Named(NamedKey::Enter) if ctrl || !long => return self.submit(0),
             _ if self.busy => {}
             Key::Named(NamedKey::F5) => return self.refresh(),
@@ -840,6 +863,15 @@ mod tests {
 
     fn press(form: &mut Form, key: NamedKey) -> Next {
         form.key(&Key::Named(key), None, ModifiersState::empty())
+    }
+
+    #[test]
+    fn enter_does_not_open_a_page_that_has_just_come_up() {
+        let mut form = Form::page(7, "https://a.b/c".into());
+        assert_eq!(form.key(&Key::Named(NamedKey::Enter), None, ModifiersState::empty()), Next::Stay);
+        form.since = Instant::now().checked_sub(READ).unwrap();
+        let next = form.key(&Key::Named(NamedKey::Enter), None, ModifiersState::empty());
+        assert_eq!(next, Next::Look(7, "https://a.b/c".into()));
     }
 
     #[test]

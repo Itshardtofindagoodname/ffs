@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -79,6 +79,8 @@ pub struct App {
     next_session: u64,
     notice: Option<String>,
     news: Option<String>,
+    /// The hosts whose pages agents may open until ffs ends.
+    allowed: HashSet<String>,
     history: Option<History>,
     recorder: Option<Recorder>,
     /// Behind the text.
@@ -1417,6 +1419,7 @@ impl App {
             detached: Vec::new(),
             next_session: 0,
             notice: config_error.or(font_error),
+            allowed: HashSet::new(),
             news: crate::log::crashed().then(|| "ffs broke the last time. ffs log shows where the report is.".into()),
             history: None,
             recorder: None,
@@ -1924,8 +1927,21 @@ impl App {
                 self.open_window(event_loop, &dir, platform::current_env());
                 self.tell_of_detached();
             }
-            Request::Show { session, tab, target } => {
+            Request::Show { session, tab, ask, target } => {
                 let Some(target) = links::resolve(&target, None) else { return };
+                if let Target::Web(url) = &target
+                    && ask
+                    && !links::is_here(url)
+                    && !links::host(url).is_some_and(|host| self.allowed.contains(&host))
+                {
+                    let place = self.tab_of(session).and_then(|(id, _)| self.windows.get_mut(&id));
+                    // Something half written is not thrown away for this. The agent can try again.
+                    if let Some(win) = place.filter(|win| win.form.is_none()) {
+                        win.form = Some(Form::page(session, url.clone()));
+                        win.window.request_redraw();
+                    }
+                    return;
+                }
                 if let Some((id, i, j)) = self.find(session).or_else(|| self.agent_pane()) {
                     self.windows[&id].tabs[i].panes[j].session.tap.tell(&remote::offer(&target));
                 }
@@ -2782,6 +2798,17 @@ impl App {
             Next::Type(text) => {
                 win.form = None;
                 self.type_in(id, |mode| Some(keys::paste(&text, mode)));
+            }
+            Next::Look(session, url) => {
+                win.form = None;
+                self.allowed.extend(links::host(&url));
+                let (target, place) = (Target::Web(url), self.tab_of(session));
+                if let Some((id, i, j)) = self.find(session).or_else(|| self.agent_pane()) {
+                    self.windows[&id].tabs[i].panes[j].session.tap.tell(&remote::offer(&target));
+                }
+                if let Some((id, i)) = place {
+                    self.look_at(id, i, target, false);
+                }
             }
             Next::Go(what) => {
                 if let Some(repo) = win.form.as_ref().map(|form| form.repo.clone()) {
@@ -4566,7 +4593,15 @@ impl App {
                 pane.session.title.clear();
                 win.seen();
             }
-            TermEvent::ClipboardStore(ClipboardType::Clipboard, text) => self.copy(text),
+            // Only the program the user is with, and not without a word: any printed text can ask for this.
+            TermEvent::ClipboardStore(ClipboardType::Clipboard, text)
+                if self.config.program_copy && visible && win.focused && win.tabs[i].focus == j =>
+            {
+                let long = text.chars().count();
+                self.copy(text);
+                self.news = Some(format!("What runs here has put {long} characters into the clipboard."));
+                self.redraw_all();
+            }
             TermEvent::Bell => self.call_user(session, "wants your attention"),
             TermEvent::ChildExit(_) | TermEvent::Exit => self.close_pane(event_loop, id, i, j),
             _ => {}
@@ -4583,7 +4618,7 @@ impl App {
                 }
                 ShellEvent::Done { command, took, failed } => {
                     pane.session.took = Some(took);
-                    if let Some(history) = &mut self.history {
+                    if let Some(history) = self.history.as_mut().filter(|_| pane.session.marked) {
                         history.add(pane.session.folder.as_deref(), &command);
                     }
                     if took >= LONG {
@@ -4620,7 +4655,8 @@ impl App {
             }
             ShellEvent::Done { command, took, failed } => {
                 pane.session.took = Some(took);
-                if let Some(history) = &mut self.history {
+                // Other shells cannot prove that a command was really theirs.
+                if let Some(history) = self.history.as_mut().filter(|_| pane.session.marked) {
                     history.add(pane.session.folder.as_deref(), &command);
                 }
                 win.window.request_redraw();

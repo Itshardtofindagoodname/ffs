@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::{Config, Shell};
+use crate::marks::is_away;
 
 const SCRIPTS: &[(&str, &[u8])] = &[
     ("ffs.ps1", include_bytes!("../assets/shell/ffs.ps1")),
@@ -17,6 +18,8 @@ pub struct Launch {
     pub env: HashMap<String, String>,
     /// It marks its prompts and commands.
     pub marked: bool,
+    /// Shows that the marks come from our scripts. They take it out of the environment.
+    pub key: Option<String>,
 }
 
 impl Launch {
@@ -25,12 +28,17 @@ impl Launch {
             Some(shell) => (shell.program.clone(), shell.args.clone()),
             None => default_shell(),
         };
-        let mut launch = Self { program, args, env: HashMap::new(), marked: false };
+        let mut launch = Self { program, args, env: HashMap::new(), marked: false, key: None };
         if config.shell_integration {
             match write_files("shell", SCRIPTS) {
                 Ok(dir) => launch.add_scripts(&dir),
                 Err(e) => log!("no command blocks, the shell scripts could not be written: {e}"),
             }
+        }
+        if launch.marked {
+            let key = crate::remote::random(18);
+            launch.env.insert("FFS_KEY".into(), key.clone());
+            launch.key = Some(key);
         }
         launch
     }
@@ -214,7 +222,12 @@ pub fn branch(folder: &Path) -> Option<String> {
     let git = folder.ancestors().map(|dir| dir.join(".git")).find(|git| git.exists())?;
     let git = if git.is_file() {
         let text = std::fs::read_to_string(&git).ok()?;
-        git.parent()?.join(text.strip_prefix("gitdir:")?.trim())
+        let git = git.parent()?.join(text.strip_prefix("gitdir:")?.trim());
+        // Whoever made the folder chose this path, the user did not.
+        if is_away(&git.to_string_lossy()) && !is_away(&folder.to_string_lossy()) {
+            return None;
+        }
+        git
     } else {
         git
     };
@@ -232,7 +245,7 @@ mod tests {
 
     fn launch(program: &str, args: &[&str]) -> Launch {
         let args = args.iter().map(|a| a.to_string()).collect();
-        let mut launch = Launch { program: program.into(), args, env: HashMap::new(), marked: false };
+        let mut launch = Launch { program: program.into(), args, env: HashMap::new(), marked: false, key: None };
         launch.add_scripts(Path::new("/it's"));
         launch
     }

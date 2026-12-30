@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What ffs is, ffs docs</title>
 <meta name="description" content="What the terminal does differently, and when another one suits you better.">
-<meta name="theme-color" content="#eff5ec">
+<meta name="theme-color" content="#f2f2f2">
 <meta property="og:title" content="What ffs is, ffs docs">
 <meta property="og:description" content="What the terminal does differently, and when another one suits you better.">
 <meta property="og:type" content="website">
@@ -31,10 +31,10 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html" aria-current="page">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html" aria-current="page">What ffs is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>What ffs is</h1></div></header>
-<figure class="film"><video src="../films/main.mp4" poster="../films/main.jpg" width="1438" height="898" muted loop playsinline preload="none" aria-label="Commands with run times, a chart and a photo in the output, a PDF and code next to the shell, a split, a session that is detached and attached, and four themes"></video></figure>
+<figure class="film"><video src="../films/main.mp4" poster="../films/main.jpg" width="1438" height="898" muted loop playsinline preload="none" aria-label="Commands with run times, a chart and a photo in the output, a PDF and code next to the shell, a split, one command typed in two panes, a session that is detached and attached, and four themes"></video></figure>
 <p>ffs is a terminal emulator for Windows, macOS and Linux, written in Rust and drawn on the GPU. The name stands for
 &quot;for fun&#39;s sake&quot;: a terminal is where many of us spend the day, and it can be pleasant to look at without getting slower
 or getting in the way.</p>
@@ -64,6 +64,10 @@ become one sign in fonts that have it.</li>
 <li><strong>For every keyboard, language and reader.</strong> Programs get every key with the kitty keyboard protocol, Hebrew and Arabic
 run from right to left, and screen readers read the output. See <a href="../docs/keys.html#keys-for-programs">Keys for programs</a> and
 <a href="../docs/readers.html">Screen readers</a>.</li>
+<li><strong>Printed text stays text.</strong> A file you print cannot pass for a command, send your sign-in to another computer or copy
+behind your back, and an agent asks before it opens a page from the internet. See <a href="../docs/safety.html">Safety</a>.</li>
+<li><strong>One key, one window.</strong> <code>ffs drop-down-key F12</code> brings a window down from the top of the screen in any program, and
+<kbd>Ctrl+Shift+X</kbd> types in all panes of a tab at once. See <a href="../docs/panes.html">Panes and tabs</a>.</li>
 <li><strong>It starts fast.</strong> On the computer it was built on, a cold start shows a window in about 275 ms and a new window
 from the background in about 55 ms. See <a href="../compare.html">the comparison</a>.</li>
 </ul>

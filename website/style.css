@@ -5,7 +5,8 @@
 @font-face { font-family: "Instrument Sans"; src: url(fonts/InstrumentSans.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: "Spline Sans Mono"; src: url(fonts/SplineSansMono.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
 :root {
-  --ink: #00573a; --paper: #eff5ec; --white: #f8fbf6; --tint: #dbe9dc; --rule: #a5c7b4; --quiet: #35705a;
+  /* --tint is half --rule, half --white: small text could not be read well on --rule itself. */
+  --ink: #2b6777; --paper: #f2f2f2; --white: #ffffff; --rule: #c8d8e4; --sea: #52ab98; --tint: #e3ebf1; --quiet: #2b6777;
   --text: var(--ink); --back: var(--paper); --mark: var(--ink);
   --dots: Handjet, monospace; --text-font: "Instrument Sans", sans-serif; --mono: "Spline Sans Mono", monospace;
   --punch: clamp(18px, 3vw, 44px); --edge: calc(var(--punch) + clamp(14px, 3.2vw, 56px)); --bar: 64px; --ease: cubic-bezier(.2, .8, .2, 1);
@@ -65,7 +66,7 @@ kbd { white-space: nowrap; padding: .1em .45em .14em; border-radius: 5px; box-sh
 .palette { width: min(640px, 100% - 32px); margin: 12vh auto auto; padding: 0; border: 0; border-radius: 12px; background: var(--paper); color: var(--ink); box-shadow: 0 30px 80px rgb(0 0 0 / .4); overflow: hidden; }
 .palette[open] { animation: open .2s var(--ease); }
 @keyframes open { from { opacity: 0; translate: 0 -8px; } }
-.palette::backdrop { background: rgb(0 87 58 / .28); }
+.palette::backdrop { background: rgb(43 103 119 / .28); }
 .palette input { width: 100%; padding: 18px 22px; border: 0; border-bottom: 1px solid var(--rule); outline: 0; font-size: 20px; background: none; }
 .palette input::placeholder { color: var(--quiet); }
 .palette ul { max-height: min(460px, 56vh); overflow-y: auto; padding: 8px; }
@@ -236,7 +237,7 @@ kbd { white-space: nowrap; padding: .1em .45em .14em; border-radius: 5px; box-sh
 .player { display: grid; grid-template-columns: minmax(250px, 21vw) minmax(0, 1fr); gap: clamp(32px, 4vw, 72px); align-items: center; }
 .chapters { width: 100%; }
 .chapters button { position: relative; width: 100%; padding: 11px 0; text-align: left; color: var(--quiet); }
-.chapters button::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: linear-gradient(var(--ink), var(--ink)) 0 / calc(var(--done, 0) * 100%) 100% no-repeat, var(--rule); }
+.chapters button::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: linear-gradient(var(--sea), var(--sea)) 0 / calc(var(--done, 0) * 100%) 100% no-repeat, var(--rule); }
 .chapters button:hover, .chapters [aria-current] { color: var(--text); }
 .tmux { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 18px 36px; }
 .tmux dd { color: var(--quiet); }
@@ -407,7 +408,7 @@ body::before { left: 0; border-right: 1px dashed var(--rule); }
 body::after { right: 0; border-left: 1px dashed var(--rule); }
 .sheet { background: none; }
 .sheet + .sheet, .foot { border-top: 2px dashed var(--rule); }
-::selection { background: var(--ink); color: var(--paper); }
+::selection { background: var(--rule); color: var(--ink); }
 h1, h2 { font: 600 clamp(38px, 3.9vw, 62px)/.98 var(--dots); letter-spacing: 0; }
 .hero h1 { font-size: clamp(52px, 6vw, 96px); line-height: .88; }
 /* ---------- The header ---------- */
@@ -427,7 +428,7 @@ h1, h2 { font: 600 clamp(38px, 3.9vw, 62px)/.98 var(--dots); letter-spacing: 0; 
 
 /* A ticket: punched at both ends. */
 .button { padding: 13px 28px; border-radius: 0; background: var(--ink); color: var(--paper) !important; -webkit-mask: radial-gradient(circle at 0 50%, transparent 7px, #000 7.6px) 0 / 51% 100% no-repeat, radial-gradient(circle at 100% 50%, transparent 7px, #000 7.6px) 100% / 51% 100% no-repeat; mask: radial-gradient(circle at 0 50%, transparent 7px, #000 7.6px) 0 / 51% 100% no-repeat, radial-gradient(circle at 100% 50%, transparent 7px, #000 7.6px) 100% / 51% 100% no-repeat; }
-.button:hover { background: #003d29; }
+.button:hover { background: var(--white); color: var(--ink) !important; box-shadow: inset 0 0 0 1.5px var(--ink); }
 .files-list article:not(.mine) .button { background: var(--tint); color: var(--ink) !important; box-shadow: none; }
 
 /* ---------- Pictures. Their files are in the ink of the page already, see website-src/ink.mjs ---------- */
@@ -443,14 +444,14 @@ h1, h2 { font: 600 clamp(38px, 3.9vw, 62px)/.98 var(--dots); letter-spacing: 0; 
 
 /* ---------- Drawn to scale ---------- */
 .legend { color: var(--quiet); font: 400 14px/1.4 var(--mono); }
-.legend::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 9px; border-radius: 50%; background: var(--ink); }
+.legend::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 9px; border-radius: 50%; background: var(--sea); }
 .chart { container-type: inline-size; display: grid; align-content: space-evenly; gap: 16px; --dot: calc((100cqi - 390px) / var(--most)); }
 .chart li { display: grid; grid-template-columns: 214px minmax(0, 1fr); gap: 5px 26px; align-items: center; }
 .chart b { grid-row: span 2; font-size: 19px; line-height: 1.25; }
 .chart b small { display: block; color: var(--quiet); font-size: 15px; font-weight: 400; }
 .run { display: flex; align-items: center; gap: 12px; font: 400 14px/1.2 var(--mono); white-space: nowrap; }
 .run i { flex: none; width: calc(var(--n) * var(--dot)); height: var(--dot); min-height: 5px; background: radial-gradient(circle, transparent calc(var(--dot) * .24), var(--ink) calc(var(--dot) * .28) calc(var(--dot) * .36), transparent calc(var(--dot) * .42)) 0 50% / var(--dot) var(--dot) repeat-x; }
-.own .run i { height: calc(var(--dot) * 2); background: radial-gradient(circle, var(--ink) calc(var(--dot) * .4), transparent calc(var(--dot) * .46)) 0 0 / var(--dot) var(--dot); }
+.own .run i { height: calc(var(--dot) * 2); background: radial-gradient(circle, var(--sea) calc(var(--dot) * .4), transparent calc(var(--dot) * .46)) 0 0 / var(--dot) var(--dot); }
 .run em { font-style: normal; }
 .own .run em { font-weight: 700; }
 .js .run i { clip-path: inset(0 100% 0 0); }
@@ -464,10 +465,10 @@ h1, h2 { font: 600 clamp(38px, 3.9vw, 62px)/.98 var(--dots); letter-spacing: 0; 
 .grids b { font: 600 18px/1.3 var(--text-font); }
 .grids svg { display: block; width: 100%; margin-bottom: 5px; }
 .grids path { stroke: var(--rule); stroke-width: 7; stroke-linecap: round; }
-.grids .own path { stroke: var(--ink); }
+.grids .own path { stroke: var(--sea); }
 
 /* ---------- Punched tape ---------- */
-.tape { overflow: hidden; height: 112px; background: var(--ink); }
+.tape { overflow: hidden; height: 112px; background: var(--sea); }
 .tape > div { display: flex; width: max-content; }
 .tape svg { flex: none; display: block; }
 .tape path { stroke: var(--paper); stroke-width: 8.5; stroke-linecap: round; }
@@ -484,7 +485,7 @@ h1, h2 { font: 600 clamp(38px, 3.9vw, 62px)/.98 var(--dots); letter-spacing: 0; 
 .pen.thin { stroke-width: 1.5; }
 .pen.body { fill: var(--tint); }
 .paper-sheet { fill: var(--white); stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
-.carriage { fill: var(--ink); }
+.carriage { fill: var(--sea); }
 .key { cursor: pointer; }
 .key :is(circle, rect) { fill: var(--white); stroke: var(--ink); stroke-width: 2.5; }
 .key text { fill: var(--ink); font: 600 17px var(--mono); text-anchor: middle; }
@@ -498,7 +499,7 @@ h1, h2 { font: 600 clamp(38px, 3.9vw, 62px)/.98 var(--dots); letter-spacing: 0; 
 .teletype:focus-within .paper-sheet { stroke-width: 4; }
 
 /* ---------- What changes elsewhere ---------- */
-.ffs { border-radius: 0; box-shadow: 0 0 0 1.5px #00573a, 0 22px 40px -22px rgb(0 87 58 / .55); }
+.ffs { border-radius: 0; box-shadow: 0 0 0 1.5px #2b6777, 0 22px 40px -22px rgb(43 103 119 / .55); }
 .coats { justify-items: stretch; }
 .coats a { max-width: none; display: grid; place-items: center; }
 .coats svg { width: min(100%, (100svh - var(--bar) - 290px) / 8); }

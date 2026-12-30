@@ -43,7 +43,7 @@ pub fn show(target: &str, tab: bool) -> Result<Request, String> {
     let folder = std::env::current_dir().ok();
     let found = links::resolve(target, folder.as_deref());
     let found = found.ok_or_else(|| format!("There is no file or address {target}"))?;
-    Ok(Request::Show { session: session(), tab, target: found.to_string() })
+    Ok(Request::Show { session: session(), tab, ask: false, target: found.to_string() })
 }
 
 pub fn hide() -> Request {
@@ -97,7 +97,10 @@ fn call(params: &Value, send: &impl Fn(&Request) -> bool) -> Result<String, Stri
         Some("show_preview") => {
             let target = params["arguments"]["target"].as_str().ok_or("target is missing")?;
             // Always next to the agent. The user can move it to a tab of its own.
-            show(target, false)?
+            match show(target, false)? {
+                Request::Show { session, tab, target, .. } => Request::Show { session, tab, ask: true, target },
+                other => other,
+            }
         }
         Some("close_preview") => hide(),
         _ => return Err("There is no such tool.".into()),
@@ -106,6 +109,9 @@ fn call(params: &Value, send: &impl Fn(&Request) -> bool) -> Result<String, Stri
         return Err("ffs is not running.".into());
     }
     Ok(match request {
+        Request::Show { target, .. } if target.contains("://") && !links::is_here(&target) => {
+            format!("The user sees {target} now, or is asked first whether to open it.")
+        }
         Request::Show { target, .. } => format!("The user sees {target} now."),
         _ => "Closed.".into(),
     })

@@ -29,7 +29,8 @@ pub enum Msg {
 }
 
 pub enum Source {
-    Shell(Pty),
+    /// With the key of its marks.
+    Shell(Pty, Option<String>),
     #[cfg(windows)]
     Guest(Pipes),
     /// A session of another computer.
@@ -68,8 +69,8 @@ pub fn spawn<T: EventListener + Send + 'static>(
     let (tx, rx) = channel();
     let poller = Arc::new(Poller::new()?);
     let handle = Handle { tx, poller: poller.clone() };
-    let pty = match source {
-        Source::Shell(pty) => pty,
+    let (pty, key) = match source {
+        Source::Shell(pty, key) => (pty, key),
         Source::Peer(peer) => {
             peer.serve(rx, term, tap, listener)?;
             return Ok(handle);
@@ -80,8 +81,22 @@ pub fn spawn<T: EventListener + Send + 'static>(
             return Ok(handle);
         }
     };
-    let mut shell =
-        Loop { pty, term, tap, listener, poller, rx, unsent: VecDeque::new(), encoded: false, on_mark, after_turn };
+    let mut shell = Loop {
+        pty,
+        scanner: Scanner::new(key),
+        term,
+        tap,
+        listener,
+        poller,
+        rx,
+        unsent: VecDeque::new(),
+        encoded: false,
+        size: None,
+        settled: Instant::now(),
+        asks: false,
+        on_mark,
+        after_turn,
+    };
     std::thread::Builder::new().name("shell".into()).spawn(move || {
         if let Err(e) = shell.run() {
             log!("lost a shell: {e}");
@@ -161,8 +176,15 @@ fn resize_signal(size: WindowSize) -> Vec<u8> {
     [8, size.num_cols, size.num_lines].iter().flat_map(|n| n.to_le_bytes()).collect()
 }
 
+/// How long ConPTY may take to ask for the cursor, and to read the answer.
+const ASKING: Duration = Duration::from_millis(300);
+const READING: Duration = Duration::from_millis(30);
+/// How it asks.
+const WHERE: &[u8] = b"\x1b[6n";
+
 struct Loop<T: EventListener, M, A> {
     pty: Pty,
+    scanner: Scanner,
     term: Arc<FairMutex<Term<T>>>,
     tap: Arc<Tap>,
     listener: T,
@@ -171,6 +193,11 @@ struct Loop<T: EventListener, M, A> {
     unsent: VecDeque<u8>,
     /// A key went out in the encoding of Windows. From then on ConPTY waits for more after a lone escape.
     encoded: bool,
+    /// The size that comes next, and until when it has to wait, see `resize`.
+    size: Option<WindowSize>,
+    settled: Instant,
+    /// ConPTY is about to ask where the cursor is.
+    asks: bool,
     on_mark: M,
     after_turn: A,
 }
@@ -181,17 +208,14 @@ impl<T: EventListener, M: FnMut(Mark, &mut Term<T>) -> Option<Print>, A: FnMut()
         // SAFETY: `spawn` deregisters the pty before dropping it.
         unsafe { self.pty.register(&self.poller, interest, PollMode::Level)? };
         let mut parser: Processor = Processor::new();
-        let mut scanner = Scanner::default();
         let mut buffer = vec![0; TURN];
         let mut events = Events::new();
         let mut more = false;
         loop {
             let held_until = parser.sync_timeout().sync_timeout();
-            let timeout = if more {
-                Some(Duration::ZERO)
-            } else {
-                held_until.map(|at| at.saturating_duration_since(Instant::now()))
-            };
+            let due = held_until.into_iter().chain(self.size.map(|_| self.settled)).min();
+            let timeout =
+                if more { Some(Duration::ZERO) } else { due.map(|at| at.saturating_duration_since(Instant::now())) };
             events.clear();
             match self.poller.wait(&mut events, timeout) {
                 Err(e) if e.kind() != ErrorKind::Interrupted => return Err(e),
@@ -211,13 +235,14 @@ impl<T: EventListener, M: FnMut(Mark, &mut Term<T>) -> Option<Print>, A: FnMut()
                         self.encoded |= cfg!(windows) && bytes.starts_with(b"\x1b[") && bytes.ends_with(b"_");
                         self.unsent.extend(if self.encoded && bytes == b"\x1b" { ESCAPE } else { &bytes });
                     }
-                    Ok(Msg::Resize(size)) => self.pty.on_resize(size),
+                    Ok(Msg::Resize(size)) => self.size = Some(size),
                     Ok(Msg::Stop) | Err(TryRecvError::Disconnected) => return Ok(()),
                     Err(TryRecvError::Empty) => break,
                 }
             }
 
-            more = self.read(&mut buffer, &mut parser, &mut scanner)?;
+            self.resize();
+            more = self.read(&mut buffer, &mut parser)?;
 
             if let Some(ChildEvent::Exited(_)) = self.pty.next_child_event() {
                 self.listener.send_event(Event::Exit);
@@ -233,7 +258,21 @@ impl<T: EventListener, M: FnMut(Mark, &mut Term<T>) -> Option<Print>, A: FnMut()
         }
     }
 
-    fn read(&mut self, buffer: &mut [u8], parser: &mut Processor, scanner: &mut Scanner) -> io::Result<bool> {
+    /// After each new size ConPTY asks where the cursor is, but it takes only one answer for itself. When it has asked
+    /// twice by then, the shell gets the other answer as if it were typed.
+    fn resize(&mut self) {
+        let now = Instant::now();
+        if self.settled <= now
+            && let Some(size) = self.size.take()
+        {
+            self.pty.on_resize(size);
+            if cfg!(windows) {
+                (self.settled, self.asks) = (now + ASKING, true);
+            }
+        }
+    }
+
+    fn read(&mut self, buffer: &mut [u8], parser: &mut Processor) -> io::Result<bool> {
         let mut len = 0;
         while len < buffer.len() {
             match self.pty.reader().read(&mut buffer[len..]) {
@@ -249,7 +288,18 @@ impl<T: EventListener, M: FnMut(Mark, &mut Term<T>) -> Option<Print>, A: FnMut()
             return Ok(false);
         }
         let mut term = self.term.lock();
-        scanner.feed(&buffer[..len], |piece| take(piece, parser, &mut term, &self.tap, &mut self.on_mark));
+        let mut output = &buffer[..len];
+        if self.asks
+            && let Some(at) = output.windows(WHERE.len()).position(|bytes| bytes == WHERE)
+        {
+            self.scanner.feed(&output[..at], |piece| take(piece, parser, &mut term, &self.tap, &mut self.on_mark));
+            // The window can be busy for a second, and by then the shell has printed something and the answer is wrong.
+            let cursor = term.grid().cursor.point;
+            self.unsent.extend(format!("\x1b[{};{}R", cursor.line.0 + 1, cursor.column.0 + 1).bytes());
+            (self.settled, self.asks) = (Instant::now() + READING, false);
+            output = &output[at + WHERE.len()..];
+        }
+        self.scanner.feed(output, |piece| take(piece, parser, &mut term, &self.tap, &mut self.on_mark));
         drop(term);
         (self.after_turn)();
         if parser.sync_bytes_count() < len {
@@ -296,7 +346,8 @@ mod tests {
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
         let pty = tty::new(&options, window, 0).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
-        let handle = spawn(Source::Shell(pty), term.clone(), Arc::default(), VoidListener, |_, _| None, || {}).unwrap();
+        let handle =
+            spawn(Source::Shell(pty, None), term.clone(), Arc::default(), VoidListener, |_, _| None, || {}).unwrap();
 
         let screen = || term.lock().bounds_to_string(Point::new(Line(0), Column(0)), Point::new(Line(23), Column(79)));
         let start = Instant::now();
@@ -319,7 +370,7 @@ mod tests {
         let shell = tty::Shell::new("powershell".into(), ["-NoProfile", "-Command", keys].map(str::to_owned).to_vec());
         let options = tty::Options { shell: Some(shell), escape_args: true, ..Default::default() };
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
-        let source = Source::Shell(tty::new(&options, window, 0).unwrap());
+        let source = Source::Shell(tty::new(&options, window, 0).unwrap(), None);
         let handle = spawn(source, term.clone(), Arc::default(), VoidListener, |_, _| None, || {}).unwrap();
         let screen = || term.lock().bounds_to_string(Point::new(Line(0), Column(0)), Point::new(Line(23), Column(79)));
         let shows = |wanted: &str| {

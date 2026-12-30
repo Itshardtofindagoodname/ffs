@@ -18,9 +18,9 @@
 
 </div>
 
-![A quick look at ffs 5.3.0: commands with their run times, a chart and a photo in the output, a PDF and a source file next to the shell, scrollbars being dragged, a tab with two panes that is detached and attached again, and four themes](website/demo.gif)
+![A quick look at ffs 5.5.0: commands with their run times, a chart and a photo in the output, a PDF and a source file next to the shell, scrollbars being dragged, one command typed in two panes, a tab that is detached and attached again, and four themes](website/demo.gif)
 
-<sub>Recorded on Windows 11 with ffs 5.3.0, faster than real time.</sub>
+<sub>Recorded on Windows 11 with ffs 5.5.0, faster than real time.</sub>
 
 ## Contents
 
@@ -64,6 +64,10 @@ What it does differently:
 - **For every keyboard, language and reader.** Programs get every key with the kitty keyboard protocol, Hebrew and Arabic
   run from right to left, and screen readers read the output. See [Keys for programs](#keys-for-programs) and
   [Screen readers](#screen-readers-and-right-to-left-text).
+- **Printed text stays text.** A file you print cannot pass for a command, send your sign-in to another computer or copy
+  behind your back, and an agent asks before it opens a page from the internet. See [Safety](#safety).
+- **One key, one window.** `ffs drop-down-key F12` brings a window down from the top of the screen in any program, and
+  Ctrl+Shift+X types in all panes of a tab at once. See [Panes and tabs](#panes-and-tabs).
 - **It starts fast.** On the computer it was built on, a cold start shows a window in about 275 ms and a new window
   from the background in about 55 ms. See [the comparison](#7-comparison-with-other-terminals).
 
@@ -305,6 +309,9 @@ Shells that know bracketed paste, like PowerShell 7, bash, zsh and fish, get pas
 Others, like the Command Prompt, run each line as it arrives. There ffs asks first and shows the first line.
 `ffs paste-warning off` stops the question.
 
+A program can copy to the clipboard too, as Neovim and tmux do over ssh. Only the one you are in can, and ffs says how
+many characters it copied. `ffs program-copy off` keeps programs out of the clipboard.
+
 ## 5. Features, and how they work
 
 ### Animations
@@ -436,6 +443,9 @@ know that this terminal can show files and web pages, so "open the report", "sho
 localhost:3000" opens it right next to the conversation. The preview follows changes of the file, so a page an agent is
 writing updates as it writes. `ffs agents off` takes it back.
 
+Before an agent opens a page that is not on this computer, ffs shows the address and asks. An address can carry text out,
+and an agent can be talked into that by something it reads. Say yes once and it may open pages of that host until ffs ends.
+
 **The conversation stays text.** ffs also asks connected agents not to print code. Instead they say something like
 "Updating src/app.js, check the ffs sidebar", and the change is in the diff next to them. Ctrl+click (Cmd+click on macOS)
 the name to open the whole file there, or ask for the code and the agent prints it. It is a request, so how strictly an
@@ -508,6 +518,8 @@ mark shows where they will go, and Esc cancels.
 | the top line of a pane | a side of another pane, or the edge | moves the pane |
 | the top line of a pane | the tabs | gives it a tab of its own |
 | a tab | between other tabs | changes the order |
+
+![The same command typed in two panes at once, both say so at their top](docs/images/together.png)
 
 Ctrl+Shift+X types in all panes of the tab at once, for example on three servers. Each pane says so at its top until you
 turn it off with the same keys. Pasting goes to all of them too.
@@ -648,6 +660,23 @@ Neither side accepts any other, so an address or a name proves nothing. A phone 
 with a code, and five wrong ones make the code useless. The key of the computer is in the `remote` folder next to
 `history.txt`, readable only by you. The app shows pages that ffs serves; the names, files and output in them are
 handled as text, and an HTML file runs in a sandbox of its own.
+
+### Safety
+
+Text in a terminal can come from anywhere: a log, a web server, a file you only wanted to read. ffs treats it as text.
+
+- **Only your shell can say what it runs.** Command blocks, the folder of a tab and the suggestions come from marks that
+  the shell prints. The scripts of ffs sign theirs with a key that is new for each shell, so a printed file cannot pass
+  for a command. Shells that ffs has no script for, like Nushell, still get blocks, but add nothing to the suggestions.
+- **No visit to other computers by itself.** On Windows, looking at a folder like `\\server\share` can send your sign-in to
+  that server. ffs does not follow such a path from the output, in a link or in the settings of a git folder.
+- **Folders start nothing.** To show what an agent changes, ffs asks git about the folder. It turns off the programs that the
+  settings of a folder can name for that. A folder with filters of its own, as git-crypt sets up, is followed without git.
+- **You see what is copied and opened.** ffs tells you when a program [copies](#pasting), and asks before an agent
+  [opens an address](#ai-agents) that is not on this computer.
+
+What you start yourself, a command, a git action in the menu or an agent, can do what you can do. Have a look at a folder from
+someone else before you work in it.
 
 ### Search
 
@@ -807,6 +836,7 @@ blur = false
 background = true        # stay in the background for a fast next window
 prewarm = true           # keep a shell ready for the next tab
 paste_warning = true     # ask before a shell without bracketed paste runs what you paste
+program_copy = true      # let the program you are in copy to the clipboard
 drop_down_key = "off"    # opens a window at the top of the screen from everywhere, like "F12" or "Ctrl+`"
 drop_down_height = 50    # percent of the screen, from 10
 notifications = true

@@ -4,7 +4,7 @@ const mix = (a, b, amount) => `rgb(${hex(a).map((v, i) => Math.round(v + (hex(b)
 const bright = (c) => { const [r, g, b] = hex(c).map((v) => (v / 255) ** 2.2); return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05; };
 const isLight = (t) => bright(t.bg) / 0.05 > 1.05 / bright(t.bg);
 // The first look of the terminal, in the ink of the page. Not a theme of ffs, any other is.
-const INK = { name: 'ink', bg: '#f8fbf6', fg: '#00573a', dim: '#4c8a70', accent: '#00573a', selection: '#cfe3d6', ansi: Array(16).fill('#00573a') };
+const INK = { name: 'ink', bg: '#ffffff', fg: '#2b6777', dim: '#527f8c', accent: '#52ab98', selection: '#c8d8e4', ansi: Array(16).fill('#2b6777') };
 const theme = (name) => (name === 'ink' ? INK : THEMES.find((t) => t.name === name));
 // The shades around the panes, like Theme::ui in src/theme.rs.
 function paint(el, t) {
@@ -259,7 +259,7 @@ function strip(row, style, char, count, leaves = false) {
 const coats = $('.coats');
 if (coats) {
   const name = $('.coat-name');
-  const shade = (c) => mix('#00573a', '#f8fbf6', Math.min(1, bright(c) ** 0.5));
+  const shade = (c) => mix('#2b6777', '#ffffff', Math.min(1, bright(c) ** 0.5));
   const all = THEMES.map((t) => {
     const a = make('a', { href: `themes.html#${t.name}`, ariaLabel: `Theme ${t.name}` });
     [t.bg, t.ansi[4], t.ansi[5], t.accent].forEach((c, i) => (a.style.setProperty(`--c${i}`, c), a.style.setProperty(`--m${i}`, shade(c))));

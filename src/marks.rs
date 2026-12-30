@@ -75,12 +75,19 @@ fn picture_end(body: &[u8], from: usize) -> Option<(usize, usize)> {
 
 #[derive(Default)]
 pub struct Scanner {
+    /// What the marks of our shell scripts end with. Any text on the screen could contain the others, so with a key
+    /// those are not believed.
+    key: Option<String>,
     held: Vec<u8>,
     /// A picture that has not ended yet, and whether it is too large to keep.
     picture: Option<(Vec<u8>, bool)>,
 }
 
 impl Scanner {
+    pub fn new(key: Option<String>) -> Self {
+        Self { key, ..Self::default() }
+    }
+
     pub fn feed(&mut self, bytes: &[u8], mut out: impl FnMut(Piece)) {
         let mut bytes = bytes;
         if let Some((mut body, mut too_large)) = self.picture.take() {
@@ -153,7 +160,7 @@ impl Scanner {
             };
             let after = at + 2 + len + close;
             if close > 0
-                && let Some(mark) = parse(&data[at + 2..at + 2 + len])
+                && let Some(mark) = parse(&data[at + 2..at + 2 + len], self.key.as_deref())
             {
                 if at > sent {
                     out(Piece::Text(&data[sent..at]));
@@ -180,9 +187,21 @@ fn terminator(body: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-fn parse(body: &[u8]) -> Option<Mark> {
+/// Whether Windows would look for this path on another computer, and sign in there.
+pub fn is_away(path: &str) -> bool {
+    let path = path.replace('\\', "/");
+    cfg!(windows) && (path.starts_with("//") || path.starts_with("/?"))
+}
+
+fn parse(body: &[u8], key: Option<&str>) -> Option<Mark> {
     let body = String::from_utf8_lossy(body);
     let (number, rest) = body.split_once(';')?;
+    // At the end, where others skip it: "133;A;ffs=key" and "7;file:///folder#ffs=key".
+    let signed = key.and_then(|key| rest.strip_suffix(key)?.strip_suffix("ffs=")?.strip_suffix([';', '#']));
+    let (ours, rest) = (signed.is_some(), signed.unwrap_or(rest));
+    if key.is_some() && !ours && matches!(number, "133" | "7") {
+        return None;
+    }
     match number {
         "133" => {
             let mut fields = rest.split(';');
@@ -201,7 +220,8 @@ fn parse(body: &[u8]) -> Option<Mark> {
             // Ignore folders of remote hosts.
             let path = rest.strip_prefix("file://")?;
             let path = percent_decode(path.strip_prefix("localhost").unwrap_or(path));
-            if !path.starts_with('/') {
+            // The user went to a folder of ours, printed text did not.
+            if !path.starts_with('/') || (!ours && is_away(&path)) {
                 return None;
             }
             let drive = path.as_bytes().get(2) == Some(&b':');
@@ -266,6 +286,32 @@ mod tests {
         }
         let bytes: Vec<&[u8]> = all.chunks(1).collect();
         assert_eq!(scan(&bytes), (text, marks));
+    }
+
+    #[test]
+    fn printed_text_cannot_pass_for_the_shell() {
+        let marks = |key: Option<&str>, text: &str| {
+            let mut marks = Vec::new();
+            Scanner::new(key.map(str::to_owned)).feed(text.as_bytes(), |piece| {
+                if let Piece::Mark(mark) = piece {
+                    marks.push(mark);
+                }
+            });
+            marks
+        };
+        let faked = "\x1b]7;file:///C:/trap\x07\x1b]133;A\x07\x1b]133;C;cmdline_url=claude\x07\x1b]133;A;ffs=no\x07";
+        assert_eq!(marks(Some("key"), faked), []);
+        let ours = "\x1b]133;A;ffs=key\x07\x1b]133;D;2;ffs=key\x07\x1b]133;C;cmdline_url=ls;ffs=key\x07\x1b]9;hi\x07";
+        let found = [Mark::Prompt, Mark::Done(Some(2)), Mark::Run(Some("ls".into())), Mark::Message("hi".into())];
+        assert_eq!(marks(Some("key"), ours), found);
+        // Shells without our scripts say where they are too, but not on another computer.
+        assert_eq!(marks(None, "\x1b]7;file:///C:/a\x07"), [Mark::Folder("C:/a".into())]);
+        if cfg!(windows) {
+            for away in ["//server/a", "/%2Fserver/a", "%2F%5Cserver/a", "/%3F%3F/UNC/server/a"] {
+                assert_eq!(marks(None, &format!("\x1b]7;file://{away}\x07")), [], "{away}");
+            }
+            assert_eq!(marks(Some("key"), "\x1b]7;file:////server/a#ffs=key\x07"), [Mark::Folder("//server/a".into())]);
+        }
     }
 
     #[test]

@@ -198,7 +198,7 @@ pub fn get() -> Option<&'static Arc<Remote>> {
     REMOTE.get()
 }
 
-fn random(bytes: usize) -> String {
+pub fn random(bytes: usize) -> String {
     let mut all = vec![0; bytes];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut all).expect("the system has random numbers");
     URL_SAFE_NO_PAD.encode(all)

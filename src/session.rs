@@ -102,7 +102,7 @@ impl Session {
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<Self, String> {
         let launch = Launch::new(config);
-        let (name, has_marks) = (launch.name(), launch.marked);
+        let (name, has_marks, key) = (launch.name(), launch.marked, launch.key);
         env.insert("TERM_PROGRAM".into(), "ffs".into());
         env.insert("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into());
         env.insert("FFS_SESSION".into(), id.to_string());
@@ -143,7 +143,7 @@ impl Session {
         let listener = Listener { id, proxy: proxy.clone() };
         let term = Arc::new(FairMutex::new(Term::new(term_config(config), &size, listener)));
         let pty = tty::new(&options, size.window_size(cell), id).map_err(|e| format!("Could not start {name}: {e}"))?;
-        let session = Self::attach(id, name, has_marks, term, proxy, pty::Source::Shell(pty))?;
+        let session = Self::attach(id, name, has_marks, term, proxy, pty::Source::Shell(pty, key))?;
         session.pictures().unit = pictures::unit(cell);
         Ok(session)
     }
@@ -470,7 +470,7 @@ mod tests {
             lock(&marked).apply(&mark, term);
             None
         };
-        let source = pty::Source::Shell(tty::new(&options, cell(wide), 0).unwrap());
+        let source = pty::Source::Shell(tty::new(&options, cell(wide), 0).unwrap(), launch.key);
         let shell = pty::spawn(source, term.clone(), Arc::default(), VoidListener, on_mark, || {}).unwrap();
         let wait = |what: &dyn Fn() -> bool| {
             let start = std::time::Instant::now();

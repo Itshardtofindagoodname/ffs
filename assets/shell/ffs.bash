@@ -1,5 +1,9 @@
 # ffs shell integration for bash (OSC 133 and 7).
 
+# With the key ffs knows that a mark is ours and not part of some text, so no program gets to see it.
+__ffs_key="ffs=$FFS_KEY"
+unset FFS_KEY
+
 if [ -n "$FFS_LOGIN" ]; then
     unset FFS_LOGIN
     [ -r /etc/profile ] && . /etc/profile
@@ -25,7 +29,7 @@ __ffs_encode() {
 
 __ffs_before() {
     local code=$?
-    [ -n "$__ffs_ran" ] && printf '\e]133;D;%s\a' "$code"
+    [ -n "$__ffs_ran" ] && printf '\e]133;D;%s;%s\a' "$code" "$__ffs_key"
     __ffs_ran=
     return $code
 }
@@ -36,12 +40,12 @@ __ffs_after() {
         local folder
         # Windows path in Git Bash.
         folder=$(builtin pwd -W 2>/dev/null) || folder=$PWD
-        printf '\e]7;file:///%s\a' "$(__ffs_encode "${folder#/}")"
+        printf '\e]7;file:///%s#%s\a' "$(__ffs_encode "${folder#/}")" "$__ffs_key"
     fi
     # Prompt themes overwrite PS1.
     case $PS1 in
-        *'133;A'*) ;;
-        *) PS1='\[\e]133;A\a\]'$PS1'\[\e]133;B\a\]' ;;
+        *"$__ffs_key"*) ;;
+        *) PS1="\[\e]133;A;$__ffs_key\a\]$PS1\[\e]133;B;$__ffs_key\a\]" ;;
     esac
 }
 
@@ -51,4 +55,4 @@ else
     PROMPT_COMMAND=$'__ffs_before\n'"$PROMPT_COMMAND"$'\n__ffs_after'
 fi
 __ffs_dot=.
-PS0='\e]133;C\a${__ffs_dot:$((__ffs_ran=1)):0}'$PS0
+PS0='\e]133;C;'$__ffs_key'\a${__ffs_dot:$((__ffs_ran=1)):0}'$PS0

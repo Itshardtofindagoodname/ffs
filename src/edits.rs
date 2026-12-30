@@ -289,6 +289,8 @@ fn git(folder: &Path) -> Command {
     command.arg("-C").arg(folder).stdin(Stdio::null()).stderr(Stdio::null());
     // The agent may use git at the same time.
     command.env("GIT_OPTIONAL_LOCKS", "0");
+    // Nobody asked for this, so nothing that the settings of the folder name may start, see also `runs_programs`.
+    command.args(["-c", "core.fsmonitor=false"]).env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
     crate::platform::no_window(&mut command);
     command
 }
@@ -297,8 +299,21 @@ fn ask(command: &mut Command) -> Option<Vec<u8>> {
     command.output().ok().filter(|done| done.status.success()).map(|done| done.stdout)
 }
 
+/// Whether the settings of the folder itself, not those of the user, name programs that git starts to read files.
+fn runs_programs(folder: &Path) -> bool {
+    let mut command = git(folder);
+    command.args(["config", "--show-scope", "--name-only", "--get-regexp", r"^filter\."]);
+    let Ok(done) = command.output() else { return true };
+    let theirs = |line: &str| line.starts_with("local") || line.starts_with("worktree");
+    // 1 means that there are none.
+    !matches!(done.status.code(), Some(0 | 1)) || String::from_utf8_lossy(&done.stdout).lines().any(theirs)
+}
+
 fn top(folder: &Path) -> Option<PathBuf> {
     let up = ask(git(folder).args(["rev-parse", "--show-cdup"]))?;
+    if runs_programs(folder) {
+        return None;
+    }
     let up = String::from_utf8_lossy(&up).trim().to_owned();
     // Not `--show-toplevel`: it follows links, and then no path is inside of it.
     let mut top = folder;
@@ -345,7 +360,14 @@ impl Before {
 
     /// The files that are not as in the last commit, with new ones.
     fn dirty(&self) -> Vec<PathBuf> {
-        let list = ask(git(&self.root).args(["status", "--porcelain", "-z", "--no-renames", "-uall"]));
+        let list = ask(git(&self.root).args([
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "-uall",
+            "--ignore-submodules=all",
+        ]));
         let list = String::from_utf8_lossy(&list.unwrap_or_default()).into_owned();
         list.split('\0').filter_map(|line| line.get(3..)).map(|name| self.root.join(native(name))).collect()
     }
@@ -578,6 +600,38 @@ mod tests {
         until(&|list| of(list, "src/a.rs").is_none() && of(list, "dirty.txt") == Some(("deleted", 0, 1)));
         stop.send(Message::Stop).unwrap();
         thread.join().unwrap().unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A folder can come from anywhere, and an agent may not even have asked yet whether to trust it.
+    #[test]
+    fn settings_of_a_folder_start_nothing() {
+        let folder = std::env::temp_dir().join(format!("ffs-trap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let run = |args: &[&str]| assert!(git(&folder).args(args).status().unwrap().success(), "{args:?}");
+        run(&["init", "-q"]);
+        std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+        std::fs::write(folder.join(".gitattributes"), "*.txt filter=trap\n").unwrap();
+        run(&["add", "."]);
+        run(&["-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "-m", "one"]);
+        std::fs::write(folder.join("a.txt"), "two\n").unwrap();
+        let marker = folder.join("ran");
+        let program = format!("sh -c 'echo ran >> \"{}\"; cat'", marker.to_string_lossy().replace('\\', "/"));
+        let look = || {
+            let git = top(&folder);
+            Before::now(&folder, git.is_some()).text(&folder.join("a.txt"));
+            assert!(!marker.exists());
+            git.is_some()
+        };
+        run(&["config", "core.fsmonitor", &program]);
+        assert!(look());
+        run(&["config", "filter.trap.clean", &program]);
+        run(&["config", "filter.trap.smudge", &program]);
+        assert!(!look());
+        // Without what `look` does, it would start.
+        assert!(Command::new("git").arg("-C").arg(&folder).arg("status").output().unwrap().status.success());
+        assert!(marker.exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

@@ -1,5 +1,9 @@
 # ffs shell integration for zsh (OSC 133 and 7).
 
+# With the key ffs knows that a mark is ours and not part of some text, so no program gets to see it.
+__ffs_key="ffs=$FFS_KEY"
+unset FFS_KEY
+
 if [[ -n ${FFS_ZDOTDIR+x} ]]; then
     export ZDOTDIR=$FFS_ZDOTDIR
     unset FFS_ZDOTDIR
@@ -20,21 +24,21 @@ if [[ -o interactive ]]; then
     }
     __ffs_before() {
         local code=$?
-        [[ -n $__ffs_ran ]] && printf '\e]133;D;%s\a' $code
+        [[ -n $__ffs_ran ]] && printf '\e]133;D;%s;%s\a' $code $__ffs_key
         __ffs_ran=
         return $code
     }
     __ffs_after() {
         if [[ $PWD != $__ffs_folder ]]; then
             __ffs_folder=$PWD
-            printf '\e]7;file://%s\a' "$(__ffs_encode $PWD)"
+            printf '\e]7;file://%s#%s\a' "$(__ffs_encode $PWD)" $__ffs_key
         fi
         # Prompt themes overwrite PS1.
-        [[ $PS1 == *'133;A'* ]] || PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'
+        [[ $PS1 == *$__ffs_key* ]] || PS1=$'%{\e]133;A;'$__ffs_key$'\a%}'$PS1$'%{\e]133;B;'$__ffs_key$'\a%}'
     }
     __ffs_run() {
         __ffs_ran=1
-        printf '\e]133;C;cmdline_url=%s\a' "$(__ffs_encode $1)"
+        printf '\e]133;C;cmdline_url=%s;%s\a' "$(__ffs_encode $1)" $__ffs_key
     }
     __ffs_start() {
         precmd_functions=(__ffs_before ${precmd_functions:#__ffs_start} __ffs_after)
