@@ -309,6 +309,17 @@ pub fn shortcut(key: &Key, base: &Key, mods: ModifiersState, keys: &Keys) -> Opt
     })
 }
 
+/// Ctrl+C copies what is selected and otherwise belongs to the program, also when it is the key set for copy.
+pub fn or_interrupt(shortcut: Option<Command>, key: &Key, mods: ModifiersState, selected: bool) -> Option<Command> {
+    let ctrl_c = mods == ModifiersState::CONTROL && matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("c"));
+    match shortcut {
+        Some(Command::Copy) if ctrl_c && !selected => None,
+        // On macOS that is Cmd+C.
+        None if ctrl_c && selected && !MAC => Some(Command::Copy),
+        shortcut => shortcut,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,6 +348,20 @@ mod tests {
         assert_eq!(matches!(paste, Some(Command::Paste)), cfg!(windows));
         assert!(press(&Key::Named(NamedKey::ArrowUp), ModifiersState::empty(), &Keys::new()).is_none());
         assert!(press(&Key::Named(NamedKey::Tab), ModifiersState::SHIFT, &Keys::new()).is_none());
+    }
+
+    #[test]
+    fn ctrl_c_only_copies_what_is_selected() {
+        let c = Key::Character("c".into());
+        let set = Keys::from([("copy".to_owned(), "Ctrl+C".to_owned())]);
+        let copies = |keys: &Keys, mods, selected| {
+            matches!(or_interrupt(press(&c, mods, keys), &c, mods, selected), Some(Command::Copy))
+        };
+        assert!(!copies(&Keys::new(), ModifiersState::CONTROL, false));
+        assert!(!copies(&set, ModifiersState::CONTROL, false));
+        assert!(copies(&set, ModifiersState::CONTROL, true));
+        assert_eq!(copies(&Keys::new(), ModifiersState::CONTROL, true), !MAC);
+        assert!(!copies(&Keys::new(), ModifiersState::empty(), true));
     }
 
     #[test]

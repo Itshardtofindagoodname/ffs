@@ -301,6 +301,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+E | fold the output of the command |
 | Ctrl+Shift+R | type the command again |
 | Ctrl+Shift+C, Ctrl+Shift+V | copy, paste |
+| Ctrl+C | copy when text is selected, otherwise it stops the program as usual. On macOS it always stops |
 | Ctrl+V | paste, on Windows |
 | right click | a menu for the tab, the pin or the pane, with copy, paste, close, git and your agents |
 | Ctrl+Plus, Ctrl+Minus, Ctrl+0 | text size |

@@ -3431,6 +3431,11 @@ impl App {
             Command::Copy => {
                 let text = win.pane().and_then(|p| p.session.term.lock().selection_to_string());
                 if let Some(text) = text.filter(|t| !t.is_empty()) {
+                    // So the next Ctrl+C stops the program.
+                    if let Some(pane) = win.pane() {
+                        pane.session.term.lock().selection = None;
+                    }
+                    win.window.request_redraw();
                     self.copy(text);
                 }
             }
@@ -4294,6 +4299,10 @@ impl App {
         }
         let base = event.key_without_modifiers();
         let shortcut = command::shortcut(&event.logical_key, &base, mods, &self.config.keys);
+        // Without a pane there is only a file to copy, and nothing to stop.
+        let selected =
+            win.pane().is_none_or(|p| p.session.term.lock().selection_to_string().is_some_and(|t| !t.is_empty()));
+        let shortcut = command::or_interrupt(shortcut, &event.logical_key, mods, selected);
         if win.overview.is_some() && !matches!(shortcut, Some(Command::Overview)) {
             return win.overview_key(&event.logical_key, mods);
         }
