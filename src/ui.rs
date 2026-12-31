@@ -276,6 +276,8 @@ pub struct View {
     pub newcomer: Option<(String, String)>,
     pub tabs_at: TabPlace,
     pub notch: Notch,
+    /// 1.0 is the usual size.
+    pub notch_size: f32,
     pub look: Tabs,
     pub active: usize,
     pub panes: Vec<PaneHead>,
@@ -463,18 +465,18 @@ pub fn draw_frame(frame: &mut Frame, view: &View, theme: &Theme, hits: &mut Vec<
     }
 }
 
-const NOTCH: f32 = 36.0;
-const NOTCH_ICON: f32 = 34.0;
+const NOTCH: f32 = 30.0;
+const NOTCH_ICON: f32 = 28.0;
 /// How round the notch is, and how round the edge of the window goes into it.
-const NOTCH_ROUND: f32 = 12.0;
-const NOTCH_FILLET: f32 = 10.0;
+const NOTCH_ROUND: f32 = 10.0;
+const NOTCH_FILLET: f32 = 9.0;
 
-/// Where the pins are in zen mode, if there is a place for them.
+/// Where the pins are in zen mode, if there is a place for them. `s` is the scale of the window and of the notch.
 pub fn notch(place: Notch, pins: usize, (w, h): (f32, f32), s: f32) -> Option<Rect> {
     if place == Notch::Off || pins == 0 {
         return None;
     }
-    let (wide, tall) = (((NOTCH_ICON * pins as f32 + 16.0) * s).round(), (NOTCH * s).round());
+    let (wide, tall) = (((NOTCH_ICON * pins as f32 + 12.0) * s).round(), (NOTCH * s).round());
     let x = match place {
         Notch::TopLeft | Notch::BottomLeft => 0.0,
         Notch::TopMiddle | Notch::BottomMiddle => ((w - wide) / 2.0).round(),
@@ -488,15 +490,18 @@ fn zen(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut Vec<(R
     let s = view.scale;
     let u = |v: f32| (v * s).round();
     let (width, height) = frame.size;
-    if let Some(rect) = notch(view.notch, view.pins.len(), frame.size, s) {
+    if let Some(rect) = notch(view.notch, view.pins.len(), frame.size, s * view.notch_size) {
+        let n = |v: f32| (v * s * view.notch_size).round();
         let [x, y, w, h] = rect;
         let (below, line) = (view.notch.is_below(), s.round().max(1.0));
-        let (round, fillet) = (u(NOTCH_ROUND), u(NOTCH_FILLET));
+        let (round, fillet) = (n(NOTCH_ROUND), n(NOTCH_FILLET));
         let edge = mix(theme.bg, theme.accent, 0.4);
-        // It goes on outside of the window, so only the corners inside are round.
+        // It goes on outside of the window, so its line runs straight into the edges it touches.
         let top = if below { y } else { y - round };
-        frame.fill([x - line, top - line, w + 2.0 * line, h + round + 2.0 * line], round + line, edge);
-        frame.fill([x, top, w, h + round], round, theme.bg);
+        let left = if x > 0.0 { x } else { x - round - line };
+        let right = if x + w < width { x + w } else { x + w + round + line };
+        frame.fill([left - line, top - line, right - left + 2.0 * line, h + round + 2.0 * line], round + line, edge);
+        frame.fill([left, top, right - left, h + round], round, theme.bg);
         let (at, out) = if below { (height - fillet / 2.0, line) } else { (fillet / 2.0, -line) };
         let corners = &icon::CORNERS[if below { 2 } else { 0 }..];
         if x + w < width {
@@ -511,16 +516,15 @@ fn zen(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut Vec<(R
         }
         hits.push((rect, Action::MoveWindow));
         for (i, pin) in view.pins.iter().enumerate() {
-            let place = [x + u(8.0) + i as f32 * u(NOTCH_ICON), y + u(4.0), u(NOTCH_ICON), h - u(8.0)];
+            let place = [x + n(6.0) + i as f32 * n(NOTCH_ICON), y + n(3.0), n(NOTCH_ICON), h - n(6.0)];
             let over = hover(frame, Action::Pin(i), place, view.mouse);
             let (mid, middle) = (place[0] + place[2] / 2.0, place[1] + place[3] / 2.0);
             let on = if pin.tab == Some(view.active) { 1.0 } else { 0.0 };
             let color = mix(mix(theme.fg, theme.bg, 0.25 * (1.0 - over)), pin.color, on);
-            frame.veil([mid - u(14.0), middle - u(13.0), u(28.0), u(26.0)], 7.0 * s, theme.fg, 0.08 * over);
-            // As large as the icon of the sidebar.
-            frame.icon(pin.icon.unwrap_or(icon::FOLDER), mid, middle, 17.0 * s, color);
+            frame.veil([mid - n(12.0), middle - n(11.0), n(24.0), n(22.0)], n(6.0), theme.fg, 0.08 * over);
+            frame.icon(pin.icon.unwrap_or(icon::FOLDER), mid, middle, n(14.0), color);
             if let Some(dot) = pin.tab.and_then(|tab| view.tabs.get(tab)).and_then(|tab| tab.dot) {
-                frame.fill([mid + u(7.0), middle - u(11.0), u(6.0), u(6.0)], 3.0 * s, dot);
+                frame.fill([mid + n(5.0), middle - n(9.0), n(5.0), n(5.0)], n(5.0) / 2.0, dot);
             }
             hits.push((place, Action::Pin(i)));
             if over > 0.5 {
@@ -1442,9 +1446,9 @@ mod tests {
     #[test]
     fn the_notch_touches_its_edge() {
         let at = |place| notch(place, 4, (1000.0, 600.0), 1.0).unwrap();
-        assert_eq!(at(Notch::TopLeft), [0.0, 0.0, 152.0, 36.0]);
-        assert_eq!(at(Notch::BottomRight), [848.0, 564.0, 152.0, 36.0]);
-        assert_eq!(at(Notch::TopMiddle)[0], 424.0);
+        assert_eq!(at(Notch::TopLeft), [0.0, 0.0, 124.0, 30.0]);
+        assert_eq!(at(Notch::BottomRight), [876.0, 570.0, 124.0, 30.0]);
+        assert_eq!(at(Notch::TopMiddle)[0], 438.0);
         assert!(notch(Notch::Off, 4, (1000.0, 600.0), 1.0).is_none());
         assert!(notch(Notch::TopLeft, 0, (1000.0, 600.0), 1.0).is_none());
     }

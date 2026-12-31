@@ -58,6 +58,8 @@ pub enum Ask {
         size: Option<GridSize>,
         /// It works here together with whoever sits at this computer, so the size has to fit both.
         shared: bool,
+        /// The phone asked for its own size, also while a window here shows the session.
+        fit: bool,
     },
     /// A session of another computer, as a tab here.
     Join(peer::Peer),

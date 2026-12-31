@@ -9,7 +9,7 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 use crate::agents::{Agent, Told};
 use crate::app::{pin_color, pin_name};
 use crate::command::{self, Keys};
-use crate::config::{Config, PINS, Pin, Shell};
+use crate::config::{Config, Geometry, PINS, Pin, Shell};
 use crate::cursor::{self, Motion, Moves};
 use crate::draw;
 use crate::font::UiFont::{Medium, MonoBold, SemiBold};
@@ -59,7 +59,7 @@ const CURSOR_ANIMATIONS: [&str; 10] =
 const NOTCHES: [&str; 7] =
     ["top-left", "top-middle", "top-right", "bottom-left", "bottom-middle", "bottom-right", "off"];
 
-static SETTINGS: [Setting; 59] = [
+static SETTINGS: [Setting; 61] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -69,6 +69,8 @@ static SETTINGS: [Setting; 59] = [
     setting("welcome", &["welcome"], "Welcome screen", Switch),
     setting("zen", &["zen", "on"], "Zen mode", Switch),
     setting("notch", &["zen", "notch"], "Notch with your pins", Choice(&NOTCHES)),
+    setting("notch-size", &["zen", "notch_size"], "Size of the notch", Number(60.0, 200.0, 10.0, "%")),
+    setting("window", &["window"], "Where new windows open", Choice(&["auto", "here"])),
     setting("opacity", &["opacity"], "Opacity", Number(10.0, 100.0, 5.0, "%")),
     setting("blur", &["blur"], "Blur", Switch),
     setting("font", &["font", "family"], "Font", Kind::Font),
@@ -196,6 +198,7 @@ impl Setting {
             _ if choices.iter().any(|c| c == value) => value.into(),
             // Others work too, these are only the usual ones.
             _ if self.name == "drop-down-key" && command::normalize(value).is_some() => value.into(),
+            _ if self.name == "window" && Geometry::parse(value).is_some() => value.into(),
             _ => return Err(format!("{} cannot be \"{value}\". Choose one of: {}", self.name, choices.join(", "))),
         };
         if self.name == "tabs" && Config::parse(text).is_ok_and(|c| !c.tabs.sidebar) {
@@ -205,6 +208,11 @@ impl Setting {
         edit(text, self.path, value)
     }
 
+    /// The choice that a value belongs to. ffs writes the place of the window instead of "here".
+    fn chosen<'a>(&self, value: &'a str) -> &'a str {
+        if self.name == "window" && value != "auto" { "here" } else { value }
+    }
+
     pub fn step(&self, config: &Config, up: bool) -> Option<String> {
         let now = self.read(config);
         if let Number(min, max, step, _) = self.kind {
@@ -212,7 +220,7 @@ impl Setting {
             return Some(((next.clamp(min, max) * 100.0).round() / 100.0).to_string());
         }
         let choices = self.choices();
-        let at = choices.iter().position(|c| *c == now)?;
+        let at = choices.iter().position(|c| *c == self.chosen(&now))?;
         let n = choices.len();
         choices.get((at + if up { 1 } else { n - 1 }) % n).cloned()
     }
@@ -646,7 +654,7 @@ impl Panel {
             }
             1 => section("See-through", named(&["opacity", "blur"]))
                 .chain(section("Space", named(&["padding", "welcome"])))
-                .chain(section("Only the terminal", named(&["zen", "notch"])))
+                .chain(section("Only the terminal", named(&["zen", "notch", "notch-size"])))
                 .collect(),
             2 => {
                 let mut pins = vec![Row::Pins(config.pins.clone())];
@@ -753,7 +761,7 @@ impl Panel {
                 let mut updates = vec![update_row()];
                 updates.extend(named(&["updates"]));
                 section("Updates", updates)
-                    .chain(section("Start", named(&["background", "prewarm"])))
+                    .chain(section("Start", named(&["window", "background", "prewarm"])))
                     .chain(section("Sessions", named(&["keep-sessions", "tmux-keys"])))
                     .chain(section("Drop-down window", named(&["drop-down-key", "drop-down-height"])))
                     .chain(section(
@@ -1734,6 +1742,8 @@ fn hint(name: &str) -> &'static str {
         "zen" if cfg!(target_os = "macos") => "No title bar, no tabs, no buttons. Shift+Cmd+Z leaves it again",
         "zen" => "No title bar, no tabs, no buttons. Ctrl+Shift+Q leaves it again",
         "notch" => "Only in zen mode, and only if you have pinned folders",
+        "notch-size" => "The icons in it grow and shrink too",
+        "window" => "Here keeps the size and place this window has now, for every new one",
         "input-width" => "100% goes from one edge of the pane to the other",
         "input-lines" => "Longer commands scroll, with the mouse over them",
         "ligatures" => "Joins signs like -> and != if the font can, JetBrains Mono does",
@@ -1782,7 +1792,7 @@ fn chips(frame: &Frame, setting: &Setting, value: &str, width: f32, s: f32) -> (
     let u = |v: f32| (v * s).round();
     let mut choices: Vec<(String, bool)> = match setting.kind {
         Kind::Style(_) | Choice(_) | Prompt => {
-            setting.choices().into_iter().map(|c| (pretty(&c), c == value)).collect()
+            setting.choices().into_iter().map(|c| (pretty(&c), c == setting.chosen(value))).collect()
         }
         Picture => pictures().iter().map(|&c| (pretty(c), c == value)).collect(),
         Folder => vec![("Revert to default".into(), false), ("Choose a folder".into(), false)],

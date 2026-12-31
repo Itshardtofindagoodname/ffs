@@ -241,6 +241,8 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs cursor-animation fire` | what plays around the cursor while you type |
 | `ffs zen on`, `ffs zen off` | only the terminal, see [Zen mode](#zen-mode) |
 | `ffs notch bottom-middle`, `ffs notch off` | where the pinned folders are in zen mode |
+| `ffs notch-size 80` | how large the notch and its icons are, in percent from 60 to 200 |
+| `ffs window here`, `ffs window auto` | new windows always open with the size and place this one has now, or where the system puts them |
 | `ffs prompt`, `ffs prompt agnoster` | list the prompts, choose one, see [Prompts](#prompts) |
 | `ffs prompt add <file or address> [name]` | add a theme of Oh My Posh. `ffs prompt remove <name>` removes it |
 | `ffs input-look line` | the input box as a line across the whole pane |
@@ -572,6 +574,13 @@ A right click on a tab opens a menu to copy it, pin it, close it or close the ot
 
 Ctrl+\` shows all tabs at once, small, to choose one with the arrows and Enter or with a click.
 
+#### Windows that always open in the same place
+
+Put a window where you want it, give it the size you like, and run `ffs window here` in it, or choose Here under General
+in the settings. Every new window opens exactly like that, also after a restart. `ffs window 1240x780+100+50` sets the
+size and place in pixels, and `ffs window auto` leaves it to the system again. If the screen it was on is gone, only the
+size stays. On Wayland, programs cannot choose their place, so there too it is only the size.
+
 #### A drop-down window
 
 `ffs drop-down-key F12` opens a window at the top of the screen from any program, and hides it again. Ctrl+\`, Alt+\` and
@@ -598,7 +607,8 @@ is a line at the very bottom. The same keys bring everything back.
 ![Zen mode with a wallpaper, four pinned folders in the notch and dots for the tabs](docs/images/zen.png)
 
 The notch at the edge has your pinned folders. `ffs notch` puts it at `top-left`, `top-middle`, `top-right`,
-`bottom-left`, `bottom-middle` or `bottom-right`, and `ffs notch off` hides it. With more than one tab open, dots at the
+`bottom-left`, `bottom-middle` or `bottom-right`, and `ffs notch off` hides it. `ffs notch-size 80` makes it and its
+icons smaller, `ffs notch-size 150` larger. With more than one tab open, dots at the
 right edge show which one you are in, and a click on a dot goes to that tab. The space beside the text is `padding`, which can be 0.
 
 To move the window, use the keys of your desktop, like Super and the mouse on Linux or the Windows key and an arrow.
@@ -694,8 +704,10 @@ it; phones that you paired before 3.1 keep it.
 | Localhost | a port of the computer, opened on the phone at the same number, with live reload. Only the ports you open, until you close them. While one is open, other apps on the phone can reach it too |
 | Documents of agents | a document, picture or page that any agent writes, or shows with `ffs show`, is offered on the phone if that session is open there. Opening it needs access to files |
 
-A session has one size. While the phone uses it, it has the size of the phone; type at the computer and it is yours
-again. Leaving the app or losing the Wi-Fi never ends a session.
+A session that is open in a window keeps the size of that window, and the phone shows a part of it: drag to see the rest,
+or pinch to make the text smaller or larger. "Fit to phone" wraps it for the phone instead, on both screens, until you
+choose "Full size", leave the session or type at the computer. A detached session takes the size of the phone. Leaving
+the app or losing the Wi-Fi never ends a session.
 
 **The computer has to be awake.** While remote access is on, ffs keeps it from falling asleep on its own and stays in
 the background when you close its windows. Closing the lid, choosing Sleep or shutting down still ends the
@@ -889,6 +901,7 @@ input_lines = 12         # how tall the box gets before it scrolls
 input_look = "box"       # or "line", from one edge of the pane to the other
 prompt = "arrow"         # nothing, folder, a theme like "agnoster", or one you added
 welcome = true           # the logo and a few keys in an empty terminal
+window = "auto"          # or the size and place of every new window in pixels, like "1240x780+100+50"
 start_folder = ""        # the default terminal location, like "~/code". Empty is your home folder
 scrollback = 10000
 padding = 16
@@ -938,6 +951,7 @@ width = "fit"            # equal
 [zen]
 on = false               # only the terminal
 notch = "top-left"       # the pins: top-middle, top-right, bottom-left, bottom-middle, bottom-right, off
+notch_size = 100         # percent, 60 to 200
 
 [animations]
 enabled = true           # follows the system setting by default

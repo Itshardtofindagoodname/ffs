@@ -67,11 +67,44 @@ impl Notch {
 pub struct Zen {
     pub on: bool,
     pub notch: Notch,
+    /// In percent.
+    pub notch_size: u8,
 }
 
 impl Default for Zen {
     fn default() -> Self {
-        Self { on: false, notch: Notch::TopLeft }
+        Self { on: false, notch: Notch::TopLeft, notch_size: 100 }
+    }
+}
+
+/// Where every new window opens, in pixels of the screen. Written like "1240x780+100+50".
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Geometry {
+    pub size: (u32, u32),
+    /// On Wayland no program knows where its window is.
+    pub at: Option<(i32, i32)>,
+}
+
+impl Geometry {
+    pub fn parse(text: &str) -> Option<Self> {
+        let (size, at) = text.split_once('+').map_or((text, None), |(size, at)| (size, Some(at)));
+        let (w, h) = size.split_once('x')?;
+        let side = |text: &str| text.parse().ok().filter(|side| (100..=16_000).contains(side));
+        let at = match at {
+            Some(at) => {
+                let (x, y) = at.split_once('+')?;
+                Some((x.parse().ok()?, y.parse().ok()?))
+            }
+            None => None,
+        };
+        Some(Self { size: (side(w)?, side(h)?), at })
+    }
+}
+
+impl std::fmt::Display for Geometry {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}x{}", self.size.0, self.size.1)?;
+        self.at.map_or(Ok(()), |(x, y)| write!(f, "+{x}+{y}"))
     }
 }
 
@@ -231,6 +264,8 @@ pub struct Config {
     /// The logo and a few keys, while a terminal is empty.
     pub welcome: bool,
     pub zen: Zen,
+    /// Where new windows open: "auto", a `Geometry`, or "here" until ffs has written the place of the window in use.
+    pub window: String,
     pub scrollback: usize,
     /// Where new terminals open. Empty is the home folder.
     pub start_folder: String,
@@ -315,6 +350,7 @@ impl Default for Config {
             prompt: "arrow".into(),
             welcome: true,
             zen: Zen::default(),
+            window: "auto".into(),
             scrollback: 10_000,
             start_folder: String::new(),
             padding: 16.0,
@@ -406,6 +442,7 @@ impl Config {
             ("input_width", config.input_width as f32, 30.0, 100.0),
             ("input_lines", config.input_lines as f32, 1.0, 40.0),
             ("drop_down_height", config.drop_down_height as f32, 10.0, 100.0),
+            ("zen.notch_size", config.zen.notch_size as f32, 60.0, 200.0),
             ("scrollback", config.scrollback as f32, 0.0, 1_000_000.0),
             ("opacity", config.opacity as f32, 10.0, 100.0),
             ("wallpaper.blur", config.wallpaper.blur as f32, 0.0, 100.0),
@@ -454,6 +491,12 @@ impl Config {
         let key = &config.drop_down_key;
         if key != "off" && crate::command::normalize(key).is_none() {
             return Err(format!("ffs.toml: drop_down_key cannot be \"{key}\". Try \"Ctrl+`\" or \"F12\""));
+        }
+        if !matches!(config.window.as_str(), "auto" | "here") && Geometry::parse(&config.window).is_none() {
+            return Err(format!(
+                "ffs.toml: window cannot be \"{}\". Try \"auto\" or \"1240x780+100+50\"",
+                config.window
+            ));
         }
         Ok(config)
     }
@@ -560,6 +603,14 @@ mod tests {
     }
 
     #[test]
+    fn a_place_is_read_as_it_is_written() {
+        for text in ["1240x780", "1240x780+100+50", "800x600+-1920+-8"] {
+            assert_eq!(Geometry::parse(text).unwrap().to_string(), text);
+        }
+        assert_eq!(Geometry::parse("800x600+-1920+0").unwrap().at, Some((-1920, 0)));
+    }
+
+    #[test]
     fn mistakes_are_reported() {
         for (text, want) in [
             ("theme = \"nope\"", "no theme named"),
@@ -576,6 +627,9 @@ mod tests {
             ("[animations]\ntyping = \"nope\"", "line 2"),
             ("[wallpaper]\nstyle = \"ascii-art\"", "line 2"),
             ("[zen]\nnotch = \"left\"", "line 2"),
+            ("[zen]\nnotch_size = 20", "zen.notch_size"),
+            ("window = \"1240x780+5\"", "window cannot be"),
+            ("window = \"0x780\"", "window cannot be"),
         ] {
             let e = Config::parse(text).unwrap_err();
             assert!(e.contains(want), "{text:?} gave {e:?}");

@@ -444,7 +444,7 @@ fn terminal(
     let early = std::mem::take(&mut input.early);
     let mut from = WebSocket::from_partially_read(&**conn, early, Role::Server, Some(limits));
     let (id, viewer) = (VIEWERS.fetch_add(1, Ordering::Relaxed), Viewer::new());
-    let size = |size, shared| Ask::Size { session, viewer: id, phone: phone.to_owned(), size, shared };
+    let size = |size, shared, fit| Ask::Size { session, viewer: id, phone: phone.to_owned(), size, shared, fit };
     std::thread::scope(|scope| {
         let mut to = WebSocket::from_raw_socket(&**conn, Role::Server, None);
         let (wire, viewer) = (&wire, &viewer);
@@ -484,10 +484,10 @@ fn terminal(
                     }
                     if let (Some(cols), Some(lines)) = (asked["size"][0].as_u64(), asked["size"][1].as_u64()) {
                         let grid = GridSize { cols: cols.clamp(10, 500) as usize, lines: lines.clamp(3, 300) as usize };
-                        (remote.ask)(size(Some(grid), asked["shared"] == true));
+                        (remote.ask)(size(Some(grid), asked["shared"] == true, asked["fit"] == true));
                     }
                     if asked["left"] == true {
-                        (remote.ask)(size(None, false));
+                        (remote.ask)(size(None, false, false));
                     }
                 }
                 Message::Close(_) => break,
@@ -499,6 +499,6 @@ fn terminal(
         // Or the other thread would go on writing to a phone that does not listen.
         conn.close();
     });
-    (remote.ask)(size(None, false));
+    (remote.ask)(size(None, false, false));
     Ok(())
 }

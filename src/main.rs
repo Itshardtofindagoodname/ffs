@@ -170,6 +170,7 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs font ~/Downloads/Hack.ttf   add a font file and use it
   ffs start-folder ~/code         where new terminals open
   ffs zen on                      only the terminal, with nothing around it
+  ffs window here                 new windows open with this size, in this place
   ffs prompt agnoster             what stands before a command
   ffs prompt add <file or address> [name]   a theme of Oh My Posh
   ffs prompt remove <name>

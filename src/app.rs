@@ -26,7 +26,7 @@ use crate::bidi::Order;
 use crate::blocks::{Boxed, Field, Row};
 use crate::command::{self, Command};
 use crate::complete::{self, Item, Suggestions, Typed};
-use crate::config::{Config, PINS, Pin, Shell, TabLabel, TabPlace};
+use crate::config::{Config, Geometry, PINS, Pin, Shell, TabLabel, TabPlace};
 use crate::cursor::{Blink, Motion, Moves};
 use crate::edits::Edits;
 use crate::font::{Cell, Fonts};
@@ -79,6 +79,8 @@ pub struct App {
     next_session: u64,
     notice: Option<String>,
     news: Option<String>,
+    /// Which of them is shown, and until when.
+    told: Option<(String, Instant)>,
     /// The hosts whose pages agents may open until ffs ends.
     allowed: HashSet<String>,
     history: Option<History>,
@@ -450,8 +452,10 @@ impl Win {
         if self.tabs_at != TabPlace::Hidden {
             return ((ui::PANE_HEAD * s).round(), 0.0);
         }
-        let pad = self.padding(config);
-        let Some(notch) = ui::notch(config.zen.notch, config.pins.len(), self.across(), s) else { return (pad, 0.0) };
+        let (pad, size) = (self.padding(config), config.zen.notch_size as f32 / 100.0);
+        let Some(notch) = ui::notch(config.zen.notch, config.pins.len(), self.across(), s * size) else {
+            return (pad, 0.0);
+        };
         let [x, y, w, h] = area;
         let beside = notch[0] + notch[2] <= x || x + w <= notch[0] || notch[1] + notch[3] <= y || y + h <= notch[1];
         let room = notch[3] + (6.0 * s).round();
@@ -497,13 +501,11 @@ impl Win {
             for (i, area) in tab.places(area).panes {
                 let pane = &mut tab.panes[i];
                 let (at, grid) = self.place(config, area, pane.boxed);
-                let grid = match &pane.phone {
-                    Some(phone) => phone.size,
-                    None => pane.guests.iter().fold(grid, |grid, guest| GridSize {
-                        cols: grid.cols.min(guest.size.cols),
-                        lines: grid.lines.min(guest.size.lines),
-                    }),
-                };
+                // Never larger than the pane, or the end of it could not be seen here.
+                let grid = pane.guests.iter().chain(&pane.phone).fold(grid, |grid, guest| GridSize {
+                    cols: grid.cols.min(guest.size.cols),
+                    lines: grid.lines.min(guest.size.lines),
+                });
                 (pane.area, pane.at, pane.foot) = (area, at, self.around(config, area).1);
                 if changed || grid != pane.grid {
                     pane.grid = grid;
@@ -1060,6 +1062,7 @@ impl Win {
             newcomer: self.newcomer.clone(),
             tabs_at: self.tabs_at,
             notch: config.zen.notch,
+            notch_size: config.zen.notch_size as f32 / 100.0,
             look: config.tabs,
             active: self.active,
             panes: Vec::new(),
@@ -1555,6 +1558,7 @@ impl App {
             next_session: 0,
             notice: config_error.or(font_error),
             allowed: HashSet::new(),
+            told: None,
             news: crate::log::crashed().then(|| "ffs broke the last time. ffs log shows where the report is.".into()),
             history: None,
             recorder: None,
@@ -1663,6 +1667,17 @@ impl App {
     /// A window without tabs, not on the screen yet. The one at the top of the screen stays in front.
     fn new_window(&mut self, event_loop: &ActiveEventLoop, at_top: bool) -> Option<WindowId> {
         let opened = Instant::now();
+        let place = Geometry::parse(&self.config.window).filter(|_| !at_top).map(|place| {
+            // The screen it was on may be gone.
+            let seen = |(x, y): &(i32, i32)| {
+                let (x, y) = (x + place.size.0 as i32 / 2, y + 20);
+                event_loop.available_monitors().any(|screen| {
+                    let (at, size) = (screen.position(), screen.size());
+                    (at.x..at.x + size.width as i32).contains(&x) && (at.y..at.y + size.height as i32).contains(&y)
+                })
+            };
+            (PhysicalSize::from(place.size), place.at.filter(seen).map(PhysicalPosition::<i32>::from))
+        });
         let attributes = Window::default_attributes()
             .with_title("ffs")
             .with_decorations(false)
@@ -1671,6 +1686,11 @@ impl App {
             .with_min_inner_size(LogicalSize::new(480.0, 280.0))
             .with_inner_size(LogicalSize::new(1240.0, 780.0))
             .with_window_level(if at_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+        let attributes = match place {
+            Some((size, Some(at))) => attributes.with_inner_size(size).with_position(at),
+            Some((size, None)) => attributes.with_inner_size(size),
+            None => attributes,
+        };
         #[cfg(windows)]
         let attributes = {
             use winit::platform::windows::{CornerPreference, IconExtWindows, WindowAttributesExtWindows};
@@ -1692,6 +1712,10 @@ impl App {
                 return None;
             }
         };
+        // A screen with another scale changes the size on the way.
+        if let Some((size, _)) = place.filter(|(size, _)| *size != window.inner_size()) {
+            let _ = window.request_inner_size(size);
+        }
         window.set_ime_allowed(true);
         let access = accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
         platform::blur_behind(&window, self.config.blurred());
@@ -2402,7 +2426,26 @@ impl App {
         self.apply(config);
     }
 
-    fn apply(&mut self, config: Config) {
+    /// The place of the window in use, for all that open later.
+    fn place_here(&self) -> Option<Geometry> {
+        let windows = self.windows.iter().filter(|(id, _)| Some(**id) != self.drop_down);
+        let window = &windows.max_by_key(|(_, w)| (w.focused, w.typed))?.1.window;
+        let at = window.outer_position().ok().map(|at| (at.x, at.y));
+        Some(Geometry { size: window.inner_size().into(), at })
+    }
+
+    fn apply(&mut self, mut config: Config) {
+        if config.window == "here"
+            && let Some(place) = self.place_here()
+        {
+            config.window = place.to_string();
+            let text = settings::file_text();
+            let text = text.and_then(|text| settings::find("window").expect("a setting").write(&text, &config.window));
+            match text.and_then(|text| settings::save(&text)) {
+                Ok(()) => self.say("New windows open with this size, in this place."),
+                Err(e) => self.complain(&e),
+            }
+        }
         if config.font.family != self.config.font.family {
             self.load_fonts(&config.font.family);
         }
@@ -2532,7 +2575,7 @@ impl App {
                 });
                 let _ = reply.try_send(wire);
             }
-            Ask::Size { session, viewer, phone, size, shared } => {
+            Ask::Size { session, viewer, phone, size, shared, fit } => {
                 if let Some((k, j)) = self.find_detached(session) {
                     // Nobody looks at it here, so the last one that does has the size.
                     if let Some(size) = size {
@@ -2545,6 +2588,8 @@ impl App {
                 }
                 let Some((id, i, j)) = self.find(session) else { return };
                 let Some(win) = self.windows.get_mut(&id) else { return };
+                // A phone would make the window as narrow as itself, and what programs print then stays cut off.
+                let size = size.filter(|_| shared || fit);
                 let pane = &mut win.tabs[i].panes[j];
                 let guests = pane.guests.len();
                 pane.guests.retain(|guest| guest.viewer != viewer);
@@ -3165,12 +3210,12 @@ impl App {
     }
 
     fn say(&mut self, text: &str) {
-        (self.notice, self.news) = (None, Some(text.into()));
+        (self.notice, self.news, self.told) = (None, Some(text.into()), None);
         self.redraw_all();
     }
 
     fn complain(&mut self, text: &str) {
-        self.notice = Some(text.into());
+        (self.notice, self.told) = (Some(text.into()), None);
         self.redraw_all();
     }
 
@@ -4970,6 +5015,18 @@ fn link_key(mods: ModifiersState) -> bool {
     if cfg!(target_os = "macos") { mods.super_key() } else { mods.control_key() }
 }
 
+/// When the message that is shown goes away. A new one gets its whole time, and a mistake more of it.
+fn told_until(told: &mut Option<(String, Instant)>, shown: Option<(&str, bool)>, now: Instant) -> Option<Instant> {
+    let Some((text, bad)) = shown else {
+        *told = None;
+        return None;
+    };
+    if told.as_ref().is_none_or(|told| told.0 != text) {
+        *told = Some((text.to_owned(), now + Duration::from_secs(if bad { 8 } else { 4 })));
+    }
+    told.as_ref().map(|told| told.1)
+}
+
 fn notice<'a>(wrong: &'a Option<String>, news: &'a Option<String>) -> Option<(&'a str, bool)> {
     wrong.as_deref().map(|text| (text, true)).or(news.as_deref().map(|text| (text, false)))
 }
@@ -5110,11 +5167,18 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Also without a window, or an old message would wait for the next one.
+        let gone = told_until(&mut self.told, notice(&self.notice, &self.news), Instant::now());
+        if gone.is_some_and(|at| at <= Instant::now()) {
+            (self.notice, self.news, self.told) = (None, None, None);
+            self.redraw_all();
+        }
         let next = self.windows.values().filter(|w| w.blinking(&self.config)).map(|w| {
             let blinks = w.typed.elapsed().as_millis() / BLINK.as_millis();
             w.typed + BLINK * (blinks as u32 + 1)
         });
         let next = next.chain(self.windows.values().filter(|w| !w.hidden).filter_map(|w| w.next_frame));
+        let next = next.chain(self.told.as_ref().map(|told| told.1));
         event_loop.set_control_flow(next.min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -5475,6 +5539,17 @@ mod tests {
         assert_eq!(notice(&wrong, &news), Some(("wrong", true)));
         assert_eq!(notice(&None, &news), Some(("news", false)));
         assert_eq!(notice(&None, &None), None);
+    }
+
+    #[test]
+    fn messages_go_away_by_themselves() {
+        let (start, mut told) = (Instant::now(), None);
+        let after = |secs| start + Duration::from_secs(secs);
+        assert_eq!(told_until(&mut told, Some(("saved", false)), start), Some(after(4)));
+        assert_eq!(told_until(&mut told, Some(("saved", false)), after(3)), Some(after(4)), "waiting adds no time");
+        assert_eq!(told_until(&mut told, Some(("broken", true)), after(3)), Some(after(11)));
+        assert_eq!(told_until(&mut told, None, after(4)), None);
+        assert!(told.is_none());
     }
 
     #[test]

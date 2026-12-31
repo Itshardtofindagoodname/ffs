@@ -41,8 +41,9 @@ export function openTerminal({ id, name, folder }) {
   const keys = h('div', { class: 'keys' });
   const title = h('b', { class: 'cut' }, name);
   const under = h('span', { class: 'cut small dim', style: 'display:block' }, short(folder));
+  const fit = h('button', { class: 'fit', hidden: true, onclick: () => refit() });
   const screen = h('div', { class: 'screen' },
-    h('div', { class: 'bar' }, tool('back', 'Back to all sessions', () => close()), h('span', { class: 'grow' }, title, under)),
+    h('div', { class: 'bar' }, tool('back', 'Back to all sessions', () => close()), h('span', { class: 'grow' }, title, under), fit),
     place, keys);
 
   const term = new Terminal({
@@ -77,31 +78,73 @@ export function openTerminal({ id, name, folder }) {
   term.onBinary((data) => send(Uint8Array.from(data, (c) => c.charCodeAt(0))));
   function typed(data) {
     if (socket?.readyState !== 1) return ended || lost(true);
-    if (!mine) claim();
+    follow = true;
     send(bytes.encode(data));
   }
 
-  // The size. The phone sets it while this is open, until someone types at the computer.
-  let mine = true;
-  let wanted = '';
+  // The size. A window at the computer keeps its own, and this shows a part of it, unless the user wants it to fit.
+  // Programs cut what they print to the size they find, so a smaller one loses text for good, on both screens.
+  let whole = true;
+  let fitted = false;
+  let wanted = [0, 0];
   const cell = () => term._core._renderService.dimensions.css.cell;
-  function claim() {
+  function room() {
     const { width, height } = cell();
     if (!width || !place.clientWidth) return;
-    const cols = Math.max(20, Math.floor((place.clientWidth - 12) / width));
-    const rows = Math.max(4, Math.floor((place.clientHeight - 4) / height));
-    wanted = `${cols}x${rows}`;
-    mine = true;
-    fit.hidden = true;
-    say({ size: [cols, rows] });
+    return [Math.max(20, Math.floor((place.clientWidth - 12) / width)), Math.max(4, Math.floor((place.clientHeight - 4) / height))];
   }
-  const fit = h('div', { class: 'chip', hidden: true }, h('span', { class: 'cut small' }, 'In the size of the computer'),
-    h('button', { onclick: claim }, 'Fit to phone'));
+  function claim() {
+    const now = room();
+    if (!now) return;
+    wanted = now;
+    say({ size: now, fit: fitted });
+    check();
+  }
   let settles;
+  // After a moment, the first picture may be from before our size got there.
+  function check() {
+    clearTimeout(settles);
+    settles = setTimeout(() => {
+      const now = room();
+      if (!now) return;
+      // Someone typed at the computer and has its size back.
+      if (term.cols > wanted[0] || term.rows > wanted[1]) fitted = false;
+      whole = term.cols <= now[0] && term.rows <= now[1];
+      fit.hidden = whole && !fitted;
+      fit.textContent = whole ? 'Full size' : 'Fit to phone';
+    }, 700);
+  }
+  function refit() {
+    fitted = !(fitted && whole);
+    follow = true;
+    if (fitted) return claim();
+    say({ left: true });
+    check();
+  }
   const watch = new ResizeObserver(() => {
     clearTimeout(settles);
-    settles = setTimeout(() => mine && claim(), 130);
+    settles = setTimeout(() => {
+      whole ? claim() : check();
+      reveal();
+    }, 130);
   });
+
+  // The cursor stays in sight, until a finger moves away from it.
+  let follow = true;
+  function spot() {
+    const { width, height } = cell();
+    const { cursorX, cursorY } = term.buffer.active;
+    return { x: cursorX * width, y: cursorY * height, width, height };
+  }
+  function reveal() {
+    if (!follow || touch) return;
+    const { x, y, width, height } = spot();
+    if (x < place.scrollLeft || x + 3 * width > place.scrollLeft + place.clientWidth - 12)
+      place.scrollLeft = Math.max(0, x - place.clientWidth * 0.7);
+    // With what programs show below their input.
+    place.scrollTop = Math.max(0, y + 5 * height - place.clientHeight);
+  }
+  term.onRender(reveal);
 
   function connect() {
     clearTimeout(retry);
@@ -126,12 +169,10 @@ export function openTerminal({ id, name, folder }) {
           if (gone) return;
           term.reset();
           term.resize(cols, rows);
+          // At once, or the next change of the layout would claim the size again.
+          whole = cols <= wanted[0] && rows <= wanted[1];
         });
-        const same = `${cols}x${rows}` === wanted;
-        // The first picture may be from before our size got there.
-        clearTimeout(settles);
-        settles = setTimeout(() => { if (!same) (mine = false), (fit.hidden = false); }, 700);
-        if (same) (mine = true), (fit.hidden = true);
+        check();
       }
       term.write(all.subarray(head), () => {
         seen += all.length - head;
@@ -227,6 +268,11 @@ export function openTerminal({ id, name, folder }) {
 
   let rest = 0;
   function scroll(pixels, { clientX, clientY }) {
+    // First what of the screen is hidden, then the lines before it.
+    const { type, viewportY, baseY } = term.buffer.active;
+    const before = place.scrollTop;
+    if (pixels < 0 || type === 'alternate' || viewportY === baseY) place.scrollTop += pixels;
+    pixels -= place.scrollTop - before;
     rest += pixels / cell().height;
     const lines = Math.trunc(rest);
     rest -= lines;
@@ -253,8 +299,12 @@ export function openTerminal({ id, name, folder }) {
     if (!touch) return;
     if (touch.far) {
       if (e.touches.length < 2) return;
-      const size = Math.round(Math.min(26, Math.max(7, (touch.size * apart(e.touches)) / touch.far)) * 2) / 2;
-      if (size !== term.options.fontSize) term.options.fontSize = localStorage.size = size;
+      // As small as it takes to see the whole width.
+      const all = (term.options.fontSize * (place.clientWidth - 12)) / (term.cols * cell().width);
+      const least = Math.max(3, Math.min(7, Math.floor(all * 2) / 2));
+      const size = Math.round(Math.min(26, Math.max(least, (touch.size * apart(e.touches)) / touch.far)) * 2) / 2;
+      if (size !== term.options.fontSize) term.options.fontSize = size;
+      if (size >= 7) localStorage.size = size;
       return;
     }
     const finger = e.touches[0];
@@ -281,12 +331,18 @@ export function openTerminal({ id, name, folder }) {
     const { far, anchor, moved, time, from } = touch;
     let { speed } = touch;
     if (far) {
-      if (e.touches.length === 0) (touch = null), claim();
-      return;
+      if (e.touches.length) return;
+      touch = null;
+      // Larger text shows less of the same lines. Only a wider one may change them.
+      whole = room()?.[0] >= term.cols;
+      whole ? claim() : check();
+      return reveal();
     }
     touch = null;
     if (anchor) return void (copy.hidden = false);
     if (moved) {
+      const { x, y } = spot();
+      follow = x >= place.scrollLeft && x < place.scrollLeft + place.clientWidth && y >= place.scrollTop && y < place.scrollTop + place.clientHeight;
       if (e.timeStamp - time > 60) return;
       let last = performance.now();
       const coast = (now) => {
@@ -299,6 +355,7 @@ export function openTerminal({ id, name, folder }) {
       return;
     }
     if (term.hasSelection()) return term.clearSelection();
+    follow = true;
     app({ do: 'typing', on: true, keyboard: true });
     term.focus();
   }, { capture: true, passive: false });
@@ -341,7 +398,7 @@ export function openTerminal({ id, name, folder }) {
   };
   shown = self;
   open(screen, self.leave);
-  screen.append(fit, copy);
+  screen.append(copy);
   dark.addEventListener('change', recolor);
   document.addEventListener('visibilitychange', visible);
   // Its letters are measured, so the font has to be there.
