@@ -353,7 +353,17 @@ impl Fonts {
             let (data, placement) = Mask::new(path).transform(Some(scale)).format(Format::Alpha).render();
             return Some(Image { content: Content::Mask, data, placement, ..Image::default() });
         }
-        let face = self.ui_face(font).clone();
+        let mut face = self.ui_face(font).clone();
+        let mut px = px;
+        if font == UiFont::Icons {
+            if face.font().charmap().map(c) == 0 {
+                face = self.symbols.clone();
+            }
+            // The two fonts leave different space around their icons, so only what is drawn counts.
+            let glyph = face.font().charmap().map(c);
+            let drawn = self.scaler.builder(face.font()).size(px).build().scale_outline(glyph)?.bounds();
+            px *= px / drawn.width().max(drawn.height()).max(1.0);
+        }
         let font = face.font();
         let glyph = font.charmap().map(c);
         let mut scaler = self.scaler.builder(font).size(px).build();
@@ -494,7 +504,6 @@ mod tests {
     #[test]
     fn icons_come_from_the_fonts_in_ffs() {
         let (mut fonts, _) = Fonts::new("");
-        let cell = fonts.cell(17.0, 1.0, 0.0);
         // Every icon that is written down in the source, so that a new one cannot be forgotten.
         let sources = [
             include_str!("ui.rs"),
@@ -513,10 +522,10 @@ mod tests {
         for c in icons {
             let bundled = [&fonts.symbols, &fonts.ui[2]].iter().any(|face| face.font().charmap().map(c) != 0);
             assert!(bundled, "{c:?} is in no font of ffs");
-            if c >= '\u{f0000}' {
-                let image = fonts.raster(c, PLAIN, 17.0, cell, 2).unwrap();
-                assert!(image.data.iter().any(|&p| p > 128), "{c:?} is blank");
-            }
+            let image = fonts.ui_raster(c, UiFont::Icons, 32.0, 0.0).unwrap();
+            assert!(image.data.iter().any(|&p| p > 128), "{c:?} is blank");
+            let side = image.placement.width.max(image.placement.height);
+            assert!((31..=34).contains(&side), "{c:?} is {side} and not as large as the others");
         }
         assert!(fonts.fallbacks.is_empty(), "looked for {:?} on this computer", fonts.fallbacks.keys());
     }

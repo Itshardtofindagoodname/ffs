@@ -870,7 +870,7 @@ impl Panel {
             let color = mix(ui.muted, theme.fg, if on { 1.0 } else { over });
             let font = if on { SemiBold } else { Medium };
             let mid = rect[1] + rect[3] / 2.0;
-            frame.icon(*icon, rect[0] + u(18.0), mid, 16.0 * s, color);
+            frame.icon(*icon, rect[0] + u(18.0), mid, ui::ICON * s, color);
             frame.label(name, (rect[0] + u(35.0), mid), font, 13.0 * s, color, f32::MAX);
             hits.push((rect, Action::Page(i)));
         }
@@ -880,7 +880,7 @@ impl Panel {
         frame.label(title, (left, top + u(34.0)), SemiBold, 20.0 * s, theme.fg, f32::MAX);
         frame.label(about, (left, top + u(59.0)), Medium, 12.5 * s, ui.muted, right - left);
         let close = [right - u(26.0), top + u(16.0), u(30.0), u(30.0)];
-        ui::button(frame, icon::CLOSE, 16.0, close, Action::ClosePanel, mouse, (theme, &ui, s), hits);
+        ui::button(frame, icon::CLOSE, close, Action::ClosePanel, mouse, (theme, &ui, s), hits);
         let page = frame.above();
 
         self.play_demos(config);
@@ -994,10 +994,10 @@ impl Panel {
                     frame.veil(area, 8.0 * s, theme.fg, 0.07 + 0.05 * over);
                     mix(ui.muted, theme.fg, over)
                 };
-                frame.icon(icon::FILE, area[0] + area[2] / 2.0, mid, 16.0 * s, color);
+                frame.icon(icon::FILE, area[0] + area[2] / 2.0, mid, ui::ICON * s, color);
                 hits.push((area, Action::Row(i, 0)));
                 let sign = if device.computer { icon::LAPTOP } else { icon::PHONE };
-                frame.icon(sign, from + u(8.0), mid, 17.0 * s, ui.muted);
+                frame.icon(sign, from + u(8.0), mid, ui::ICON * s, ui.muted);
                 let (x, room) = (from + u(26.0), area[0] - from - u(38.0));
                 let end = frame.label(&device.name, (x, mid - u(9.0)), Medium, 13.0 * s, theme.fg, room * 0.6);
                 let left = x + room - end - u(8.0);
@@ -1007,7 +1007,7 @@ impl Panel {
             Row::Computer(name) => {
                 let end = small_button(frame, theme, "Forget", true, (i, 1), (to, mid), space, hits);
                 let end = small_button(frame, theme, "Join", false, (i, 0), (end - u(8.0), mid), space, hits);
-                frame.icon(icon::LAPTOP, from + u(8.0), mid, 17.0 * s, ui.muted);
+                frame.icon(icon::LAPTOP, from + u(8.0), mid, ui::ICON * s, ui.muted);
                 frame.label(name, (from + u(26.0), mid), Medium, 13.0 * s, theme.fg, end - from - u(38.0));
             }
             Row::Join => {
@@ -1143,7 +1143,7 @@ impl Panel {
                     }
                     Some(agent) => (agent.name, ""),
                 };
-                frame.icon(icon::AGENT, from + u(8.0), mid, 17.0 * s, ui.muted);
+                frame.icon(icon::AGENT, from + u(8.0), mid, ui::ICON * s, ui.muted);
                 let up = if about.is_empty() { 0.0 } else { u(9.0) };
                 frame.label(name, (from + u(26.0), mid - up), Medium, 13.0 * s, theme.fg, room);
                 frame.label(about, (from + u(26.0), mid + u(10.0)), Medium, 11.5 * s, ui.muted, room);
@@ -1237,7 +1237,7 @@ impl Panel {
                 let color = mix(ui.muted, theme.fg, near);
                 let text_w = frame.label_width("Pin a folder", Medium, 12.0 * s) + u(20.0);
                 let at = x + (w - text_w) / 2.0;
-                frame.icon(icon::ADD, at + u(6.0), mid, 16.0 * s, color);
+                frame.icon(icon::ADD, at + u(6.0), mid, ui::ICON * s, color);
                 frame.label("Pin a folder", (at + u(20.0), mid), Medium, 12.0 * s, color, f32::MAX);
                 continue;
             };
@@ -1257,7 +1257,7 @@ impl Panel {
             frame.label(&pin.folder, (at, mid + u(10.0)), Medium, 11.0 * s, ui.muted, room);
             if near > 0.5 {
                 let close = [x + w - u(26.0), y + u(6.0), u(20.0), u(20.0)];
-                ui::button(frame, icon::CLOSE, 13.0, close, Action::Row(i, k + PINS), mouse, (theme, &ui, s), hits);
+                ui::button(frame, icon::CLOSE, close, Action::Row(i, k + PINS), mouse, (theme, &ui, s), hits);
             }
         }
     }

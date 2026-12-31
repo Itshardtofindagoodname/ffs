@@ -661,14 +661,9 @@ impl<'a> Frame<'a> {
         self.over.push(quad);
     }
 
+    /// `px` is the longer side of what is seen, the same for every icon.
     pub fn icon(&mut self, icon: char, x: f32, y: f32, px: f32, color: Rgb) {
-        let glyph = if icon >= '\u{f0000}' {
-            let cell = self.fonts.cell(px, 1.0, 0.0);
-            self.gpu.glyph(self.fonts, icon, PLAIN, px, cell, label_span(icon))
-        } else {
-            self.gpu.ui_glyph(self.fonts, icon, UiFont::Icons, px, 0)
-        };
-        if let Some(g) = glyph {
+        if let Some(g) = self.gpu.ui_glyph(self.fonts, icon, UiFont::Icons, px, 0) {
             let rect = [(x - g.w / 2.0).round(), (y - g.h / 2.0).round(), g.w, g.h];
             let quad = self.quad(rect, g.uv, color, g.kind);
             self.over.push(quad);

@@ -632,7 +632,7 @@ impl Preview {
         {
             x -= u(28.0);
             let rect = [x, mid - u(14.0), u(28.0), u(28.0)];
-            ui::button(frame, icon, 16.0, rect, Action::Show(action), view.mouse, (theme, ui, s), hits);
+            ui::button(frame, icon, rect, Action::Show(action), view.mouse, (theme, ui, s), hits);
             x -= u(2.0);
         }
         let left = area[0] + u(20.0);

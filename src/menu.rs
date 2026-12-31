@@ -389,7 +389,7 @@ impl Menu {
                 _ => theme.fg,
             };
             let sign = if entry.off { color } else { mix(ui.muted, strong, over) };
-            frame.icon(entry.icon, x + u(24.0), mid, 15.0 * s, sign);
+            frame.icon(entry.icon, x + u(24.0), mid, ui::ICON * s, sign);
             let end = ui::keycaps(frame, &entry.note, (x + w - u(14.0), mid), (theme, &ui, s));
             frame.label(&entry.name, (x + u(42.0), mid), Medium, 13.0 * s, color, end - x - u(46.0));
             hits.push((rect, if entry.off { Action::Nothing } else { Action::Menu(i) }));

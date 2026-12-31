@@ -304,12 +304,14 @@ pub fn follow(frame: &mut Frame, name: &'static str, rect: Rect) -> Rect {
     std::array::from_fn(|i| frame.motion.to(Id::Part(name, i), rect[i], SMOOTH))
 }
 
+/// The size of every icon in a button, a list or a line of text.
+pub const ICON: f32 = 13.0;
+
 /// An icon that can be clicked.
 #[allow(clippy::too_many_arguments)]
 pub fn button(
     frame: &mut Frame,
     icon: char,
-    px: f32,
     rect: Rect,
     action: Action,
     mouse: (f32, f32),
@@ -321,7 +323,7 @@ pub fn button(
     let (veil, amount, strong) = if closes { (ui.danger, 0.18, ui.danger) } else { (theme.fg, 0.09, theme.fg) };
     let [x, y, w, h] = rect;
     frame.veil(rect, (w.min(h) * 0.28).round(), veil, amount * over);
-    frame.icon(icon, x + w / 2.0, y + h / 2.0, px * s, mix(ui.muted, strong, over));
+    frame.icon(icon, x + w / 2.0, y + h / 2.0, ICON * s, mix(ui.muted, strong, over));
     hits.push((rect, action));
 }
 
@@ -522,7 +524,7 @@ fn zen(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut Vec<(R
             let on = if pin.tab == Some(view.active) { 1.0 } else { 0.0 };
             let color = mix(mix(theme.fg, theme.bg, 0.25 * (1.0 - over)), pin.color, on);
             frame.veil([mid - n(12.0), middle - n(11.0), n(24.0), n(22.0)], n(6.0), theme.fg, 0.08 * over);
-            frame.icon(pin.icon.unwrap_or(icon::FOLDER), mid, middle, n(14.0), color);
+            frame.icon(pin.icon.unwrap_or(icon::FOLDER), mid, middle, n(ICON), color);
             if let Some(dot) = pin.tab.and_then(|tab| view.tabs.get(tab)).and_then(|tab| tab.dot) {
                 frame.fill([mid + n(5.0), middle - n(9.0), n(5.0), n(5.0)], n(5.0) / 2.0, dot);
             }
@@ -657,7 +659,7 @@ fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui:
     if view.split {
         end = x + w - u(34.0);
         let close = [end, mid - u(12.0), u(24.0), u(24.0)];
-        button(frame, icon::CLOSE, 14.0, close, Action::ClosePane(pane.index), view.mouse, (theme, ui, s), hits);
+        button(frame, icon::CLOSE, close, Action::ClosePane(pane.index), view.mouse, (theme, ui, s), hits);
         end -= u(8.0);
     }
     if let Some(phone) = &pane.phone {
@@ -665,7 +667,7 @@ fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui:
         let w = (frame.label_width(&text, Medium, 11.5 * s).ceil() + u(34.0)).min(end - pane.left - u(60.0));
         end -= w;
         frame.veil([end, mid - u(12.0), w, u(24.0)], 12.0 * s, theme.accent, 0.1);
-        frame.icon(icon::PHONE, end + u(14.0), mid, 13.0 * s, theme.fg);
+        frame.icon(icon::PHONE, end + u(14.0), mid, ICON * s, theme.fg);
         frame.label(&text, (end + u(24.0), mid), Medium, 11.5 * s, theme.fg, w - u(32.0));
         end -= u(12.0);
     } else if !pane.guests.is_empty() {
@@ -673,7 +675,7 @@ fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui:
         let w = (frame.label_width(&text, Medium, 11.5 * s).ceil() + u(34.0)).min(end - pane.left - u(60.0));
         end -= w;
         frame.veil([end, mid - u(12.0), w, u(24.0)], 12.0 * s, theme.accent, 0.1);
-        frame.icon(icon::LAPTOP, end + u(14.0), mid, 13.0 * s, theme.fg);
+        frame.icon(icon::LAPTOP, end + u(14.0), mid, ICON * s, theme.fg);
         frame.label(&text, (end + u(24.0), mid), Medium, 11.5 * s, theme.fg, w - u(32.0));
         end -= u(12.0);
     } else if let Some(branch) = &pane.branch {
@@ -684,9 +686,9 @@ fn pane_head(frame: &mut Frame, view: &View, pane: &PaneHead, theme: &Theme, ui:
         let over = hover(frame, Action::Git(pane.index), rect, view.mouse);
         frame.veil(rect, 7.0 * s, theme.fg, 0.05 + 0.06 * over);
         let color = mix(ui.muted, theme.fg, over);
-        frame.icon(icon::BRANCH, end + u(13.0), mid, 13.0 * s, color);
+        frame.icon(icon::BRANCH, end + u(13.0), mid, ICON * s, color);
         frame.label(branch, (end + u(24.0), mid), Medium, 12.0 * s, color, u(161.0));
-        frame.icon(icon::DOWN, end + w - u(11.0), mid, 13.0 * s, color);
+        frame.icon(icon::DOWN, end + w - u(11.0), mid, ICON * s, color);
         hits.push((rect, Action::Git(pane.index)));
         end -= u(12.0);
     } else if let Some(took) = &pane.took {
@@ -720,29 +722,27 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
 
     let mut x = width - u(8.0);
     let maximize = if view.maximized { icon::RESTORE } else { icon::MAXIMIZE };
-    for (icon, px, action) in [
-        (icon::CLOSE, 16.0, Action::CloseWindow),
-        (maximize, 13.5, Action::Maximize),
-        (icon::MINIMIZE, 16.0, Action::Minimize),
-    ] {
+    for (icon, action) in
+        [(icon::CLOSE, Action::CloseWindow), (maximize, Action::Maximize), (icon::MINIMIZE, Action::Minimize)]
+    {
         x -= u(34.0);
-        button(frame, icon, px, [x, mid - u(15.0), u(34.0), u(30.0)], action, view.mouse, look, hits);
+        button(frame, icon, [x, mid - u(15.0), u(34.0), u(30.0)], action, view.mouse, look, hits);
         x -= u(2.0);
     }
     x -= u(10.0);
-    let mut tool = |frame: &mut Frame, icon, px, action| {
+    let mut tool = |frame: &mut Frame, icon, action| {
         x -= u(32.0);
-        button(frame, icon, px, [x, mid - u(15.0), u(32.0), u(30.0)], action, view.mouse, look, hits);
+        button(frame, icon, [x, mid - u(15.0), u(32.0), u(30.0)], action, view.mouse, look, hits);
         x -= u(2.0);
         x
     };
-    let mut right = tool(frame, icon::SPLIT, 17.0, Action::Split);
+    let mut right = tool(frame, icon::SPLIT, Action::Split);
     let area = tab_bar(view.tabs_at, frame.size, s);
     let at_right = matches!(view.look.place, TabPlaces::TopRight | TabPlaces::BottomRight);
     if !view.tabs_at.is_side() {
-        right = tool(frame, icon::SETTINGS, 17.0, Action::Settings);
+        right = tool(frame, icon::SETTINGS, Action::Settings);
         if at_right {
-            right = tool(frame, icon::SIDEBAR, 17.0, Action::Sidebar);
+            right = tool(frame, icon::SIDEBAR, Action::Sidebar);
         }
     }
     right -= u(6.0);
@@ -753,7 +753,7 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
         // Above the edge of the sidebar that is next to the panes.
         let toggle = if at_right { area[0] + u(4.0) } else { area[2] - u(36.0) };
         let toggle = [toggle, mid - u(15.0), u(32.0), u(30.0)];
-        button(frame, icon::SIDEBAR, 17.0, toggle, Action::Sidebar, view.mouse, look, hits);
+        button(frame, icon::SIDEBAR, toggle, Action::Sidebar, view.mouse, look, hits);
         side_tabs(frame, view, area, theme, ui, hits);
         let (from, to, end) =
             if at_right { (u(50.0), toggle[0] - u(8.0), area[0]) } else { (area[2] + u(12.0), right, area[2] + width) };
@@ -762,7 +762,7 @@ fn title_bar(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut 
     let mut left = u(10.0);
     if !at_right {
         let toggle = [left, mid - u(15.0), u(32.0), u(30.0)];
-        button(frame, icon::SIDEBAR, 17.0, toggle, Action::Sidebar, view.mouse, look, hits);
+        button(frame, icon::SIDEBAR, toggle, Action::Sidebar, view.mouse, look, hits);
         left = u(50.0);
     }
     if let Some(version) = &view.update {
@@ -871,10 +871,10 @@ fn island(
     frame.veil(rect, radius, theme.fg, if wide { 0.05 + 0.05 * over } else { 0.09 * over });
     let color = mix(ui.muted, theme.fg, over);
     if !wide {
-        return frame.icon(icon::SEARCH, x + w / 2.0, mid, 16.0 * s, color);
+        return frame.icon(icon::SEARCH, x + w / 2.0, mid, ICON * s, color);
     }
     frame.clip = Some(rect);
-    frame.icon(icon::SEARCH, x + u(18.0), mid, 15.0 * s, color);
+    frame.icon(icon::SEARCH, x + u(18.0), mid, ICON * s, color);
     let end = frame.label("Command palette", (x + u(32.0), mid), Medium, px, color, w - u(40.0));
     if end + u(130.0) < x + w {
         keycaps(frame, &view.palette_keys, (x + w - u(6.0), mid), (theme, ui, s));
@@ -949,10 +949,10 @@ fn tab_end(
     let side = view.tabs_at.is_side();
     if side && over > 0.5 && view.pins.len() < PINS {
         let pin = [close[0] - u(22.0), close[1], u(20.0), u(20.0)];
-        button(frame, icon::PIN, 13.0, pin, Action::PinTab(i), view.mouse, look, hits);
+        button(frame, icon::PIN, pin, Action::PinTab(i), view.mouse, look, hits);
     }
     if over > 0.5 || i == view.active && !side {
-        button(frame, icon::CLOSE, 13.0, close, Action::CloseTab(i), view.mouse, look, hits);
+        button(frame, icon::CLOSE, close, Action::CloseTab(i), view.mouse, look, hits);
     } else if let Some(dot) = view.tabs[i].dot {
         frame.fill([x + w - u(20.0), mid - 3.5 * s, 7.0 * s, 7.0 * s], 3.5 * s, dot);
     }
@@ -1010,7 +1010,7 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
             frame.veil(rect, 9.0 * s, theme.fg, 0.06 * over);
         }
         let on = if active { 1.0 } else { over };
-        frame.icon(tab.icon, x + u(20.0), y + h / 2.0, 17.0 * s, mix(ui.muted, theme.fg, on));
+        frame.icon(tab.icon, x + u(20.0), y + h / 2.0, ICON * s, mix(ui.muted, theme.fg, on));
         let tools = if over > 0.5 { 50.0 } else { 28.0 };
         let (left, room) = (x + u(38.0), w - u(38.0) - u(tools));
         let font = if active { SemiBold } else { Medium };
@@ -1026,7 +1026,7 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
     let new = [x, top + shown as f32 * step, w, row];
     side_row(frame, view, icon::ADD, "New tab", new, Action::NewTab, look, hits);
     let other = [x + w - u(32.0), new[1] + u(4.0), u(26.0), u(26.0)];
-    button(frame, icon::DOWN, 16.0, other, Action::OtherShell, view.mouse, look, hits);
+    button(frame, icon::DOWN, other, Action::OtherShell, view.mouse, look, hits);
 }
 
 /// The icon or the first letter of a folder, on a tile that rises while its tab is in use.
@@ -1150,7 +1150,7 @@ fn side_row(
     let mid = rect[1] + rect[3] / 2.0;
     let color = mix(ui.muted, theme.fg, over);
     frame.veil(rect, 9.0 * s, theme.fg, 0.06 * over);
-    frame.icon(icon, rect[0] + (20.0 * s).round(), mid, 17.0 * s, color);
+    frame.icon(icon, rect[0] + (20.0 * s).round(), mid, ICON * s, color);
     frame.label(name, (rect[0] + (38.0 * s).round(), mid), Medium, 13.0 * s, color, f32::MAX);
     hits.push((rect, action));
 }
@@ -1208,9 +1208,9 @@ fn row_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, 
     // They stay in reach when there are too many tabs.
     let x = (x + u(4.0)).min(area[0] + area[2] - u(54.0));
     let add = [x, mid - u(15.0), u(30.0), tall];
-    button(frame, icon::ADD, 18.0, add, Action::NewTab, view.mouse, look, hits);
+    button(frame, icon::ADD, add, Action::NewTab, view.mouse, look, hits);
     let other = [x + u(31.0), mid - u(15.0), u(22.0), tall];
-    button(frame, icon::DOWN, 16.0, other, Action::OtherShell, view.mouse, look, hits);
+    button(frame, icon::DOWN, other, Action::OtherShell, view.mouse, look, hits);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1298,7 +1298,7 @@ pub fn search(
         }
         let color = if on { ui.on_accent } else { mix(ui.muted, theme.fg, over) };
         match what {
-            Ok(icon) => frame.icon(icon, right + u(13.0), mid, 16.0 * s, color),
+            Ok(icon) => frame.icon(icon, right + u(13.0), mid, ICON * s, color),
             Err(text) => {
                 let w = frame.label_width(text, SemiBold, 12.0 * s);
                 frame.label(text, (right + u(13.0) - w / 2.0, mid), SemiBold, 12.0 * s, color, f32::MAX);
@@ -1318,7 +1318,7 @@ pub fn search(
     let bad = search.hits.is_empty() && !status.is_empty();
     let at = right - u(8.0) - status_w;
     frame.label(&status, (at, mid), Medium, 12.0 * s, if bad { ui.danger } else { ui.muted }, f32::MAX);
-    frame.icon(icon::SEARCH, x + u(20.0), mid, 15.0 * s, ui.muted);
+    frame.icon(icon::SEARCH, x + u(20.0), mid, ICON * s, ui.muted);
     let (left, room) = (x + u(36.0), at - x - u(48.0));
     // The end of a long query is what is being typed.
     let mut query = search.query.as_str();
@@ -1385,12 +1385,12 @@ fn draw_palette(
     hits.push(([x, y, w, h], Action::Nothing));
 
     let mid = y + u(QUERY / 2.0);
-    frame.icon(icon::SEARCH, x + u(28.0), mid, 19.0 * s, ui.muted);
+    frame.icon(icon::SEARCH, x + u(28.0), mid, ICON * s, ui.muted);
     let mut right = keycaps(frame, "Esc", (x + w - u(16.0), mid), (theme, ui, s));
     if let Some(working) = palette.refresh {
         let rect = [right - u(38.0), mid - u(15.0), u(30.0), u(30.0)];
         frame.veil(rect, 8.0 * s, theme.fg, 0.06);
-        frame.icon(icon::REFRESH, rect[0] + u(15.0), mid, 17.0 * s, if working { ui.line } else { theme.fg });
+        frame.icon(icon::REFRESH, rect[0] + u(15.0), mid, ICON * s, if working { ui.line } else { theme.fg });
         hits.push((rect, Action::Refresh));
         right = rect[0];
     }
@@ -1417,7 +1417,7 @@ fn draw_palette(
         let rect = [x + u(8.0), top + (i - first) as f32 * u(ENTRY), w - u(16.0), u(ENTRY)];
         let mid = rect[1] + u(ENTRY / 2.0);
         let selected = i == palette.selected;
-        frame.icon(*icon, x + u(28.0), mid, 17.0 * s, if selected { theme.fg } else { ui.muted });
+        frame.icon(*icon, x + u(28.0), mid, ICON * s, if selected { theme.fg } else { ui.muted });
         let right = keycaps(frame, keys, (x + w - u(18.0), mid), (theme, ui, s));
         frame.label(name, (x + u(48.0), mid), Medium, 14.0 * s, theme.fg, right - x - u(60.0));
         hits.push((rect, Action::Entry(i)));

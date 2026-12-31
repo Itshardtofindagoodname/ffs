@@ -592,7 +592,7 @@ impl Form {
         let (left, right) = (x + u(20.0), x + w - u(20.0));
         frame.label(&self.title, (left, y + u(28.0)), SemiBold, 15.0 * s, theme.fg, inner - u(36.0));
         let close = [right - u(24.0), y + u(14.0), u(28.0), u(28.0)];
-        ui::button(frame, icon::CLOSE, 15.0, close, Action::Form(Part::Close), mouse, look, hits);
+        ui::button(frame, icon::CLOSE, close, Action::Form(Part::Close), mouse, look, hits);
         let mut top = y + u(54.0);
         if !self.about.is_empty() {
             for line in &about {
@@ -609,7 +609,7 @@ impl Form {
                 let refresh = [right - area[3], area[1], area[3], area[3]];
                 let working = self.news == REFRESHING;
                 frame.veil(refresh, 9.0 * s, theme.fg, if working { 0.02 } else { 0.05 });
-                ui::button(frame, icon::REFRESH, 16.0, refresh, Action::Form(Part::Refresh), mouse, look, hits);
+                ui::button(frame, icon::REFRESH, refresh, Action::Form(Part::Refresh), mouse, look, hits);
                 let news_w = frame.label_width(self.news, Medium, 11.5 * s);
                 frame.label(self.news, (right - news_w, top + u(8.0)), Medium, 11.5 * s, ui.muted, f32::MAX);
                 [left, area[1], inner - area[3] - u(6.0), area[3]]
@@ -703,10 +703,10 @@ impl Form {
             let mid = rect[1] + u(CHOICE / 2.0);
             let over = ui::hover(frame, Action::Form(Part::Choice(i)), rect, mouse);
             frame.veil(rect, 7.0 * s, theme.fg, 0.08 * over.max((i == pick.selected) as u8 as f32));
-            frame.icon(icon::BRANCH, x + u(20.0), mid, 14.0 * s, ui.muted);
+            frame.icon(icon::BRANCH, x + u(20.0), mid, ui::ICON * s, ui.muted);
             frame.label(name, (x + u(34.0), mid), Medium, 13.0 * s, theme.fg, w - u(72.0));
             if now == Some(*name) {
-                frame.icon(icon::CHECK, x + w - u(22.0), mid, 14.0 * s, theme.accent);
+                frame.icon(icon::CHECK, x + w - u(22.0), mid, ui::ICON * s, theme.accent);
             }
             hits.push((rect, Action::Form(Part::Choice(i))));
         }
@@ -743,7 +743,7 @@ impl Form {
                 let caret = [end + 1.0, mid - u(8.0), (1.5 * s).round().max(1.0), u(16.0)];
                 frame.fill(caret, 0.0, theme.accent);
             }
-            return frame.icon(icon::DOWN, x + w - u(18.0), mid, 17.0 * s, ui.muted);
+            return frame.icon(icon::DOWN, x + w - u(18.0), mid, ui::ICON * s, ui.muted);
         }
         let (lines, (line, at)) = rows(frame, field, px, room);
         let first = (line + 1).saturating_sub(field.lines);

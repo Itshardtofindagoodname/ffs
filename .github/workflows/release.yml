@@ -6,9 +6,17 @@ on:
   pull_request:
     paths: ["packaging/**", "android/**", ".github/workflows/release.yml", ".github/workflows/publish.yml"]
   workflow_dispatch:
+    inputs:
+      # version.yml sets it for a commit that says [skip tests].
+      skip_tests:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  SKIP_TESTS: ${{ inputs.skip_tests }}
 
 jobs:
   version:
@@ -34,7 +42,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable
       - run: cargo clippy --all-targets --locked -- -D warnings
+        if: ${{ !inputs.skip_tests }}
       - run: cargo test --locked
+        if: ${{ !inputs.skip_tests }}
 
   windows:
     needs: version
@@ -58,9 +68,11 @@ jobs:
           Copy-Item target\release\ffs-cli.exe $zip\ffs.com
           Compress-Archive $zip\* "dist\ffs-$env:VERSION-windows-x64.zip"
       - name: Install, run, uninstall
+        if: ${{ !inputs.skip_tests }}
         shell: pwsh
         run: test\installer.ps1 "dist\ffs-$env:VERSION-windows-x64-setup.exe"
       - name: Default terminal
+        if: ${{ !inputs.skip_tests }}
         shell: pwsh
         run: test\handoff.ps1 target\release\ffs.exe
       - uses: actions/upload-artifact@v4
@@ -97,11 +109,14 @@ jobs:
           touch ~/.zshrc
           echo skip_global_compinit=1 > ~/.zshenv
       - run: cargo clippy --all-targets --locked -- -D warnings
+        if: ${{ !inputs.skip_tests }}
       - run: cargo test --locked
+        if: ${{ !inputs.skip_tests }}
       - run: |
           cargo build --release --locked
           packaging/linux/package.sh "$VERSION"
           sudo apt-get install -y ./dist/*.deb
+          [ "$SKIP_TESTS" = true ] && exit 0
           xvfb-run -a test/smoke.sh /usr/bin/ffs
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a test/smoke.sh "$PWD"/dist/*.AppImage
       - uses: actions/upload-artifact@v4
@@ -130,7 +145,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable
       - run: cargo clippy --all-targets --locked -- -D warnings
+        if: ${{ !inputs.skip_tests }}
       - run: cargo test --locked
+        if: ${{ !inputs.skip_tests }}
       - run: |
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin
@@ -138,7 +155,7 @@ jobs:
           packaging/macos/package.sh "$VERSION"
           hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/ffs" dist/*.dmg
           codesign --verify --strict "$RUNNER_TEMP/ffs/ffs.app"
-          test/smoke.sh "$RUNNER_TEMP/ffs/ffs.app/Contents/MacOS/ffs"
+          [ "$SKIP_TESTS" = true ] || test/smoke.sh "$RUNNER_TEMP/ffs/ffs.app/Contents/MacOS/ffs"
       - uses: actions/upload-artifact@v4
         with:
           name: macOS
@@ -178,7 +195,7 @@ jobs:
             echo "A release needs the secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD"
             exit 1
           fi
-      - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      - run: ./gradlew --no-daemon ${{ !inputs.skip_tests && 'testDebugUnitTest' || '' }} assembleRelease
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
