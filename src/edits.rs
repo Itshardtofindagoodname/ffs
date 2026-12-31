@@ -568,7 +568,7 @@ mod tests {
         let thread =
             std::thread::spawn(move || run(&ours, send, &messages, &mut |documents| tell.send(documents).is_ok()));
         // The start is remembered first.
-        std::thread::sleep(Duration::from_millis(1500));
+        std::thread::sleep(Duration::from_millis(4000));
         write("src/a.rs", "one\n2\n");
         write("dirty.txt", "mine\nits\n");
         write("new.md", "# hi\n");

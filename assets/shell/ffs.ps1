@@ -11,6 +11,23 @@ function global:Test-FfsBox {
     -not ($file -and [IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -match '(?m)^\s*input\s*=\s*["'']inline')
 }
 
+# The prompt that was chosen in ffs. Not with &, that reads the answer in the code page of the console.
+function global:Get-FfsPrompt($exit, $ran) {
+    $took = 0
+    $last = if ($ran) { Get-History -Count 1 }
+    if ($last) { $took = [int64]($last.EndExecutionTime - $last.StartExecutionTime).TotalMilliseconds }
+    try {
+        $start = New-Object Diagnostics.ProcessStartInfo $env:FFS_EXE, "--prompt pwsh $exit $took $([Console]::WindowWidth)"
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $start.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+        $process = [Diagnostics.Process]::Start($start)
+        $process.StandardOutput.ReadToEnd()
+    } catch { }
+}
+
 function global:prompt {
     # Must be read first.
     $ok = $?
@@ -21,7 +38,7 @@ function global:prompt {
         $exit = if ($ok) { 0 } elseif ($code) { $code } else { 1 }
         $marks = "$([char]27)]133;D;$exit;$($ffs.Key)"
         $ffs.Ran = $false
-    }
+    } else { $exit = 0 }
     $folder = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
     $folder = [uri]::EscapeDataString($folder.Replace('\', '/').TrimStart('/')).Replace('%2F', '/').Replace('%3A', ':')
     [Console]::Write("$marks$([char]27)]7;file:///$folder#$($ffs.Key)$([char]27)]133;A;$($ffs.Key)")
@@ -32,6 +49,16 @@ function global:prompt {
     $global:LASTEXITCODE = $code
     # PSReadLine loses its place for good when a prompt wraps in a narrow pane, and then types over it.
     if (-not $text -or (Test-FfsBox)) { $text = 'PS> ' }
+    elseif ($env:FFS_PROMPT -and [IO.File]::Exists($env:FFS_PROMPT)) {
+        $own = Get-FfsPrompt $exit $marks
+        if ($own) {
+            $text = $own
+            # The code page of the console has no icons.
+            if ([Console]::OutputEncoding.CodePage -ne 65001) { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false }
+            # Else PSReadLine draws the input over the first line after a resize.
+            Set-PSReadLineOption -ExtraPromptLineCount ($text.Split("`n").Count - 1)
+        }
+    }
     $ffs.Lines = $text.Split("`n").Count - 1
     "$text$([char]27)]133;B;$($ffs.Key)"
 }

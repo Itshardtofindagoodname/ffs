@@ -12,8 +12,12 @@ __ffs_folder
 # fish 4 prints marks of its own, but without the key.
 functions -c fish_prompt __ffs_prompt
 function fish_prompt
+    set -l code $status
     printf '\e]133;A;%s\a' $__ffs_key
-    __ffs_prompt
+    # The prompt that was chosen in ffs.
+    test -f "$FFS_PROMPT"
+    and "$FFS_EXE" --prompt fish $code "$CMD_DURATION" "$COLUMNS" 2>/dev/null
+    or __ffs_prompt
     printf '\e]133;B;%s\a' $__ffs_key
 end
 function __ffs_run --on-event fish_preexec

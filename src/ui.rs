@@ -1,5 +1,5 @@
 use crate::complete::{Item, Kind};
-use crate::config::{PINS, TabPlace, TabPlaces, TabStyle, TabWidth, Tabs};
+use crate::config::{Notch, PINS, TabPlace, TabPlaces, TabStyle, TabWidth, Tabs};
 use crate::font::UiFont::{Medium, Mono, MonoBold, SemiBold};
 use crate::fx::{ease_in_out, ease_out};
 use crate::gpu::{Frame, Rect};
@@ -56,6 +56,7 @@ pub mod icon {
     pub const PIN: char = '\u{f0403}';
     pub const PHONE: char = '\u{f011c}';
     pub const LAPTOP: char = '\u{f0322}';
+    pub const FOLDER: char = '\u{f024b}';
     pub const FILE: char = '\u{f0214}';
     pub const AGENT: char = '\u{f06a9}';
     pub const PLAY: char = '\u{f040a}';
@@ -73,6 +74,9 @@ pub mod icon {
     pub const DELETE: char = '\u{f01b4}';
     pub const REFRESH: char = '\u{f0450}';
     pub const ROBOT: char = '\u{f06a9}';
+    /// The space between a rounded corner and the two lines it joins: at the top left of a square, the top right, the
+    /// bottom left and the bottom right.
+    pub const CORNERS: [char; 4] = ['\u{f8fa}', '\u{f8fb}', '\u{f8fc}', '\u{f8fd}'];
     /// Of the logo, see `font`.
     pub const SMILE: char = '\u{f8fe}';
     pub const OS: char = if cfg!(windows) {
@@ -109,6 +113,8 @@ pub enum Action {
     Block(usize, u32),
     Entry(usize),
     Suggestion(usize),
+    /// A tab among all of them.
+    Overview(usize),
     Dismiss,
     Nothing,
     Settings,
@@ -234,6 +240,8 @@ pub struct PaneHead {
     pub took: Option<String>,
     pub focused: bool,
     pub alert: bool,
+    /// Where its first line is.
+    pub top: f32,
     /// Its output, while there is none.
     pub empty: Option<Rect>,
     /// The phone that sets its size.
@@ -267,6 +275,7 @@ pub struct View {
     /// A phone that wants in, and the digits it shows.
     pub newcomer: Option<(String, String)>,
     pub tabs_at: TabPlace,
+    pub notch: Notch,
     pub look: Tabs,
     pub active: usize,
     pub panes: Vec<PaneHead>,
@@ -343,6 +352,10 @@ pub fn lay_sheet(frame: &mut Frame, area: Rect, color: Rgb, active: bool, theme:
     let rect = sheet(area, s);
     let [x, y, w, h] = rect;
     let radius = RADIUS * s;
+    if frame.flat {
+        let strength = if frame.solid() { 1.0 } else { 0.35 };
+        return frame.pad(rect, 0.0, 0.0, color, strength);
+    }
     if theme.is_glass() {
         let light = if theme.is_light() { [255; 3] } else { mix([255; 3], theme.accent, 0.15) };
         frame.pad(rect, radius, 0.0, color, 0.3);
@@ -381,7 +394,12 @@ pub fn draw(frame: &mut Frame, view: &View, theme: &Theme) -> Vec<(Rect, Action)
         if let Some(area) = pane.empty {
             welcome(frame, view, pane.index, area, theme, &ui);
         }
-        pane_head(frame, view, pane, theme, &ui, &mut hits);
+        if view.tabs_at != TabPlace::Hidden {
+            pane_head(frame, view, pane, theme, &ui, &mut hits);
+        } else if pane.area[1] <= 0.0 {
+            // The empty space above the text moves the window.
+            hits.push(([pane.area[0], 0.0, pane.area[2], pane.top], Action::MoveWindow));
+        }
     }
     hits
 }
@@ -432,13 +450,178 @@ pub fn draw_frame(frame: &mut Frame, view: &View, theme: &Theme, hits: &mut Vec<
         frame.veil(handle, wide / 2.0, theme.fg, 0.18 + 0.5 * over);
         hits.push((grab, Action::Bar(i)));
     }
-    title_bar(frame, view, theme, &ui, hits);
+    if view.tabs_at == TabPlace::Hidden {
+        zen(frame, view, theme, &ui, hits);
+    } else {
+        title_bar(frame, view, theme, &ui, hits);
+    }
     if let Some((label, place)) = &view.held {
         draw_held(frame, view, label, *place, theme, &ui);
     }
     if let Some(palette) = &view.palette {
         draw_palette(frame, view, palette, theme, &ui, hits);
     }
+}
+
+const NOTCH: f32 = 36.0;
+const NOTCH_ICON: f32 = 34.0;
+/// How round the notch is, and how round the edge of the window goes into it.
+const NOTCH_ROUND: f32 = 12.0;
+const NOTCH_FILLET: f32 = 10.0;
+
+/// Where the pins are in zen mode, if there is a place for them.
+pub fn notch(place: Notch, pins: usize, (w, h): (f32, f32), s: f32) -> Option<Rect> {
+    if place == Notch::Off || pins == 0 {
+        return None;
+    }
+    let (wide, tall) = (((NOTCH_ICON * pins as f32 + 16.0) * s).round(), (NOTCH * s).round());
+    let x = match place {
+        Notch::TopLeft | Notch::BottomLeft => 0.0,
+        Notch::TopMiddle | Notch::BottomMiddle => ((w - wide) / 2.0).round(),
+        _ => w - wide,
+    };
+    Some([x, if place.is_below() { h - tall } else { 0.0 }, wide, tall])
+}
+
+/// What is left of the window in zen mode: the notch, a dot for every tab, and messages.
+fn zen(frame: &mut Frame, view: &View, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
+    let s = view.scale;
+    let u = |v: f32| (v * s).round();
+    let (width, height) = frame.size;
+    if let Some(rect) = notch(view.notch, view.pins.len(), frame.size, s) {
+        let [x, y, w, h] = rect;
+        let (below, line) = (view.notch.is_below(), s.round().max(1.0));
+        let (round, fillet) = (u(NOTCH_ROUND), u(NOTCH_FILLET));
+        let edge = mix(theme.bg, theme.accent, 0.4);
+        // It goes on outside of the window, so only the corners inside are round.
+        let top = if below { y } else { y - round };
+        frame.fill([x - line, top - line, w + 2.0 * line, h + round + 2.0 * line], round + line, edge);
+        frame.fill([x, top, w, h + round], round, theme.bg);
+        let (at, out) = if below { (height - fillet / 2.0, line) } else { (fillet / 2.0, -line) };
+        let corners = &icon::CORNERS[if below { 2 } else { 0 }..];
+        if x + w < width {
+            let mid = x + w + fillet / 2.0;
+            frame.icon(corners[0], mid, at, fillet, edge);
+            frame.icon(corners[0], mid - line, at + out, fillet, theme.bg);
+        }
+        if x > 0.0 {
+            let mid = x - fillet / 2.0;
+            frame.icon(corners[1], mid, at, fillet, edge);
+            frame.icon(corners[1], mid + line, at + out, fillet, theme.bg);
+        }
+        hits.push((rect, Action::MoveWindow));
+        for (i, pin) in view.pins.iter().enumerate() {
+            let place = [x + u(8.0) + i as f32 * u(NOTCH_ICON), y + u(4.0), u(NOTCH_ICON), h - u(8.0)];
+            let over = hover(frame, Action::Pin(i), place, view.mouse);
+            let (mid, middle) = (place[0] + place[2] / 2.0, place[1] + place[3] / 2.0);
+            let on = if pin.tab == Some(view.active) { 1.0 } else { 0.0 };
+            let color = mix(mix(theme.fg, theme.bg, 0.25 * (1.0 - over)), pin.color, on);
+            frame.veil([mid - u(14.0), middle - u(13.0), u(28.0), u(26.0)], 7.0 * s, theme.fg, 0.08 * over);
+            // As large as the icon of the sidebar.
+            frame.icon(pin.icon.unwrap_or(icon::FOLDER), mid, middle, 17.0 * s, color);
+            if let Some(dot) = pin.tab.and_then(|tab| view.tabs.get(tab)).and_then(|tab| tab.dot) {
+                frame.fill([mid + u(7.0), middle - u(11.0), u(6.0), u(6.0)], 3.0 * s, dot);
+            }
+            hits.push((place, Action::Pin(i)));
+            if over > 0.5 {
+                let text_w = frame.label_width(&pin.name, Medium, 12.0 * s).ceil().min(u(240.0));
+                let w = text_w + u(20.0);
+                let left = (mid - w / 2.0).clamp(u(6.0), (width - w - u(6.0)).max(u(6.0))).round();
+                let top = if below { y - u(32.0) } else { y + h + u(6.0) };
+                frame.float([left, top, w, u(26.0)], 7.0 * s, ui.field, ui.line, 8.0 * s);
+                frame.label(&pin.name, (left + u(10.0), top + u(13.0)), Medium, 12.0 * s, theme.fg, text_w + 1.0);
+            }
+        }
+    }
+
+    // Pinned tabs are in the notch.
+    let listed: Vec<usize> = (0..view.tabs.len()).filter(|&i| !view.tabs[i].pinned).collect();
+    if listed.len() > 1 {
+        let step = u(14.0).min((height - u(80.0)) / listed.len() as f32);
+        // On the side where the notch is not.
+        let left = matches!(view.notch, Notch::TopRight | Notch::BottomRight) && !view.pins.is_empty();
+        let x = if left { u(8.0) } else { width - u(8.0) };
+        let top = (height - step * listed.len() as f32) / 2.0;
+        for (at, &i) in listed.iter().enumerate() {
+            let place = [x - u(8.0), top + at as f32 * step, u(16.0), step];
+            let over = hover(frame, Action::Tab(i), place, view.mouse);
+            let on = frame.motion.to(Id::Part("dot", i), (i == view.active) as u8 as f32, SMOOTH);
+            let size = (6.0 * s).min(step * 0.6);
+            let tall = size + (step - size - u(2.0)).max(0.0) * on;
+            let quiet = mix(theme.bg, theme.fg, 0.3 + 0.4 * over);
+            let color = mix(view.tabs[i].dot.unwrap_or(quiet), theme.accent, on);
+            frame.fill([x - size / 2.0, place[1] + (step - tall) / 2.0, size, tall], size / 2.0, color);
+            hits.push((place, Action::Tab(i)));
+        }
+    }
+    if view.notice.is_some() {
+        island(frame, view, (u(8.0), width - u(8.0)), Some(width / 2.0), (theme, ui, s), hits);
+    }
+}
+
+/// How many tabs are next to each other when all are shown, and the size of each.
+pub fn overview_grid(count: usize, (w, h): (f32, f32), s: f32) -> (usize, f32, f32) {
+    let (gap, name) = (OVERVIEW_GAP * s, OVERVIEW_NAME * s);
+    let size = |across: usize| {
+        let down = count.div_ceil(across) as f32;
+        let wide = (w - gap * (across + 1) as f32) / across as f32;
+        let tall = (h - gap * (down + 1.0)) / down - name;
+        // Shaped like the window, and never larger than half of it.
+        wide.min(tall * w / h).min(w / 2.0).max(1.0)
+    };
+    let across = (1..=count.max(1)).max_by(|a, b| size(*a).total_cmp(&size(*b))).unwrap_or(1);
+    let wide = size(across).floor();
+    (across, wide, (wide * h / w).floor())
+}
+
+const OVERVIEW_GAP: f32 = 28.0;
+const OVERVIEW_NAME: f32 = 30.0;
+
+/// The frames of all tabs. Returns where the small pictures of them go.
+pub fn overview(
+    frame: &mut Frame,
+    view: &View,
+    selected: usize,
+    mouse: (f32, f32),
+    theme: &Theme,
+    hits: &mut Vec<(Rect, Action)>,
+) -> Vec<Rect> {
+    let (ui, s) = (theme.ui(), view.scale);
+    let u = |v: f32| (v * s).round();
+    let (width, height) = frame.size;
+    let part = ease_out(frame.motion.arrive(Id::Part("overview", 0), 0.18));
+    frame.veil([0.0, 0.0, width, height], 0.0, ui.desk, 0.97 * part);
+    hits.push(([0.0, 0.0, width, height], Action::Dismiss));
+    let (across, w, h) = overview_grid(view.tabs.len(), frame.size, s);
+    let (gap, name) = (u(OVERVIEW_GAP), u(OVERVIEW_NAME));
+    let down = view.tabs.len().div_ceil(across);
+    let top = ((height - down as f32 * (h + name + gap) + gap) / 2.0).round();
+    let mut places = Vec::new();
+    for (i, tab) in view.tabs.iter().enumerate() {
+        let (row, column) = (i / across, i % across);
+        // The last row can have fewer.
+        let here = if row + 1 == down { view.tabs.len() - row * across } else { across } as f32;
+        let left = (width - here * (w + gap) + gap) / 2.0;
+        let rect = [(left + column as f32 * (w + gap)).round(), top + row as f32 * (h + name + gap), w, h];
+        let over = hover(frame, Action::Overview(i), rect, mouse);
+        let ring = if i == selected { u(3.0) } else { s.round().max(1.0) };
+        let around = |by: f32| [rect[0] - by, rect[1] - by, rect[2] + 2.0 * by, rect[3] + 2.0 * by];
+        let edge = if i == selected { theme.accent } else { mix(ui.line, theme.accent, 0.6 * over) };
+        frame.fade([rect[0], rect[1] + u(6.0), w, h], 10.0 * s, 14.0 * s, [0; 3], 40);
+        frame.fill(around(ring), 10.0 * s + ring, edge);
+        frame.fill(rect, 10.0 * s, theme.bg);
+        let mid = rect[1] + h + u(18.0);
+        let label_w = frame.label_width(&tab.label, SemiBold, 12.5 * s).min(w - u(24.0));
+        let at = rect[0] + (w - label_w) / 2.0;
+        let color = if i == selected { theme.fg } else { mix(ui.muted, theme.fg, over) };
+        frame.label(&tab.label, (at, mid), SemiBold, 12.5 * s, color, label_w + 1.0);
+        if let Some(dot) = tab.dot {
+            frame.fill([at - u(13.0), mid - 3.5 * s, 7.0 * s, 7.0 * s], 3.5 * s, dot);
+        }
+        hits.push(([rect[0], rect[1], w, h + name], Action::Overview(i)));
+        places.push(rect);
+    }
+    places
 }
 
 fn draw_held(frame: &mut Frame, view: &View, label: &str, place: Option<Rect>, theme: &Theme, ui: &Ui) {
@@ -699,6 +882,7 @@ fn island(
 pub fn tab_bar(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
     let [header, row, side] = [HEADER, TAB_ROW, TAB_SIDE].map(|v| (v * s).round());
     match place {
+        TabPlace::Hidden => [0.0; 4],
         TabPlace::Top => [0.0, 0.0, w, header],
         TabPlace::Bottom => [0.0, h - row, w, row],
         TabPlace::Left => [0.0, header, side, h - header],
@@ -708,6 +892,11 @@ pub fn tab_bar(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
 
 /// What is left for the panes.
 pub fn content(place: TabPlace, (w, h): (f32, f32), s: f32) -> Rect {
+    if place == TabPlace::Hidden {
+        // Every pane has a gap around it, here that is outside of the window.
+        let gap = (GAP * s).round();
+        return [-gap, -gap, w + 2.0 * gap, h + 2.0 * gap];
+    }
     let [header, row, side, margin] = [HEADER, TAB_ROW, TAB_SIDE, MARGIN].map(|v| (v * s).round());
     let left = if place == TabPlace::Left { side } else { margin };
     let below = if place == TabPlace::Bottom { row } else { margin };
@@ -1246,5 +1435,30 @@ mod tests {
         ] {
             assert_eq!((tab_bar(place, (1000.0, 600.0), 1.0), content(place, (1000.0, 600.0), 1.0)), (tabs, panes));
         }
+        let whole = sheet(content(TabPlace::Hidden, (1000.0, 600.0), 1.5), 1.5);
+        assert_eq!(whole, [0.0, 0.0, 1000.0, 600.0], "nothing is around the terminal in zen mode");
+    }
+
+    #[test]
+    fn the_notch_touches_its_edge() {
+        let at = |place| notch(place, 4, (1000.0, 600.0), 1.0).unwrap();
+        assert_eq!(at(Notch::TopLeft), [0.0, 0.0, 152.0, 36.0]);
+        assert_eq!(at(Notch::BottomRight), [848.0, 564.0, 152.0, 36.0]);
+        assert_eq!(at(Notch::TopMiddle)[0], 424.0);
+        assert!(notch(Notch::Off, 4, (1000.0, 600.0), 1.0).is_none());
+        assert!(notch(Notch::TopLeft, 0, (1000.0, 600.0), 1.0).is_none());
+    }
+
+    #[test]
+    fn all_tabs_fit_when_they_are_shown_at_once() {
+        for count in 1..40 {
+            for (w, h) in [(1000.0, 600.0), (500.0, 900.0)] {
+                let (across, wide, tall) = overview_grid(count, (w, h), 1.0);
+                let down = count.div_ceil(across) as f32;
+                assert!((wide + OVERVIEW_GAP) * across as f32 <= w && wide >= 1.0, "{count}");
+                assert!((tall + OVERVIEW_NAME + OVERVIEW_GAP) * down <= h, "{count}");
+            }
+        }
+        assert_eq!(overview_grid(4, (1000.0, 600.0), 1.0).0, 2);
     }
 }

@@ -100,6 +100,8 @@ pub fn heights(rows: &[Row]) -> usize {
 pub struct Field {
     pub columns: usize,
     pub lines: usize,
+    /// Columns that are taken by what stands before the input.
+    pub lead: usize,
     /// Lines that it was scrolled up, from where the cursor is.
     pub back: i32,
 }
@@ -274,6 +276,9 @@ impl Blocks {
             end = end.max(cursor);
         }
 
+        // A long prompt moves the end of the first line to the next one too.
+        let folds = field.columns < columns || field.lead > 2;
+        let across = if folds { field.columns.min(columns) } else { field.columns };
         let (mut input, mut around) = (Vec::new(), (0, 0));
         if matches!(self.phase, Phase::Prompt | Phase::Input) {
             let ours = |line: i32| link(grid, Line(line)) == Some(('p', self.current));
@@ -286,17 +291,17 @@ impl Blocks {
             let (mut at, mut tall) = (0, 0);
             for line in start..=used {
                 let skip = if line == start { prompt_end(line).unwrap_or(0) } else { 0 };
-                let shift = if skip > 0 { 2 - skip as i32 } else { 0 };
+                let shift = if line == start { field.lead as i32 - skip as i32 } else { 0 };
                 let column = grid.cursor.point.column.0;
                 // The shell has cut the text at the width of the pane, which is not the end of a line here.
                 // The mark stays when the text after it is deleted.
                 let wrapped =
                     |line: i32| line < used && grid[Line(line)][Column(columns - 1)].flags.contains(Flags::WRAPLINE);
                 let before = input.last().filter(|_| line > start && wrapped(line - 1));
-                let before = before.map(|r: &Row| columns as i32 + r.shift).filter(|&c| c < field.columns as i32);
-                let shift = if field.columns < columns { before.unwrap_or(shift) } else { shift };
-                let mut pieces = self.fold(term, line, (skip, shift), field.columns, wrapped(line));
-                pieces[0].joined = field.columns < columns && before.is_some();
+                let before = before.map(|r: &Row| columns as i32 + r.shift).filter(|&c| folds && c < across as i32);
+                let shift = if folds { before.unwrap_or(shift) } else { shift };
+                let mut pieces = self.fold(term, line, (skip, shift), across, wrapped(line));
+                pieces[0].joined = folds && before.is_some();
                 for row in pieces {
                     tall += !row.joined as usize;
                     if line == cursor && row.skip <= column {
@@ -400,6 +405,11 @@ impl Blocks {
         if let Some(block) = owner.and_then(|(_, id)| self.list.get_mut(&id)) {
             block.collapsed = false;
         }
+    }
+
+    /// Changes with every prompt.
+    pub fn id(&self) -> u32 {
+        self.current
     }
 
     /// The command that runs now, and since when.
@@ -599,7 +609,7 @@ mod tests {
         field(s, WHOLE)
     }
 
-    const WHOLE: Field = Field { columns: usize::MAX, lines: 12, back: 0 };
+    const WHOLE: Field = Field { columns: usize::MAX, lines: 12, lead: 2, back: 0 };
 
     fn field(s: &Shell, field: Field) -> (Vec<String>, Vec<String>) {
         let Boxed { rows, first, .. } = s.blocks.boxed_rows(&s.term, field);
@@ -651,7 +661,7 @@ mod tests {
     fn long_input_is_folded_and_can_be_scrolled() {
         let mut s = Shell::new(20, 12);
         s.print("\x1b]133;A\x07$ \x1b]133;B\x07one two three\r\n>> four\r\n>> 五六七八");
-        let narrow = Field { columns: 9, lines: 3, back: 0 };
+        let narrow = Field { columns: 9, lines: 3, lead: 2, back: 0 };
         // The first line has room for the sign of the box, and no letter is cut in half.
         assert_eq!(field(&s, Field { lines: 12, ..narrow }).1, ["one two", " three", ">> four", ">> 五 六 七", "八"]);
         assert_eq!(field(&s, narrow).1, [">> four", ">> 五 六 七", "八"]);
@@ -665,7 +675,8 @@ mod tests {
     fn text_that_the_shell_wrapped_is_put_together_again() {
         let mut s = Shell::new(12, 12);
         s.print("\x1b]133;A\x07$ \x1b]133;B\x07abcdefghijklmnopqrstuvwxy");
-        let Boxed { rows, first, hidden } = s.blocks.boxed_rows(&s.term, Field { columns: 7, lines: 3, back: 0 });
+        let Boxed { rows, first, hidden } =
+            s.blocks.boxed_rows(&s.term, Field { columns: 7, lines: 3, lead: 2, back: 0 });
         // Of abcde fghij·kl mnopqrs tuv·wxy only the last three heights fit.
         let place = |r: &Row| (r.line.0, r.skip, r.end, r.skip as i32 + r.shift, r.joined);
         let places: Vec<_> = rows[first..].iter().map(place).collect();

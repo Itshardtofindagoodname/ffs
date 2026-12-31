@@ -109,6 +109,8 @@ enum What {
     Paste(String),
     /// Whether an agent may open this address next to the shell with this number.
     Page(u64, String),
+    /// A theme for the prompt, from a file or an address.
+    Prompt,
 }
 
 pub struct Form {
@@ -146,6 +148,10 @@ pub enum Next {
     Go(Do),
     Type(String),
     Look(u64, String),
+    /// Choose the file of a theme for the prompt.
+    PromptFile,
+    /// Add it, under this name.
+    Prompt(String, String),
 }
 
 /// How long a question that nobody asked for has to be there before Enter counts.
@@ -329,6 +335,29 @@ impl Form {
         form
     }
 
+    pub fn prompt() -> Self {
+        let about = "Any theme of Oh My Posh. They are in the folder themes of its repository, at GitHub.";
+        let buttons = vec!["Add it", "Choose a file..."];
+        let mut form = Self::new(PathBuf::new(), What::Prompt, "Add a prompt theme".into(), about.into(), buttons);
+        form.fields = vec![
+            Field::new("File or address", "https://github.com/.../themes/amro.omp.json", ""),
+            Field::new("Name", "Without one it is that of the file", ""),
+        ];
+        form
+    }
+
+    /// The file that was chosen for the theme of a prompt.
+    pub fn take_file(&mut self, file: &str) {
+        if let (What::Prompt, Some(field)) = (&self.what, self.fields.first_mut()) {
+            (field.text, field.at) = (file.into(), file.len());
+            self.wrong.clear();
+        }
+    }
+
+    pub fn is_prompt(&self) -> bool {
+        matches!(self.what, What::Prompt)
+    }
+
     pub fn discard(repo: PathBuf) -> Self {
         let about = "Every file is as in the last commit again. This cannot be undone. New files stay.";
         Self::new(repo, What::Sure(Do::Discard), "Discard all changes?".into(), about.into(), vec!["Discard them"])
@@ -390,7 +419,11 @@ impl Form {
         }
         let text = |i: usize| self.fields.get(i).map(|f| f.text.trim().to_owned()).unwrap_or_default();
         let files = || self.files.iter().filter(|f| f.1).map(|f| f.0.clone()).collect::<Vec<_>>();
+        if matches!(self.what, What::Prompt) && button == 1 {
+            return Next::PromptFile;
+        }
         let wrong = match &self.what {
+            What::Prompt if text(0).is_empty() => "Choose a file, or paste an address.",
             What::Commit if text(0).is_empty() && !self.amend => "A commit needs a message.",
             What::Commit if files().is_empty() && !self.amend && !self.merging => "Choose at least one file.",
             What::Branch(_) | What::Rename(_) if text(0).is_empty() => "A branch needs a name.",
@@ -402,6 +435,9 @@ impl Form {
             return Next::Stay;
         }
         self.busy = true;
+        if matches!(self.what, What::Prompt) {
+            return Next::Prompt(text(0), text(1));
+        }
         // Nobody types spaces into the name of a branch on purpose.
         let name = || text(0).split_whitespace().collect::<Vec<_>>().join("-");
         Next::Go(match &self.what {
@@ -415,7 +451,7 @@ impl Form {
             What::Rename(old) => Do::Rename(old.clone(), name()),
             What::Request => Do::Request { title: text(0), about: text(1), base: text(2) },
             What::Sure(what) => what.clone(),
-            What::Paste(_) | What::Page(..) => return Next::Stay,
+            What::Paste(_) | What::Page(..) | What::Prompt => return Next::Stay,
         })
     }
 

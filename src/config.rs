@@ -33,9 +33,53 @@ pub enum TabPlaces {
     BottomRight,
 }
 
+/// What the input box looks like.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputLook {
+    Box,
+    /// Only a line above it, from one edge to the other.
+    Line,
+}
+
+/// Where the pins are in zen mode.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Notch {
+    TopLeft,
+    TopMiddle,
+    TopRight,
+    BottomLeft,
+    BottomMiddle,
+    BottomRight,
+    Off,
+}
+
+impl Notch {
+    pub fn is_below(self) -> bool {
+        matches!(self, Self::BottomLeft | Self::BottomMiddle | Self::BottomRight)
+    }
+}
+
+/// Only the terminal: no title bar, no tabs, no buttons and no space around it.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Zen {
+    pub on: bool,
+    pub notch: Notch,
+}
+
+impl Default for Zen {
+    fn default() -> Self {
+        Self { on: false, notch: Notch::TopLeft }
+    }
+}
+
 /// Where the tabs are right now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TabPlace {
+    /// Nowhere, in zen mode.
+    Hidden,
     Top,
     Bottom,
     Left,
@@ -177,10 +221,16 @@ impl From<Pin> for PinText {
 pub struct Config {
     pub theme: String,
     pub input: Input,
+    pub input_look: InputLook,
     /// How wide the input box is, in percent of its pane.
     pub input_width: u8,
     /// How many lines of it are shown before it scrolls.
     pub input_lines: usize,
+    /// What stands before a command, one of `prompt::names`.
+    pub prompt: String,
+    /// The logo and a few keys, while a terminal is empty.
+    pub welcome: bool,
+    pub zen: Zen,
     pub scrollback: usize,
     /// Where new terminals open. Empty is the home folder.
     pub start_folder: String,
@@ -259,8 +309,12 @@ impl Default for Config {
             theme: "ffs-light".into(),
             agents: true,
             input: Input::Bottom,
+            input_look: InputLook::Box,
             input_width: 100,
             input_lines: 12,
+            prompt: "arrow".into(),
+            welcome: true,
+            zen: Zen::default(),
             scrollback: 10_000,
             start_folder: String::new(),
             padding: 16.0,
@@ -419,6 +473,15 @@ impl Config {
         self.input == Input::Bottom && self.shell_integration
     }
 
+    /// Zen mode has no box, because nothing there has space around it.
+    pub fn flush(&self) -> bool {
+        self.zen.on || self.input_look == InputLook::Line
+    }
+
+    pub fn tabs_at(&self, narrow: bool) -> TabPlace {
+        if self.zen.on { TabPlace::Hidden } else { self.tabs.at(narrow) }
+    }
+
     /// Glass is see-through unless the user wants something else.
     pub fn see_through(&self) -> f32 {
         let opacity = match self.theme() {
@@ -512,6 +575,7 @@ mod tests {
             ("[animations]\ntyping = \"wipe\"", "animations.typing must be one of glitch, blink"),
             ("[animations]\ntyping = \"nope\"", "line 2"),
             ("[wallpaper]\nstyle = \"ascii-art\"", "line 2"),
+            ("[zen]\nnotch = \"left\"", "line 2"),
         ] {
             let e = Config::parse(text).unwrap_err();
             assert!(e.contains(want), "{text:?} gave {e:?}");

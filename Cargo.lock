@@ -1215,6 +1215,7 @@ dependencies = [
  "image",
  "interprocess",
  "jsonc-parser",
+ "libc",
  "mdns-sd",
  "notify",
  "notify-rust",

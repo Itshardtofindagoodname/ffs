@@ -11,6 +11,7 @@ use crate::app::{pin_color, pin_name};
 use crate::command::{self, Keys};
 use crate::config::{Config, PINS, Pin, Shell};
 use crate::cursor::{self, Motion, Moves};
+use crate::draw;
 use crate::font::UiFont::{Medium, MonoBold, SemiBold};
 use crate::font::{PLAIN, Variant};
 use crate::fx::{self, Effects, Style};
@@ -18,6 +19,8 @@ use crate::gpu::{Frame, Rect};
 use crate::motion::Id;
 use crate::packs;
 use crate::preview::Picture as Drawing;
+use crate::prompt;
+use crate::prompt::Here;
 use crate::remote::{Device, Status};
 use crate::shell::{self, Found};
 use crate::theme::{THEMES, Theme, mix};
@@ -34,6 +37,7 @@ pub enum Kind {
     Font,
     Picture,
     Folder,
+    Prompt,
 }
 
 pub struct Setting {
@@ -52,11 +56,19 @@ use Kind::*;
 const CURSOR_ANIMATIONS: [&str; 10] =
     ["off", "ripple", "echo", "sparkle", "fire", "bubbles", "orbit", "lightning", "petals", "confetti"];
 
-static SETTINGS: [Setting; 54] = [
+const NOTCHES: [&str; 7] =
+    ["top-left", "top-middle", "top-right", "bottom-left", "bottom-middle", "bottom-right", "off"];
+
+static SETTINGS: [Setting; 59] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
     setting("input-lines", &["input_lines"], "Height of the input box", Number(1.0, 40.0, 1.0, " lines")),
+    setting("input-look", &["input_look"], "Look of the input box", Choice(&["box", "line"])),
+    setting("prompt", &["prompt"], "Before a command", Prompt),
+    setting("welcome", &["welcome"], "Welcome screen", Switch),
+    setting("zen", &["zen", "on"], "Zen mode", Switch),
+    setting("notch", &["zen", "notch"], "Notch with your pins", Choice(&NOTCHES)),
     setting("opacity", &["opacity"], "Opacity", Number(10.0, 100.0, 5.0, "%")),
     setting("blur", &["blur"], "Blur", Switch),
     setting("font", &["font", "family"], "Font", Kind::Font),
@@ -157,6 +169,7 @@ impl Setting {
             }
             Choice(names) => names.iter().map(|n| n.to_string()).collect(),
             Kind::Theme => themes().map(|t| t.name.to_owned()).collect(),
+            Prompt => prompt::names(),
             _ => Vec::new(),
         }
     }
@@ -313,10 +326,20 @@ pub fn command_line(args: &[&str]) -> Option<Result<String, String>> {
     if first == "remote" {
         return Some(crate::remote::command_line(values));
     }
+    match (first, values) {
+        ("prompt", ["add", from]) => return Some(prompt::add(from, None).map(|name| added(&name))),
+        ("prompt", ["add", from, name]) => return Some(prompt::add(from, Some(name)).map(|name| added(&name))),
+        ("prompt", ["remove", name]) => return Some(prompt::remove(name)),
+        _ => {}
+    }
     // It has a command of its own, which does more.
     let setting = find(first).filter(|s| s.name != "agents")?;
     packs::load();
     Some(change(setting, values))
+}
+
+fn added(name: &str) -> String {
+    format!("Added {name}. Use it: ffs prompt {name}")
 }
 
 fn change(setting: &Setting, values: &[&str]) -> Result<String, String> {
@@ -451,6 +474,9 @@ pub enum Row {
     Font(String, bool),
     /// To choose font files.
     AddFont,
+    /// What the prompt in use looks like.
+    PromptSample,
+    AddPrompt,
     Key(usize, String, bool),
     Shell(Found, bool),
     /// What is known about a new version, and what the button says.
@@ -477,7 +503,7 @@ pub struct Tile {
 
 impl Row {
     fn can_be_chosen(&self) -> bool {
-        !matches!(self, Row::Head(_) | Row::Note(_) | Row::Sample | Row::Shot(_) | Row::About(_))
+        !matches!(self, Row::Head(_) | Row::Note(_) | Row::Sample | Row::PromptSample | Row::Shot(_) | Row::About(_))
             && !matches!(self, Row::Agent(_, Told::ByHand))
     }
 }
@@ -618,10 +644,10 @@ impl Panel {
                 rows.extend(group("Light", &|t| !t.is_glass() && t.is_light() && !ours(t)));
                 rows
             }
-            1 => {
-                let glass = section("See-through", named(&["opacity", "blur"]));
-                glass.chain(section("Space", named(&["padding"]))).collect()
-            }
+            1 => section("See-through", named(&["opacity", "blur"]))
+                .chain(section("Space", named(&["padding", "welcome"])))
+                .chain(section("Only the terminal", named(&["zen", "notch"])))
+                .collect(),
             2 => {
                 let mut pins = vec![Row::Pins(config.pins.clone())];
                 pins.extend(self.pin.and_then(|k| Some(Row::PinLook(k, config.pins.get(k)?.clone()))));
@@ -636,8 +662,14 @@ impl Panel {
                 let theirs = self.families.iter().map(|f| Row::Font(f.clone(), *f == config.font.family));
                 let mut text = named(&["size", "line-height", "letter-spacing", "ligatures"]);
                 text.push(Row::Sample);
+                let mut prompts = named(&["prompt"]);
+                prompts.extend([Row::PromptSample, Row::AddPrompt]);
                 section("Size", text)
-                    .chain(section("Input", named(&["input", "input-width", "input-lines", "suggestions"])))
+                    .chain(section(
+                        "Input",
+                        named(&["input", "input-look", "input-width", "input-lines", "suggestions"]),
+                    ))
+                    .chain(section("Prompt", prompts))
                     .chain(section("Fonts in ffs", ours.collect()))
                     .chain(section("Fonts on this computer", std::iter::once(Row::AddFont).chain(theirs).collect()))
                     .collect()
@@ -848,7 +880,8 @@ impl Panel {
         // Inside of the cards.
         let (from, to) = (left + u(16.0), right - u(16.0));
         let start = top + u(80.0);
-        let heights: Vec<f32> = rows.iter().map(|row| height(frame, row, to - from, right - left, s)).collect();
+        let heights: Vec<f32> =
+            rows.iter().map(|row| height(frame, row, &config.prompt, (to - from, right - left), s)).collect();
         let fit = |first: usize| {
             let room = bottom - u(10.0) - start;
             let mut used = 0.0;
@@ -917,7 +950,7 @@ impl Panel {
         let u = |v: f32| (v * s).round();
         let mid = y + h / 2.0;
         let whole = [left, y, right - left, h];
-        if matches!(row, Row::Font(..) | Row::AddFont | Row::Key(..) | Row::Shell(..)) {
+        if matches!(row, Row::Font(..) | Row::AddFont | Row::AddPrompt | Row::Key(..) | Row::Shell(..)) {
             let over = ui::hover(frame, Action::Row(i, 0), whole, mouse);
             let inner = [left + u(5.0), y + u(3.0), right - left - u(10.0), h - u(6.0)];
             frame.veil(inner, 8.0 * s, theme.fg, 0.05 * over);
@@ -989,6 +1022,31 @@ impl Panel {
             Row::AddFont => {
                 let end = frame.label("Add font files...", (from, mid), SemiBold, 13.0 * s, theme.accent, to - from);
                 let about = "From a download: .ttf, .otf or .ttc";
+                frame.label(about, (end + u(10.0), mid), Medium, 12.0 * s, ui.muted, to - end - u(10.0));
+                hits.push((whole, Action::Row(i, 0)));
+            }
+            Row::PromptSample => {
+                let here = Here::sample();
+                let lines = prompt::show(&config.prompt, &here).unwrap_or_else(|| vec![prompt::Line::default()]);
+                let columns = ((to - from) / frame.cell.w) as usize;
+                let top = (y + (h - lines.len() as f32 * frame.cell.h) / 2.0).round();
+                let clip = frame.clip.replace([from, y, to - from, h]);
+                let end = draw::prompt(frame, &lines, (from, top), columns, theme);
+                let last = top + (lines.len() - 1) as f32 * frame.cell.h;
+                let end = if prompt::has_own(&config.prompt) {
+                    end
+                } else {
+                    frame.char('>', from, last, theme.accent, Variant { bold: true, italic: false }, 1);
+                    2
+                };
+                for (i, c) in "git status".chars().enumerate() {
+                    frame.char(c, from + (end + i) as f32 * frame.cell.w, last, theme.fg, PLAIN, 1);
+                }
+                frame.clip = clip;
+            }
+            Row::AddPrompt => {
+                let end = frame.label("Add a theme...", (from, mid), SemiBold, 13.0 * s, theme.accent, to - from);
+                let about = "Any .json of Oh My Posh, from a file or its address";
                 frame.label(about, (end + u(10.0), mid), Medium, 12.0 * s, ui.muted, to - end - u(10.0));
                 hits.push((whole, Action::Row(i, 0)));
             }
@@ -1598,7 +1656,7 @@ struct Space {
     mouse: (f32, f32),
 }
 
-fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
+fn height(frame: &Frame, row: &Row, prompt: &str, (inside, whole): (f32, f32), s: f32) -> f32 {
     let u = |v: f32| (v * s).round();
     match row {
         Row::Head(_) => u(38.0),
@@ -1623,10 +1681,11 @@ fn height(frame: &Frame, row: &Row, inside: f32, whole: f32, s: f32) -> f32 {
         Row::Pair(code, _) => u(if code.is_some() { 224.0 } else { 54.0 }),
         Row::Phone(..) => u(58.0),
         Row::Computer(..) | Row::Join => u(46.0),
-        Row::Font(..) | Row::AddFont | Row::Shell(..) => u(42.0),
+        Row::Font(..) | Row::AddFont | Row::AddPrompt | Row::Shell(..) => u(42.0),
         Row::Key(..) | Row::Note(_) => u(40.0),
         Row::Update(..) => u(54.0),
         Row::Sample => frame.cell.h + u(28.0),
+        Row::PromptSample => (prompt::above(prompt) + 1) as f32 * frame.cell.h + u(28.0),
     }
 }
 
@@ -1669,6 +1728,12 @@ fn hint(name: &str) -> &'static str {
         "blur" => "Frosts what is behind the window",
         "opacity" => "Glass themes are see-through at 100% already",
         "input" => "In a box, or after the prompt",
+        "input-look" => "Line goes from one edge to the other, as in zen mode",
+        "prompt" => "The themes are from Oh My Posh, there is nothing to install for them",
+        "welcome" => "The logo and a few keys, while a terminal is empty",
+        "zen" if cfg!(target_os = "macos") => "No title bar, no tabs, no buttons. Shift+Cmd+Z leaves it again",
+        "zen" => "No title bar, no tabs, no buttons. Ctrl+Shift+Q leaves it again",
+        "notch" => "Only in zen mode, and only if you have pinned folders",
         "input-width" => "100% goes from one edge of the pane to the other",
         "input-lines" => "Longer commands scroll, with the mouse over them",
         "ligatures" => "Joins signs like -> and != if the font can, JetBrains Mono does",
@@ -1716,7 +1781,9 @@ type Chip = (String, Rect, bool);
 fn chips(frame: &Frame, setting: &Setting, value: &str, width: f32, s: f32) -> (Vec<Chip>, bool) {
     let u = |v: f32| (v * s).round();
     let mut choices: Vec<(String, bool)> = match setting.kind {
-        Kind::Style(_) | Choice(_) => setting.choices().into_iter().map(|c| (pretty(&c), c == value)).collect(),
+        Kind::Style(_) | Choice(_) | Prompt => {
+            setting.choices().into_iter().map(|c| (pretty(&c), c == value)).collect()
+        }
         Picture => pictures().iter().map(|&c| (pretty(c), c == value)).collect(),
         Folder => vec![("Revert to default".into(), false), ("Choose a folder".into(), false)],
         _ => return (Vec::new(), true),

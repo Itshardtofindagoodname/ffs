@@ -40,6 +40,8 @@ ffs typing particles         # or glitch, blur, spring, neon
 ffs font "Fira Code" 14
 ffs wallpaper night-city     # a video, or a file of yours
 ffs start-folder ~/code      # where new tabs open
+ffs prompt agnoster          # a theme of Oh My Posh, nothing to install
+ffs zen on                   # only the terminal, Ctrl+Shift+Q brings the rest back
 ```
 
 ## Five keys to remember

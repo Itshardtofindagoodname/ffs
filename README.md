@@ -68,6 +68,10 @@ What it does differently:
   behind your back, and an agent asks before it opens a page from the internet. See [Safety](#safety).
 - **One key, one window.** `ffs drop-down-key F12` brings a window down from the top of the screen in any program, and
   Ctrl+Shift+X types in all panes of a tab at once. See [Panes and tabs](#panes-and-tabs).
+- **Only the terminal, if you like.** `ffs zen on` takes away the title bar, the tabs, the buttons and the space around
+  the text. A small notch keeps your pinned folders at hand. See [Zen mode](#zen-mode).
+- **Prompts are built in.** 14 themes of Oh My Posh work without installing anything, and you can add more of them. See
+  [Prompts](#prompts).
 - **It starts fast.** On the computer it was built on, a cold start shows a window in about 275 ms and a new window
   from the background in about 55 ms. See [the comparison](#7-comparison-with-other-terminals).
 
@@ -198,11 +202,12 @@ readme, and depends on libxkbcommon, libxcursor, libxi and Vulkan or OpenGL. The
 | file or folder | in | what |
 |---|---|---|
 | `ffs.toml` | `%APPDATA%\ffs`, `~/.config/ffs`, `~/Library/Application Support/ffs` | your settings, only once you change one |
-| `fonts/`, `packs/` | next to `ffs.toml` | fonts you added, packs you installed |
+| `fonts/`, `packs/`, `prompts/` | next to `ffs.toml` | fonts you added, packs you installed, themes for the prompt you added |
 | `claude/` | next to `ffs.toml` | the add-on for Claude Code, once you connect it, see [AI agents](#ai-agents) |
 | `history.txt` | `%LOCALAPPDATA%\ffs`, `~/.local/share/ffs`, `~/Library/Application Support/ffs` | the commands you ran, for suggestions |
 | `ffs.log`, `ffs.old.log`, `crash.txt` | the same folder | what went wrong, up to 1 MB. `ffs log` shows it. Nothing is sent anywhere |
 | `shell/` | the same folder | the scripts that mark prompts and commands, see [Command blocks](#command-blocks) |
+| `prompt` | the same folder | the name of the prompt that the shells show, only if you chose one |
 | `web/` | the same folder | the cache and cookies of web previews, Windows only |
 
 Recordings go to your videos folder. Your own shell profile is never changed: ffs starts the shell with its script,
@@ -234,6 +239,12 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs wallpaper desktop ascii 60` | a picture behind the text, how to show it, how much shows through |
 | `ffs wallpaper night-city`, `ffs wallpaper clip.mp4` | a video or a GIF behind the text |
 | `ffs cursor-animation fire` | what plays around the cursor while you type |
+| `ffs zen on`, `ffs zen off` | only the terminal, see [Zen mode](#zen-mode) |
+| `ffs notch bottom-middle`, `ffs notch off` | where the pinned folders are in zen mode |
+| `ffs prompt`, `ffs prompt agnoster` | list the prompts, choose one, see [Prompts](#prompts) |
+| `ffs prompt add <file or address> [name]` | add a theme of Oh My Posh. `ffs prompt remove <name>` removes it |
+| `ffs input-look line` | the input box as a line across the whole pane |
+| `ffs welcome off` | no logo and keys in an empty terminal |
 | `ffs start-folder ~/code`, `ffs start-folder home` | the folder new terminals open in |
 | `ffs input-width 60`, `ffs letter-spacing -1` | the width of the input box in percent, the space between letters in pixels |
 | `ffs shell`, `ffs shell git-bash` | list the shells, choose the one for new tabs |
@@ -271,6 +282,9 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+G | the git menu |
 | Ctrl+Shift+Y, or the arrow next to + | new tab with another shell |
 | Ctrl+Tab, Ctrl+Shift+Tab | next tab, previous tab |
+| Ctrl+\` | all tabs at once, small. The arrows, Tab and Enter choose one, or a click, and Esc goes back |
+| Ctrl+Alt+1 to Ctrl+Alt+6 | open the first to the sixth pinned folder, also on macOS |
+| Ctrl+Shift+Q | zen mode, and back. On macOS Shift+Cmd+Z |
 | Ctrl+Shift+I | pin this tab or the agent in it, or unpin it |
 | Ctrl+Shift+W | close the pane, preview or tab |
 | Ctrl+Shift+D, Ctrl+Shift+S | split to the right, split down |
@@ -372,6 +386,33 @@ above always work that way, without blocks.
 
 The box is as wide as the pane, or a part of it: `ffs input-width 60` makes it 60 percent, in the middle. It grows with
 the command up to 12 lines, `ffs input-lines 4` changes that. Longer ones scroll with the mouse wheel over the box.
+`ffs input-look line` leaves only a line above it, from one edge of the pane to the other. What stands before the command
+can be changed too, see [Prompts](#prompts).
+
+### Prompts
+
+`ffs prompt` chooses what stands before a command, in the box at the bottom and also with `ffs input inline`. `arrow` is
+the default, `nothing` shows nothing and `folder` the current folder. If the prompt says where you are, the line at the
+top of the pane does not repeat it.
+
+These themes come from [Oh My Posh](https://ohmyposh.dev) and are part of ffs, there is nothing to install for them:
+agnoster, atomic, catppuccin-mocha, dracula, gruvbox, half-life, night-owl, paradox, powerlevel10k-rainbow, pure,
+robbyrussell, spaceship, star and tokyonight-storm. Some of them began in [Oh My Zsh](https://ohmyz.sh) and other
+projects for zsh.
+
+You can add more from [their repository](https://github.com/JanDeDobbeleer/oh-my-posh/tree/main/themes): "Add a theme" on
+the Text page of the settings takes a `.json` file or its address and a name of your own. In the shell:
+
+```sh
+ffs prompt add https://github.com/JanDeDobbeleer/oh-my-posh/blob/main/themes/amro.omp.json mine
+ffs prompt mine
+```
+
+ffs draws the themes itself and does not run Oh My Posh. It knows the user, the computer, the shell, the folder, the
+branch, the run time, the exit code, the date and the time. Parts that ask other programs, like the version of Node or the
+number of changed files, are left out, and themes in YAML or TOML do not work. With `ffs input inline` the themes work in
+PowerShell, bash, zsh and fish. To use the real Oh My Posh or Starship, set up in your profile as usual, keep `arrow` and
+choose `ffs input inline`.
 
 ### Git
 
@@ -529,6 +570,8 @@ share the left side, C has the right one.
 
 A right click on a tab opens a menu to copy it, pin it, close it or close the others.
 
+Ctrl+\` shows all tabs at once, small, to choose one with the arrows and Enter or with a click.
+
 #### A drop-down window
 
 `ffs drop-down-key F12` opens a window at the top of the screen from any program, and hides it again. Ctrl+\`, Alt+\` and
@@ -542,10 +585,24 @@ Folders you go to often can stay above the tabs, up to six of them, three in a r
 folder, or opens one. Pin the folder of a tab with the pin that appears when the mouse is over it, with Ctrl+Shift+I
 or from the command palette. The Tabs page of the settings shows all six places: click an empty one to choose a
 folder, the x takes a pin away. Click a pin there to show an icon instead of its first letter, or to change its
-folder. A right click on a pin closes its terminal, removes the pin, or both. In `ffs.toml` they are `pins`.
+folder. Ctrl+Alt+1 opens the first pin, Ctrl+Alt+2 the second. A right click on a pin closes its terminal, removes the pin, or both. In `ffs.toml` they are `pins`.
 
 An agent can be pinned too, as a new session or an old one. While it runs, pin its tab like any other: the pin goes on
 with that session, also after a restart. Or right-click, choose "Open with agent" and then "Pin an agent or a session".
+
+### Zen mode
+
+`ffs zen on` or Ctrl+Shift+Q shows only the terminal: no title bar, no tabs, no buttons and no space around it. The input
+is a line at the very bottom. The same keys bring everything back.
+
+![Zen mode with a wallpaper, four pinned folders in the notch and dots for the tabs](docs/images/zen.png)
+
+The notch at the edge has your pinned folders. `ffs notch` puts it at `top-left`, `top-middle`, `top-right`,
+`bottom-left`, `bottom-middle` or `bottom-right`, and `ffs notch off` hides it. With more than one tab open, dots at the
+right edge show which one you are in, and a click on a dot goes to that tab. The space beside the text is `padding`, which can be 0.
+
+To move the window, use the keys of your desktop, like Super and the mouse on Linux or the Windows key and an arrow.
+`ffs welcome off` hides the logo and the keys in an empty terminal, in zen mode and without it.
 
 ### Sessions that go on without a window
 
@@ -746,14 +803,15 @@ there turns it off again, as does `ffs default-terminal off`.
 
 ### TERM on Linux
 
-On Linux `TERM` is `xterm-ffs`, and ffs brings the description that programs need for it. Other computers do not have
-that. If a program says `unknown terminal type` after `ssh`, copy it there once:
+With the `.deb`, `TERM` is `xterm-ffs`, because the description that programs need for it is installed for everyone, also
+for `sudo`. Without it `TERM` is `xterm-256color`, which every computer knows. Other computers do not know `xterm-ffs`. If a
+program says `unknown terminal type` after `ssh`, copy it there once:
 
 ```sh
 infocmp -x xterm-ffs | ssh me@example.com -- tic -x -
 ```
 
-or connect with `TERM=xterm-256color ssh me@example.com`. The same goes for `sudo`, unless ffs came from the `.deb`.
+or connect with `TERM=xterm-256color ssh me@example.com`.
 
 ### Packs
 
@@ -828,6 +886,9 @@ theme = "ffs-light"      # or "ffs-dark", "crimson", "espresso", "mint", "glass"
 input = "bottom"         # or "inline"
 input_width = 100        # percent of the pane, from 30
 input_lines = 12         # how tall the box gets before it scrolls
+input_look = "box"       # or "line", from one edge of the pane to the other
+prompt = "arrow"         # nothing, folder, a theme like "agnoster", or one you added
+welcome = true           # the logo and a few keys in an empty terminal
 start_folder = ""        # the default terminal location, like "~/code". Empty is your home folder
 scrollback = 10000
 padding = 16
@@ -873,6 +934,10 @@ sidebar = true           # false puts the tabs in the row
 style = "pill"           # line, block, plain
 label = "shell"          # folder, both
 width = "fit"            # equal
+
+[zen]
+on = false               # only the terminal
+notch = "top-left"       # the pins: top-middle, top-right, bottom-left, bottom-middle, bottom-right, off
 
 [animations]
 enabled = true           # follows the system setting by default
@@ -1019,6 +1084,8 @@ GPL-3.0-or-later, see [LICENSE](LICENSE). Themes come from [aniterm](https://git
 authors. Font licenses are in `assets/fonts`, and the sources of the videos in `assets/loops`. Videos are decoded with
 [OpenH264](https://github.com/cisco/openh264) (BSD-2-Clause). On Windows ffs brings the console of
 [Windows Terminal](https://github.com/microsoft/terminal) (MIT), see `packaging/windows/console`.
+The themes for the prompt are from [Oh My Posh](https://github.com/JanDeDobbeleer/oh-my-posh) (MIT), with its license in
+`assets/prompts`.
 The icons of pins are [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache-2.0), from the symbols of
 [Nerd Fonts](https://www.nerdfonts.com).
 The phone's pages use [xterm.js](https://github.com/xtermjs/xterm.js) (MIT) and [pdf.js](https://github.com/mozilla/pdf.js)

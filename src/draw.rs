@@ -16,6 +16,7 @@ use crate::fx::{Effects, Light, Screen, Shown};
 use crate::gpu::{Frame, Rect, wide};
 use crate::motion::Id;
 use crate::pictures::{self, Part, Pictures};
+use crate::prompt::{self, Ink, Piece};
 use crate::theme::{Rgb, Theme, Ui, mix};
 use crate::ui;
 
@@ -62,6 +63,10 @@ pub struct Pane<'a, T> {
     pub boxes: Option<[Rect; 2]>,
     /// Lines of the input above and below those that are shown.
     pub hidden: (usize, usize),
+    /// The input has only a line above it.
+    pub flush: bool,
+    /// What stands before the input, and on the lines above it.
+    pub prompt: Option<&'a [prompt::Line]>,
     pub active: bool,
     pub focused: bool,
     /// How strong the cursor is, from its blinking.
@@ -101,13 +106,26 @@ pub fn boxes<T>(frame: &mut Frame, pane: &Pane<T>, hint: &Hint, theme: &Theme, u
     let Some([output, input]) = pane.boxes else { return };
     let (s, cell) = (pane.scale, frame.cell);
     // As far from the edge as the text in a box that is as wide as the pane.
-    let left = input[0] + pane.at.0 - output[0] - (ui::BOX_EDGE * s).round();
+    let edge = if pane.flush { 0.0 } else { (ui::BOX_EDGE * s).round() };
+    let left = input[0] + pane.at.0 - output[0] - edge;
     let on = frame.motion.to(Id::Part("field", pane.index), (pane.active && pane.focused) as u8 as f32, 0.2);
-    frame.outline(input, FIELD * s, s.round().max(1.0), mix(ui.line, theme.accent, 0.3 * on));
-    let y = input[1] + (ui::BOX_INSIDE * s).round();
+    let (line, color) = (s.round().max(1.0), mix(ui.line, theme.accent, 0.3 * on));
+    if pane.flush {
+        frame.pad([input[0], input[1], input[2], line], 0.0, 0.0, color, 1.0);
+    } else {
+        frame.outline(input, FIELD * s, line, color);
+    }
+    let above = pane.prompt.map_or(0, |lines| lines.len() - 1) as f32 * cell.h;
+    let y = input[1] + (ui::BOX_INSIDE * s).round() + above;
     let mid = y + cell.h / 2.0;
     if let Hint::Running(_) = hint {
         frame.fill([left, mid - 4.0 * s, 8.0 * s, 8.0 * s], 4.0 * s, theme.accent);
+    } else if let Some(lines) = pane.prompt {
+        // Nothing is typed while there is a hint, and the scrolled input starts somewhere else.
+        if matches!(hint, Hint::None) && pane.hidden.0 == 0 {
+            let columns = ((input[0] + input[2] - left - (left - input[0])) / cell.w) as usize;
+            self::prompt(frame, lines, (left, y - above), columns, theme);
+        }
     } else if pane.hidden.0 == 0 {
         let color = mix(ui.muted, theme.accent, on);
         frame.char('>', left, y, color, Variant { bold: true, italic: false }, 1);
@@ -127,6 +145,77 @@ pub fn boxes<T>(frame: &mut Frame, pane: &Pane<T>, hint: &Hint, theme: &Theme, u
     }
 }
 
+/// Draws the lines of a prompt with their top left corner here. Returns the column where the last one ends.
+pub fn prompt(frame: &mut Frame, lines: &[prompt::Line], (x, y): (f32, f32), columns: usize, theme: &Theme) -> usize {
+    let cell = frame.cell;
+    let mut write = |pieces: &[Piece], mut column: usize, y: f32| {
+        for piece in pieces {
+            let ink = |ink: Option<Ink>| match ink? {
+                Ink::Rgb(color) => Some(color),
+                Ink::Indexed(i) => Some(theme.indexed(i)),
+                // shortcut: a picture behind the terminal is not seen there, only its color.
+                Ink::Behind => Some(theme.bg),
+            };
+            let bg = ink(piece.bg);
+            let fg = ink(piece.fg).unwrap_or(bg.map_or(theme.fg, |bg| theme.text_on(bg)));
+            let variant = Variant { bold: piece.bold, italic: piece.italic };
+            for c in piece.text.chars() {
+                let (at, span) = (x + column as f32 * cell.w, wide(c));
+                if let Some(bg) = bg {
+                    frame.fill([at, y, cell.w * span as f32, cell.h], 0.0, bg);
+                }
+                frame.char(c, at, y, fg, variant, span);
+                column += span as usize;
+            }
+        }
+        column
+    };
+    let mut end = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let y = y + i as f32 * cell.h;
+        end = write(&line.left, 0, y);
+        let start = columns.saturating_sub(prompt::width(&line.right));
+        // The input goes where the right side of the last line is.
+        if i + 1 < lines.len() && !line.right.is_empty() && end < start {
+            let unit = prompt::width(&line.filler);
+            let mut at = end;
+            while unit > 0 && at + unit <= start {
+                at = write(&line.filler, at, y);
+            }
+            write(&line.right, start, y);
+        }
+    }
+    end
+}
+
+/// The end of what is on this screen, much smaller. `frame` has the small letters already.
+pub fn small<T: EventListener>(frame: &mut Frame, term: &Term<T>, theme: &Theme, [x, y, w, h]: Rect) {
+    let content = term.renderable_content();
+    let (grid, cell) = (term.grid(), frame.cell);
+    let default_bg = table_color(NamedColor::Background as usize, content.colors, theme);
+    let top = -(grid.display_offset() as i32);
+    let blank = |line: &i32| pictures::blank(&grid[Line(*line)]);
+    let all = top..top + term.screen_lines() as i32;
+    let last = all.rev().find(|line| !blank(line)).unwrap_or(top);
+    let first = (last + 1 - (h / cell.h) as i32).max(top);
+    let columns = term.columns().min((w / cell.w).ceil() as usize);
+    for line in first..=last {
+        let y = y + (line - first) as f32 * cell.h;
+        for column in 0..columns {
+            let item = &grid[Line(line)][Column(column)];
+            let (fg, bg, variant) = look(item, content.colors, default_bg, theme);
+            let at = x + column as f32 * cell.w;
+            if bg != default_bg {
+                frame.fill([at, y, cell.w, cell.h], 0.0, bg);
+            }
+            let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN;
+            if item.c != ' ' && !item.flags.intersects(spacer) {
+                frame.char(item.c, at, y, fg, variant, if item.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 });
+            }
+        }
+    }
+}
+
 pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &Theme, ui: &Ui) {
     let Pane { term, rows, area, at, .. } = *pane;
     let content = term.renderable_content();
@@ -135,7 +224,7 @@ pub fn terminal<T: EventListener>(frame: &mut Frame, pane: &Pane<T>, theme: &The
     let own_bg = default_bg == theme.bg;
     let panel = if own_bg && !pane.active { ui.back } else { default_bg };
     ui::lay_sheet(frame, area, panel, pane.active, theme, ui, pane.scale);
-    if let Some([_, input]) = pane.boxes {
+    if let Some([_, input]) = pane.boxes.filter(|_| !pane.flush) {
         let (s, [x, y, w, h]) = (pane.scale, input);
         if frame.solid() {
             let color = if pane.active { ui.field } else { panel };

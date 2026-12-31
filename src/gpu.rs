@@ -448,6 +448,8 @@ pub struct Frame<'a> {
     pub px: f32,
     pub size: (f32, f32),
     pub opacity: f32,
+    /// Panes go to the edge of the window, without round corners.
+    pub flat: bool,
     base: Vec<Quad>,
     picture: Option<Quad>,
     under: Vec<Quad>,
@@ -477,8 +479,8 @@ impl<'a> Frame<'a> {
         size: (f32, f32),
     ) -> Self {
         let (base, under, over, pictures) = Default::default();
-        let (opacity, picture, recorded, clip) = (1.0, None, None, None);
-        Self { gpu, fonts, cell, px, size, opacity, base, picture, under, over, recorded, clip, motion, pictures }
+        let (opacity, flat, picture, recorded, clip) = (1.0, false, None, None, None);
+        Self { gpu, fonts, cell, px, size, opacity, flat, base, picture, under, over, recorded, clip, motion, pictures }
     }
 
     fn cut(&self, rect: Rect, uv: [f32; 4]) -> (Rect, [f32; 4]) {

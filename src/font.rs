@@ -95,6 +95,13 @@ pub fn warm_up() {
 
 /// The mouth of the logo, in a square of 64.
 const SMILE: &str = "M12 36H20A12 9 0 0 0 44 36H52A20 17 0 0 1 12 36Z";
+/// What is between a quarter of a circle and the corner around it, see `icon::CORNERS`.
+const CORNERS: [&str; 4] = [
+    "M0 0H64A64 64 0 0 0 0 64Z",
+    "M64 0H0A64 64 0 0 1 64 64Z",
+    "M0 64H64A64 64 0 0 1 0 0Z",
+    "M64 64H0A64 64 0 0 0 64 0Z",
+];
 
 const EMOJI: &[&str] = &["Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"];
 const TEXT: &[&str] = &[
@@ -340,9 +347,10 @@ impl Fonts {
 
     /// `shift` moves it to the right by a part of a pixel.
     pub fn ui_raster(&mut self, c: char, font: UiFont, px: f32, shift: f32) -> Option<Image> {
-        if c == icon::SMILE {
+        let corner = icon::CORNERS.iter().position(|corner| *corner == c).map(|i| CORNERS[i]);
+        if let Some(path) = corner.or((c == icon::SMILE).then_some(SMILE)) {
             let scale = Transform::scale(px / 64.0, px / 64.0);
-            let (data, placement) = Mask::new(SMILE).transform(Some(scale)).format(Format::Alpha).render();
+            let (data, placement) = Mask::new(path).transform(Some(scale)).format(Format::Alpha).render();
             return Some(Image { content: Content::Mask, data, placement, ..Image::default() });
         }
         let face = self.ui_face(font).clone();
@@ -411,7 +419,7 @@ impl Fonts {
         let is_main = span == 1 && main.font().charmap().map(c) != 0;
         let face = if is_main {
             main.clone()
-        } else if span == 1 && self.symbols.font().charmap().map(c) != 0 {
+        } else if (span == 1 || is_private(c)) && self.symbols.font().charmap().map(c) != 0 {
             self.symbols.clone()
         } else {
             let main = main.clone();
@@ -446,6 +454,11 @@ impl Fonts {
     }
 }
 
+/// Icons have no code of their own in Unicode. Other fonts on the computer have other pictures there, or none.
+fn is_private(c: char) -> bool {
+    matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..)
+}
+
 fn find_installed(c: char, span: u32) -> Option<Face> {
     let db = lock(&SYSTEM);
     let has = |id| {
@@ -476,6 +489,36 @@ mod tests {
             assert!(image.data.iter().any(|&p| p > 128), "{c:?} is blank");
             assert!(image.placement.width as f32 <= cell.w + 2.0, "{c:?} is too wide");
         }
+    }
+
+    #[test]
+    fn icons_come_from_the_fonts_in_ffs() {
+        let (mut fonts, _) = Fonts::new("");
+        let cell = fonts.cell(17.0, 1.0, 0.0);
+        // Every icon that is written down in the source, so that a new one cannot be forgotten.
+        let sources = [
+            include_str!("ui.rs"),
+            include_str!("settings.rs"),
+            include_str!("menu.rs"),
+            include_str!("form.rs"),
+            include_str!("preview.rs"),
+            include_str!("prompt.rs"),
+        ];
+        let codes = sources.iter().flat_map(|s| s.split("\\u{").skip(1)).filter_map(|s| s.split('}').next());
+        let icons: Vec<char> = codes
+            .filter_map(|code| char::from_u32(u32::from_str_radix(code, 16).ok()?))
+            .filter(|c| is_private(*c) && *c != icon::SMILE && !icon::CORNERS.contains(c))
+            .collect();
+        assert!(icons.len() > 80, "{}", icons.len());
+        for c in icons {
+            let bundled = [&fonts.symbols, &fonts.ui[2]].iter().any(|face| face.font().charmap().map(c) != 0);
+            assert!(bundled, "{c:?} is in no font of ffs");
+            if c >= '\u{f0000}' {
+                let image = fonts.raster(c, PLAIN, 17.0, cell, 2).unwrap();
+                assert!(image.data.iter().any(|&p| p > 128), "{c:?} is blank");
+            }
+        }
+        assert!(fonts.fallbacks.is_empty(), "looked for {:?} on this computer", fonts.fallbacks.keys());
     }
 
     #[test]

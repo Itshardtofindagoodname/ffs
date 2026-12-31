@@ -30,7 +30,8 @@ __ffs_encode() {
 __ffs_before() {
     local code=$?
     [ -n "$__ffs_ran" ] && printf '\e]133;D;%s;%s\a' "$code" "$__ffs_key"
-    __ffs_ran=
+    __ffs_took=$((__ffs_ran ? (SECONDS + 1 - __ffs_ran) * 1000 : 0))
+    __ffs_ran= __ffs_code=$code
     return $code
 }
 
@@ -41,6 +42,16 @@ __ffs_after() {
         # Windows path in Git Bash.
         folder=$(builtin pwd -W 2>/dev/null) || folder=$PWD
         printf '\e]7;file:///%s#%s\a' "$(__ffs_encode "${folder#/}")" "$__ffs_key"
+    fi
+    # The prompt that was chosen in ffs. bash does not run what a variable in PS1 has in it.
+    if [ -f "$FFS_PROMPT" ] &&
+        __ffs_text=$("$FFS_EXE" --prompt bash "$__ffs_code" "$__ffs_took" "${COLUMNS:-0}" 2>/dev/null); then
+        case $PS1 in
+            *'$__ffs_text'*) ;;
+            *) __ffs_own=$PS1 PS1='$__ffs_text' ;;
+        esac
+    elif [ -n "$__ffs_own" ]; then
+        PS1=$__ffs_own __ffs_own=
     fi
     # Prompt themes overwrite PS1.
     case $PS1 in
@@ -55,4 +66,4 @@ else
     PROMPT_COMMAND=$'__ffs_before\n'"$PROMPT_COMMAND"$'\n__ffs_after'
 fi
 __ffs_dot=.
-PS0='\e]133;C;'$__ffs_key'\a${__ffs_dot:$((__ffs_ran=1)):0}'$PS0
+PS0='\e]133;C;'$__ffs_key'\a${__ffs_dot:$((__ffs_ran=SECONDS+1)):0}'$PS0

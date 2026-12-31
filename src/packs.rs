@@ -157,7 +157,7 @@ fn parse(files: &Files) -> Result<Pack, String> {
     Ok(pack)
 }
 
-fn check_name(name: &str) -> Result<(), String> {
+pub fn check_name(name: &str) -> Result<(), String> {
     let fine = (1..=40).contains(&name.len())
         && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && !name.starts_with('-')
@@ -349,7 +349,7 @@ pub fn add(from: &str) -> Result<String, String> {
     install(&bytes).map(|about| format!("Added {about}"))
 }
 
-fn download(url: &str) -> Result<Vec<u8>, String> {
+pub fn download(url: &str) -> Result<Vec<u8>, String> {
     let mut command = Command::new("curl");
     command.args(["-q", "--globoff", "--fail", "--silent", "--show-error", "--location", "--max-time", "60"]);
     command.args(["--proto", "=https", "--proto-redir", "=https", "--url", url]);

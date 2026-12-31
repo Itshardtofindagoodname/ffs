@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use alacritty_terminal::grid::Scroll;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
+use crate::config::PINS;
 use crate::ui::icon;
 
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +51,12 @@ pub enum Command {
     Palette,
     Settings,
     Sidebar,
+    /// Only the terminal, without anything around it.
+    Zen,
+    /// Shows all tabs at once.
+    Overview,
+    /// Opens the folder that is pinned here.
+    OpenPin(usize),
     /// Pins the tab in use, or takes its pin away.
     Pin,
     /// Opens the git menu.
@@ -79,7 +86,7 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 31] = [
+const LISTED: [Listed; 33] = [
     listed(icon::ADD, "New tab", "new-default-tab", "T", Command::NewTab),
     listed(icon::ADD, "New tab in this folder", "new-tab", "T", Command::CopyTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
@@ -98,6 +105,8 @@ const LISTED: [Listed; 31] = [
     listed(icon::CLOSE, "Close pane, preview or tab", "close", "W", Command::Close),
     listed(icon::SETTINGS, "Settings", "settings", ",", Command::Settings),
     listed(icon::SIDEBAR, "Open or close the sidebar", "sidebar", "B", Command::Sidebar),
+    listed(icon::MAXIMIZE, "Zen mode: only the terminal, or everything", "zen", "Q", Command::Zen),
+    listed(icon::TAB, "See all tabs at once", "overview", "`", Command::Overview),
     listed(icon::PIN, "Pin this tab, or unpin it", "pin", "I", Command::Pin),
     listed(icon::BRANCH, "Git: commit, push, pull, branches", "git", "G", Command::Git),
     listed(icon::SEARCH, "Suggest commands and files", "suggest", "Space", Command::Suggest),
@@ -148,6 +157,9 @@ pub fn chord(i: usize, keys: &Keys) -> String {
         // Cmd+Space is Spotlight.
         _ if key == "Space" => "Ctrl+Space".into(),
         // The same letter twice: with Ctrl it is the usual folder, with Alt that of the tab in use.
+        // The keys next to Cmd+Tab, but macOS has Cmd+` for windows and Cmd+Q to quit.
+        _ if key == "`" => "Ctrl+`".into(),
+        (true, _) if id == "zen" => "Shift+Cmd+Z".into(),
         (true, _) if id == "new-tab" => "Shift+Cmd+T".into(),
         (false, _) if id == "new-tab" => "Alt+T".into(),
         (false, _) if id == "new-default-tab" => "Ctrl+T".into(),
@@ -218,6 +230,8 @@ pub fn pressed(key: &Key, mods: ModifiersState) -> Option<String> {
         }
         Key::Character(c) if c == "=" => "+".into(),
         Key::Character(c) => c.to_uppercase(),
+        // On some keyboards ` waits for a letter to go above.
+        Key::Dead(Some(c)) => c.to_uppercase().collect(),
         _ => return None,
     };
     write(mods.control_key(), mods.shift_key(), mods.alt_key(), mods.super_key(), &name)
@@ -267,7 +281,8 @@ pub fn search(query: &str, tabs: &[String], keys: &Keys) -> Vec<(char, String, S
         .collect()
 }
 
-pub fn shortcut(key: &Key, mods: ModifiersState, keys: &Keys) -> Option<Command> {
+/// `base` is the key without the modifiers, which is all there is when they do not make a letter with it.
+pub fn shortcut(key: &Key, base: &Key, mods: ModifiersState, keys: &Keys) -> Option<Command> {
     let (ctrl, shift) = (mods.control_key(), mods.shift_key());
     if let Some(i) = pressed(key, mods).and_then(|chord| holder(&chord, keys)) {
         return Some(LISTED[i].command);
@@ -280,6 +295,12 @@ pub fn shortcut(key: &Key, mods: ModifiersState, keys: &Keys) -> Option<Command>
         Key::Named(NamedKey::Home) if ctrl && shift => Command::Scroll(Scroll::Top),
         Key::Named(NamedKey::End) if ctrl && shift => Command::Scroll(Scroll::Bottom),
         Key::Named(NamedKey::Insert) if shift => Command::Paste,
+        // Ctrl+Alt is AltGr, which makes letters on some keyboards. Those are not for ffs.
+        _ if mods == ModifiersState::CONTROL | ModifiersState::ALT => {
+            let digit = if MAC || !matches!(key, Key::Character(_)) { base } else { key };
+            let Key::Character(c) = digit else { return None };
+            Command::OpenPin(c.parse::<usize>().ok().filter(|n| (1..=PINS).contains(n))? - 1)
+        }
         // As in other terminals on Windows. Elsewhere programs expect this key.
         Key::Character(c) if cfg!(windows) && mods == ModifiersState::CONTROL && c.eq_ignore_ascii_case("v") => {
             Command::Paste
@@ -292,26 +313,42 @@ pub fn shortcut(key: &Key, mods: ModifiersState, keys: &Keys) -> Option<Command>
 mod tests {
     use super::*;
 
+    fn press(key: &Key, mods: ModifiersState, keys: &Keys) -> Option<Command> {
+        shortcut(key, key, mods, keys)
+    }
+
     #[test]
     fn shortcuts_leave_the_shell_its_keys() {
         let key = |c: &str| Key::Character(c.into());
         let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
         if !MAC {
-            assert!(matches!(shortcut(&key("t"), ModifiersState::ALT, &Keys::new()), Some(Command::CopyTab)));
-            assert!(shortcut(&key("T"), ctrl_shift, &Keys::new()).is_none());
-            assert!(matches!(shortcut(&key("t"), ModifiersState::CONTROL, &Keys::new()), Some(Command::NewTab)));
-            assert!(matches!(shortcut(&key("c"), ctrl_shift, &Keys::new()), Some(Command::Copy)));
-            assert!(shortcut(&Key::Named(NamedKey::ArrowUp), ctrl_shift, &Keys::new()).is_none());
-            assert!(matches!(shortcut(&key("="), ModifiersState::CONTROL, &Keys::new()), Some(Command::Zoom(1.0))));
+            assert!(matches!(press(&key("t"), ModifiersState::ALT, &Keys::new()), Some(Command::CopyTab)));
+            assert!(press(&key("T"), ctrl_shift, &Keys::new()).is_none());
+            assert!(matches!(press(&key("t"), ModifiersState::CONTROL, &Keys::new()), Some(Command::NewTab)));
+            assert!(matches!(press(&key("c"), ctrl_shift, &Keys::new()), Some(Command::Copy)));
+            assert!(press(&Key::Named(NamedKey::ArrowUp), ctrl_shift, &Keys::new()).is_none());
+            assert!(matches!(press(&key("="), ModifiersState::CONTROL, &Keys::new()), Some(Command::Zoom(1.0))));
         }
         for c in ["c", "g", "w", "n", "r", "k", "d", "e", "o", "j", "s", "z", "f", "l", "p", "y", "b", "i"] {
-            assert!(shortcut(&key(c), ModifiersState::CONTROL, &Keys::new()).is_none(), "Ctrl+{c}");
-            assert!(shortcut(&key(c), ModifiersState::empty(), &Keys::new()).is_none(), "{c}");
+            assert!(press(&key(c), ModifiersState::CONTROL, &Keys::new()).is_none(), "Ctrl+{c}");
+            assert!(press(&key(c), ModifiersState::empty(), &Keys::new()).is_none(), "{c}");
         }
-        let paste = shortcut(&key("v"), ModifiersState::CONTROL, &Keys::new());
+        let paste = press(&key("v"), ModifiersState::CONTROL, &Keys::new());
         assert_eq!(matches!(paste, Some(Command::Paste)), cfg!(windows));
-        assert!(shortcut(&Key::Named(NamedKey::ArrowUp), ModifiersState::empty(), &Keys::new()).is_none());
-        assert!(shortcut(&Key::Named(NamedKey::Tab), ModifiersState::SHIFT, &Keys::new()).is_none());
+        assert!(press(&Key::Named(NamedKey::ArrowUp), ModifiersState::empty(), &Keys::new()).is_none());
+        assert!(press(&Key::Named(NamedKey::Tab), ModifiersState::SHIFT, &Keys::new()).is_none());
+    }
+
+    #[test]
+    fn ctrl_alt_and_a_number_opens_a_pin() {
+        let mods = ModifiersState::CONTROL | ModifiersState::ALT;
+        let key = |c: &str| Key::Character(c.into());
+        let of = |key: Key, base: &str| shortcut(&key, &self::Key::Character(base.into()), mods, &Keys::new());
+        assert!(matches!(of(key("2"), "2"), Some(Command::OpenPin(1))));
+        assert!(matches!(of(Key::Dead(None), "6"), Some(Command::OpenPin(5))));
+        assert!(of(key("0"), "0").is_none() && of(key("7"), "7").is_none());
+        // What AltGr writes on a German keyboard.
+        assert_eq!(of(key("²"), "2").is_some(), MAC);
     }
 
     #[test]
@@ -341,8 +378,8 @@ mod tests {
         let keys = Keys::from([("new-tab".to_owned(), "shift+ctrl+n".to_owned()), ("split".into(), "alt+f5".into())]);
         let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
         let n = Key::Character("N".into());
-        assert!(matches!(shortcut(&n, ctrl_shift, &keys), Some(Command::CopyTab)));
-        assert!(matches!(shortcut(&Key::Named(NamedKey::F5), ModifiersState::ALT, &keys), Some(Command::Split)));
+        assert!(matches!(press(&n, ctrl_shift, &keys), Some(Command::CopyTab)));
+        assert!(matches!(press(&Key::Named(NamedKey::F5), ModifiersState::ALT, &keys), Some(Command::Split)));
         for (text, want) in [
             ("ctrl++", Some("Ctrl++")),
             ("Ctrl+Shift+,", Some("Ctrl+,")),

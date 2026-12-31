@@ -31,7 +31,7 @@ ffs why-slow
 
 ## "unknown terminal type" after ssh
 
-The other computer does not know `xterm-ffs`. Copy the description there once, see [TERM on Linux](#term-on-linux).
+The other computer does not know `xterm-ffs`, which the `.deb` installs. Copy the description there once, see [TERM on Linux](#term-on-linux).
 
 ## A push asks for a password
 

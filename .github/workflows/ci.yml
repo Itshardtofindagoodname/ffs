@@ -49,7 +49,7 @@ jobs:
                 echo "== what $shell prints"
                 ZDOTDIR=~/.local/share/ffs/shell/zsh timeout 5 script -qec "$shell -i" /dev/null < /dev/null | cat -v | head -30
               done
-              [ -z "$failed" ] ;;
+              [ -z "$failed" ] && test/prompts.sh target/debug/ffs ;;
             macOS) test/smoke.sh target/debug/ffs ;;
           esac
 

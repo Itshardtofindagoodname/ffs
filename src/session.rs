@@ -18,6 +18,7 @@ use crate::config::{Config, TabLabel};
 use crate::font::Cell;
 use crate::marks::Mark;
 use crate::pictures::{self, Pictures};
+use crate::prompt;
 use crate::pty::{self, Msg};
 use crate::remote::stream::Tap;
 use crate::shell::{self, Launch};
@@ -114,13 +115,7 @@ impl Session {
             env.insert("TERM".into(), "xterm-256color".into());
         }
         if cfg!(target_os = "linux") {
-            match shell::write_terminfo() {
-                Ok(dir) => {
-                    env.insert("TERM".into(), "xterm-ffs".into());
-                    env.insert("TERMINFO".into(), dir.to_string_lossy().into_owned());
-                }
-                Err(e) => log!("TERM stays xterm-256color, xterm-ffs could not be written: {e}"),
-            }
+            env.insert("TERM".into(), shell::term(Path::new("/")).into());
         }
         env.extend(launch.env);
         if let Ok(exe) = std::env::current_exe() {
@@ -131,6 +126,9 @@ impl Session {
                 env.insert(name, path.to_string_lossy().into_owned());
             }
             env.insert("FFS_EXE".into(), exe.to_string_lossy().into_owned());
+            if let Some(told) = prompt::told() {
+                env.insert("FFS_PROMPT".into(), told.to_string_lossy().into_owned());
+            }
         }
         let options = tty::Options {
             shell: Some(tty::Shell::new(launch.program, launch.args)),

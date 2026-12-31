@@ -39,6 +39,8 @@ const DOCS = [
     ['settings', 'Settings', 'The panel, the command line and ffs.toml, with every default.', ['6. Settings', 'All settings and their defaults']],
     ['themes', 'Themes and backgrounds', '88 themes, pictures and videos behind the text.', ['Themes', 'Videos behind the text']],
     ['fonts', 'Fonts', 'The fonts of ffs, yours, and the space between letters.', ['Fonts']],
+    ['prompts', 'Prompts', '14 themes of Oh My Posh without an installation, and how to add more.', ['Prompts']],
+    ['zen', 'Zen mode', 'Only the terminal, with your pinned folders in a notch.', ['Zen mode']],
     ['animations', 'Animations', 'The 23 effects, their settings, and how they are drawn.', ['Animations']],
     ['packs', 'Packs', 'Install themes and effects, or write an effect in WGSL.', ['Packs']],
     ['shells', 'Shells', 'Choose a shell, add one, and be the default terminal on Windows.', ['Shells', 'Default terminal on Windows', 'TERM on Linux']],

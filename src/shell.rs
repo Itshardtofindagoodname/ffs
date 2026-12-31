@@ -189,9 +189,13 @@ fn installed() -> Vec<Found> {
     found
 }
 
-/// Describes ffs to programs, for TERMINFO.
-pub fn write_terminfo() -> io::Result<PathBuf> {
-    write_files("terminfo", &[("x/xterm-ffs", include_bytes!("../assets/terminfo/xterm-ffs"))])
+/// The name of the terminal for programs on Linux. Ours only if the whole system knows it, as with the .deb: sudo starts
+/// programs without TERMINFO, and then they would not know the terminal at all.
+pub fn term(root: &Path) -> &'static str {
+    let known = ["etc/terminfo", "lib/terminfo", "usr/lib/terminfo", "usr/share/terminfo"]
+        .iter()
+        .any(|dir| root.join(dir).join("x/xterm-ffs").is_file());
+    if known { "xterm-ffs" } else { "xterm-256color" }
 }
 
 fn write_files(folder: &str, files: &[(&str, &[u8])]) -> io::Result<PathBuf> {
@@ -267,12 +271,25 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn programs_know_xterm_ffs() {
-        let dir = write_terminfo().unwrap();
+        let dir = std::env::temp_dir().join(format!("ffs-terminfo-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("x")).unwrap();
+        std::fs::write(dir.join("x/xterm-ffs"), include_bytes!("../assets/terminfo/xterm-ffs")).unwrap();
         for (what, want) in [("colors", "256"), ("smcup", "\x1b[?1049h")] {
             let mut tput = std::process::Command::new("tput");
             let said = tput.args(["-T", "xterm-ffs", what]).env("TERMINFO", &dir).output().unwrap();
             assert!(said.status.success() && said.stdout.starts_with(want.as_bytes()), "{said:?}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn programs_under_sudo_know_the_terminal() {
+        let root = std::env::temp_dir().join(format!("ffs-term-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("usr/share/terminfo/x")).unwrap();
+        assert_eq!(term(&root), "xterm-256color");
+        std::fs::write(root.join("usr/share/terminfo/x/xterm-ffs"), "").unwrap();
+        assert_eq!(term(&root), "xterm-ffs");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

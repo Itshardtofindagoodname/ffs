@@ -31,7 +31,7 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html" aria-current="page">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html" aria-current="page">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>Command blocks</h1></div></header>
 <figure class="cel"><img class="shot" src="../images/blocks.webp" alt="Two commands in ffs tty, each with its run time" loading="lazy"></figure>
@@ -67,7 +67,9 @@ bottom. Full-screen programs like vim get the whole pane. This layout hides your
 <code>ffs input inline</code> brings it back, and you type after it as usual. Command Prompt, Nushell, WSL and shells not listed
 above always work that way, without blocks.</p>
 <p>The box is as wide as the pane, or a part of it: <code>ffs input-width 60</code> makes it 60 percent, in the middle. It grows with
-the command up to 12 lines, <code>ffs input-lines 4</code> changes that. Longer ones scroll with the mouse wheel over the box.</p>
+the command up to 12 lines, <code>ffs input-lines 4</code> changes that. Longer ones scroll with the mouse wheel over the box.
+<code>ffs input-look line</code> leaves only a line above it, from one edge of the pane to the other. What stands before the command
+can be changed too, see <a href="../docs/prompts.html">Prompts</a>.</p>
 
 <nav class="near" aria-label="Previous and next page"><a href="keys.html"><span>Before</span>Keys</a><a href="suggestions.html"><span>Next</span>Suggestions and search</a></nav>
 </article>

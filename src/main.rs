@@ -35,6 +35,7 @@ mod panes;
 mod pictures;
 mod platform;
 mod preview;
+mod prompt;
 mod pty;
 mod record;
 mod remote;
@@ -82,6 +83,10 @@ pub enum UserEvent {
     /// What came out of telling the agents about ffs.
     Connected(Result<String, String>),
     Fonts(Vec<PathBuf>),
+    /// The file of a theme for the prompt was chosen in this window.
+    PromptFile(WindowId, PathBuf),
+    /// A theme for the prompt was added under this name, or why not.
+    Prompt(WindowId, Result<String, String>),
     LookForUpdate,
     /// What was found, and whether the user asked.
     Update(Result<Option<String>, String>, bool),
@@ -164,6 +169,10 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs typing blur
   ffs font ~/Downloads/Hack.ttf   add a font file and use it
   ffs start-folder ~/code         where new terminals open
+  ffs zen on                      only the terminal, with nothing around it
+  ffs prompt agnoster             what stands before a command
+  ffs prompt add <file or address> [name]   a theme of Oh My Posh
+  ffs prompt remove <name>
 
   ffs add <address or zip>   add a pack of themes and effects
   ffs packs                  the packs you have
@@ -232,6 +241,16 @@ fn main() -> ExitCode {
         ["--help" | "-h"] => return say(HELP, true),
         ["--version" | "-V"] => return say(concat!("ffs ", env!("CARGO_PKG_VERSION")), true),
         ["update"] => return say_result(update()),
+        // The shells ask this when ffs writes their prompt.
+        ["--prompt", ref about @ ..] => {
+            let Some(text) = prompt::command(about) else { return ExitCode::FAILURE };
+            use std::io::Write;
+            return if std::io::stdout().write_all(text.as_bytes()).is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
+        }
         ["sessions" | "detach" | "attach" | "end", ..] => return say_result(sessions(&args)),
         ["log"] => return say_result(log::show()),
         ["why-slow"] => return say_result(why::report()),

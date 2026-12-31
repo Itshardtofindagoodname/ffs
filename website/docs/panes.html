@@ -31,7 +31,7 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html" aria-current="page">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html" aria-current="page">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>Panes, tabs and pins</h1></div></header>
 <p>The tabs are in the sidebar, each with its folder and branch. <kbd>Ctrl+Shift+B</kbd>, or the button above them, closes it and
@@ -81,6 +81,7 @@ turn it off with the same keys. Pasting goes to all of them too.</p>
 <p>A tab brings all its panes with it and they stay a group. So put B below A, then drag C to the right edge: A and B
 share the left side, C has the right one.</p>
 <p>A right click on a tab opens a menu to copy it, pin it, close it or close the others.</p>
+<p>Ctrl+` shows all tabs at once, small, to choose one with the arrows and Enter or with a click.</p>
 <h2 id="a-drop-down-window"><a href="#a-drop-down-window">A drop-down window</a></h2>
 <p><code>ffs drop-down-key F12</code> opens a window at the top of the screen from any program, and hides it again. Ctrl+`, Alt+` and
 <kbd>Alt+Space</kbd> are in the settings, and other combinations work too. Its tabs go on while it is hidden, and
@@ -91,7 +92,7 @@ run <code>ffs drop-down</code> with the key you like.</p>
 folder, or opens one. Pin the folder of a tab with the pin that appears when the mouse is over it, with <kbd>Ctrl+Shift+I</kbd>
 or from the command palette. The Tabs page of the settings shows all six places: click an empty one to choose a
 folder, the x takes a pin away. Click a pin there to show an icon instead of its first letter, or to change its
-folder. A right click on a pin closes its terminal, removes the pin, or both. In <code>ffs.toml</code> they are <code>pins</code>.</p>
+folder. <kbd>Ctrl+Alt+1</kbd> opens the first pin, <kbd>Ctrl+Alt+2</kbd> the second. A right click on a pin closes its terminal, removes the pin, or both. In <code>ffs.toml</code> they are <code>pins</code>.</p>
 <p>An agent can be pinned too, as a new session or an old one. While it runs, pin its tab like any other: the pin goes on
 with that session, also after a restart. Or right-click, choose &quot;Open with agent&quot; and then &quot;Pin an agent or a session&quot;.</p>
 

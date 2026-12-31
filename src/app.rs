@@ -53,7 +53,7 @@ use crate::ui::{self, Action, Find, Show};
 use crate::update::{self, State};
 use crate::video::{self, Player};
 use crate::warm::{self, Spare};
-use crate::{UserEvent, access, blocks, draw, font, keys, packs, platform, shell, trace, tray};
+use crate::{UserEvent, access, blocks, draw, font, keys, packs, platform, prompt, shell, trace, tray};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const AZURE: &str = "https://shell.azure.com";
@@ -175,6 +175,10 @@ struct Pane {
     input: Rect,
     hidden: (usize, usize),
     back: i32,
+    /// Below its text, for the notch.
+    foot: f32,
+    /// What stands before the input, and for which prompt that was made.
+    prompt: Option<(PromptOf, Option<Vec<prompt::Line>>)>,
     alert: bool,
     messaged: Option<Instant>,
     /// To type at the first prompt.
@@ -186,6 +190,9 @@ struct Pane {
     /// What the agent changes that runs here, or the last one that did.
     edits: Option<Edits>,
 }
+
+/// Its name, the number of the block, the folder, the branch, and how wide it can be.
+type PromptOf = (String, u32, Option<PathBuf>, Option<String>, usize);
 
 struct Phone {
     viewer: u64,
@@ -245,6 +252,8 @@ struct Win {
     menu: Option<Menu>,
     form: Option<Form>,
     suggest: Option<Suggest>,
+    /// All tabs are shown at once, and this one is chosen.
+    overview: Option<usize>,
     /// In the pane in use.
     search: Option<Search>,
     /// Under the mouse, in the pane in use.
@@ -354,7 +363,58 @@ impl Tab {
     }
 }
 
+/// Makes the lines before the input, again for every new prompt. A time in them is from then too.
+fn find_prompt(
+    made: &mut Option<(PromptOf, Option<Vec<prompt::Line>>)>,
+    session: &Session,
+    config: &Config,
+    blocks: &blocks::Blocks,
+    columns: usize,
+) {
+    let of = (config.prompt.clone(), blocks.id(), session.folder.clone(), session.branch.clone(), columns);
+    if made.as_ref().is_some_and(|p| p.0 == of) {
+        return;
+    }
+    let last = blocks.target().and_then(|id| blocks.get(id));
+    let here = prompt::Here {
+        folder: session.folder.clone().unwrap_or_default(),
+        branch: session.branch.clone(),
+        shell: session.shell.clone(),
+        code: last.and_then(|b| b.exit).unwrap_or(0),
+        took: last.and_then(|b| b.took).unwrap_or_default(),
+    };
+    let mut lines = prompt::show(&config.prompt, &here);
+    if let Some(lines) = &mut lines {
+        let last = lines.len() - 1;
+        for (i, line) in lines.iter_mut().enumerate() {
+            // The input needs some space too.
+            prompt::fit(&mut line.left, if i == last { columns * 2 / 3 } else { columns });
+        }
+    }
+    *made = Some((of, lines));
+}
+
 impl Win {
+    /// While all tabs are shown.
+    fn overview_key(&mut self, key: &Key, mods: ModifiersState) {
+        let (Some(now), count) = (self.overview, self.tabs.len()) else { return };
+        let across = ui::overview_grid(count, self.across(), self.scale()).0;
+        let last = count.saturating_sub(1);
+        self.window.request_redraw();
+        let next = match key {
+            Key::Named(NamedKey::Escape) => return self.overview = None,
+            Key::Named(NamedKey::Enter | NamedKey::Space) => return self.select_tab(now.min(last)),
+            Key::Named(NamedKey::Tab) if mods.shift_key() => (now + last) % count.max(1),
+            Key::Named(NamedKey::Tab) => (now + 1) % count.max(1),
+            Key::Named(NamedKey::ArrowLeft) => now.saturating_sub(1),
+            Key::Named(NamedKey::ArrowRight) => now + 1,
+            Key::Named(NamedKey::ArrowUp) => now.checked_sub(across).unwrap_or(now),
+            Key::Named(NamedKey::ArrowDown) if now / across < last / across => now + across,
+            _ => now,
+        };
+        self.overview = Some(next.min(last));
+    }
+
     fn tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active)
     }
@@ -384,17 +444,39 @@ impl Win {
         (self.size.width as f32, self.size.height as f32)
     }
 
+    /// How much space there is above the text of a pane, and below all of it.
+    fn around(&self, config: &Config, area: Rect) -> (f32, f32) {
+        let s = self.scale();
+        if self.tabs_at != TabPlace::Hidden {
+            return ((ui::PANE_HEAD * s).round(), 0.0);
+        }
+        let pad = self.padding(config);
+        let Some(notch) = ui::notch(config.zen.notch, config.pins.len(), self.across(), s) else { return (pad, 0.0) };
+        let [x, y, w, h] = area;
+        let beside = notch[0] + notch[2] <= x || x + w <= notch[0] || notch[1] + notch[3] <= y || y + h <= notch[1];
+        let room = notch[3] + (6.0 * s).round();
+        match config.zen.notch.is_below() {
+            _ if beside => (pad, 0.0),
+            true => (pad, room),
+            false => (room.max(pad), 0.0),
+        }
+    }
+
     /// Where the text of a pane starts, and how much fits.
     fn place(&self, config: &Config, area: Rect, boxed: bool) -> ((f32, f32), GridSize) {
         let (s, pad) = (self.scale(), self.padding(config));
         let u = |v: f32| (v * s).round();
         let [x, top, width, height] = ui::sheet(area, s);
+        let (head, foot) = self.around(config, area);
+        let bottom = top + height - foot;
         let (at, right, end) = if boxed {
-            let side = pad + u(ui::BOX_EDGE);
-            let input = self.cell.h + 2.0 * u(ui::BOX_INSIDE) + u(ui::BOX_EDGE);
-            ((x + side, top + u(ui::PANE_HEAD)), side, top + height - input - u(ui::BOX_GAP))
+            let edge = if config.flush() { 0.0 } else { u(ui::BOX_EDGE) };
+            let side = pad + edge;
+            let lines = 1 + prompt::above(&config.prompt);
+            let input = lines as f32 * self.cell.h + 2.0 * u(ui::BOX_INSIDE) + edge;
+            ((x + side, top + head), side, bottom - input - u(ui::BOX_GAP))
         } else {
-            ((x + pad, top + u(ui::PANE_HEAD)), pad, top + height - pad / 2.0)
+            ((x + pad, top + head), pad, bottom - pad / 2.0)
         };
         let grid = GridSize {
             cols: ((x + width - right - at.0) / self.cell.w).max(2.0) as usize,
@@ -408,7 +490,7 @@ impl Win {
         let cell = fonts.cell(self.px, config.font.line_height, config.font.letter_spacing * self.scale());
         let changed = cell != self.cell;
         let narrow = (self.size.width as f32) < ui::NARROW * self.scale();
-        (self.cell, self.tabs_at) = (cell, config.tabs.at(narrow));
+        (self.cell, self.tabs_at) = (cell, config.tabs_at(narrow));
         let area = self.area();
         let mut tabs = std::mem::take(&mut self.tabs);
         for tab in &mut tabs {
@@ -422,7 +504,7 @@ impl Win {
                         lines: grid.lines.min(guest.size.lines),
                     }),
                 };
-                (pane.area, pane.at) = (area, at);
+                (pane.area, pane.at, pane.foot) = (area, at, self.around(config, area).1);
                 if changed || grid != pane.grid {
                     pane.grid = grid;
                     pane.session.resize(grid, cell);
@@ -459,7 +541,8 @@ impl Win {
     fn fit_previews(&mut self) {
         let (area, scale) = (self.area(), self.scale());
         let covered = self.palette.is_some() || self.panel.is_some() || self.dragging.is_some() || self.moving();
-        let covered = covered || self.newcomer.is_some() || self.menu.is_some() || self.form.is_some();
+        let covered =
+            covered || self.newcomer.is_some() || self.menu.is_some() || self.form.is_some() || self.overview.is_some();
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             let place = tab.places(area).preview;
             let Some(preview) = &mut tab.preview else { continue };
@@ -497,6 +580,7 @@ impl Win {
     /// Ends what belongs to the pane that was in use.
     fn leave(&mut self) {
         (self.suggest, self.search, self.link, self.held) = (None, None, None, None);
+        self.overview = None;
         self.menu = None;
         self.preedit.clear();
         self.seen();
@@ -775,7 +859,7 @@ impl Win {
         let mut blocks = pane.session.blocks();
         let line = hit[0].0 - term.history_size() as i32;
         let shown = |term: &_, blocks: &blocks::Blocks| {
-            let field = Field { columns: usize::MAX, lines: config.input_lines, back: 0 };
+            let field = Field { columns: usize::MAX, lines: config.input_lines, lead: 2, back: 0 };
             let rows = if pane.boxed { blocks.boxed_rows(term, field).rows } else { blocks.rows(term) };
             (rows.iter().any(|r| r.line.0 == line), rows.first().map_or(line, |r| r.line.0))
         };
@@ -949,6 +1033,7 @@ impl Win {
         let cursor_alpha = if self.blinking(config) { config.cursor.alpha(self.typed.elapsed()) } else { 1.0 };
         // Something is open that gets the keys and the mouse.
         let covered = self.palette.is_some() || self.menu.is_some() || self.form.is_some();
+        let covered = covered || self.overview.is_some();
         let in_use = self.focused && !covered && !self.panel.as_ref().is_some_and(|p| p.focused);
         let pins = config.pins.iter().enumerate().map(|(i, pin)| {
             let tab = self.tab_of_pin(pin);
@@ -974,6 +1059,7 @@ impl Win {
             pins,
             newcomer: self.newcomer.clone(),
             tabs_at: self.tabs_at,
+            notch: config.zen.notch,
             look: config.tabs,
             active: self.active,
             panes: Vec::new(),
@@ -1010,6 +1096,7 @@ impl Win {
 
         let mut motions = std::mem::take(&mut self.motions);
         let mut frame = Frame::new(gpu, fonts, &mut motions, self.cell, self.px, size);
+        frame.flat = self.tabs_at == TabPlace::Hidden;
         frame.opacity = if recording.is_some() { 1.0 } else { config.see_through() };
         let whole = config.wallpaper.fit == crate::wallpaper::Fit::Whole;
         let window = [0.0, 0.0, size.0, size.1];
@@ -1042,18 +1129,27 @@ impl Win {
                 let term = pane.session.term.lock();
                 let blocks = pane.session.blocks();
                 let mut empty = false;
+                let own_prompt = prompt::has_own(&config.prompt);
                 let boxes = if pane.boxed {
                     let sheet = ui::sheet(pane.area, scale);
                     let across = ((sheet[2] - 2.0 * (pane.at.0 - sheet[0])) / self.cell.w).max(2.0) as usize;
                     let part = (across * config.input_width as usize / 100).clamp(across.min(20), across);
                     let whole = config.input_width >= 100;
+                    // A line above the input goes from one edge to the other.
+                    let whole = whole || config.flush();
+                    let part = if whole { across } else { part };
                     let columns = if whole { usize::MAX } else { part };
-                    let field = Field { columns, lines: config.input_lines, back: pane.back };
+                    find_prompt(&mut pane.prompt, &pane.session, config, &blocks, part);
+                    let lines = pane.prompt.as_ref().and_then(|p| p.1.as_ref());
+                    let above = lines.map_or(0, |lines| lines.len() - 1);
+                    let lead = lines.map_or(2, |lines| prompt::width(&lines[above].left));
+                    let field = Field { columns, lines: config.input_lines, lead, back: pane.back };
                     let Boxed { rows, first, hidden } = blocks.boxed_rows(&term, field);
                     (pane.rows, pane.hidden) = (rows, hidden);
                     empty = first == 0 && blocks.at_prompt();
                     let fits = (!whole).then_some((part, (across - part) / 2));
-                    let boxes = arrange(&mut pane.rows, first, pane.area, pane.at, self.cell, scale, fits);
+                    let area = Edges { area: pane.area, at: pane.at, foot: pane.foot, above, flush: config.flush() };
+                    let boxes = arrange(&mut pane.rows, first, area, self.cell, scale, fits);
                     pane.input = boxes[1];
                     Some(boxes)
                 } else {
@@ -1097,6 +1193,8 @@ impl Win {
                     at: pane.at,
                     boxes,
                     hidden: pane.hidden,
+                    flush: config.flush(),
+                    prompt: pane.prompt.as_ref().and_then(|p| p.1.as_deref()),
                     active: focused || together,
                     focused: focused && in_use,
                     cursor_alpha,
@@ -1178,18 +1276,20 @@ impl Win {
                         }
                     }
                 }
-                let (shell, folder) = pane.session.place();
+                // The prompt says it already, or the user does not want to see it.
+                let (shell, folder) = if own_prompt { Default::default() } else { pane.session.place() };
                 view.panes.push(ui::PaneHead {
                     index: j,
                     area: pane.area,
                     left: pane.at.0,
+                    top: pane.at.1,
                     shell,
                     folder,
                     branch: pane.session.branch.clone(),
                     took: pane.session.took.map(blocks::time),
                     focused,
                     alert: pane.alert,
-                    empty: boxes.filter(|_| empty).map(|b| b[0]),
+                    empty: boxes.filter(|_| empty && config.welcome).map(|b| b[0]),
                     phone: pane.phone.as_ref().map(|phone| phone.name.clone()),
                     guests: match together {
                         true => "all panes of this tab".into(),
@@ -1223,6 +1323,40 @@ impl Win {
         }
         if let Some(panel) = self.panel.as_mut().filter(|_| self.palette.is_none()) {
             panel.draw(&mut frame, config, scale, view.mouse, &mut hits);
+        }
+        if let Some(selected) = self.overview {
+            let mouse = (self.mouse.x as f32, self.mouse.y as f32);
+            let whole = self.area();
+            let places = ui::overview(&mut frame, &view, selected, mouse, theme, &mut hits);
+            let (px, cell) = (frame.px, frame.cell);
+            for (tab, card) in self.tabs.iter().zip(places) {
+                // Letters that are smaller than this are only dust.
+                let k = (card[2] / whole[2]).max(5.0 * scale / px).min(1.0);
+                frame.px = px * k;
+                let [w, h, baseline, glyph_h] = [cell.w, cell.h, cell.baseline, cell.glyph_h].map(|v| v * k);
+                frame.cell = Cell { w, h, baseline, glyph_h, stroke: cell.stroke };
+                let part = |v: f32, side: usize| card[side] + (v - whole[side]) * card[side + 2] / whole[side + 2];
+                let places = tab.places(whole);
+                for (j, [x, y, w, h]) in places.panes {
+                    let (left, top) = (part(x, 0), part(y, 1));
+                    let gap = 8.0 * scale;
+                    let rect =
+                        [left + gap, top + gap, part(x + w, 0) - left - 2.0 * gap, part(y + h, 1) - top - 2.0 * gap];
+                    frame.clip = Some(rect);
+                    draw::small(&mut frame, &tab.panes[j].session.term.lock(), theme, rect);
+                    frame.clip = None;
+                }
+                for bar in places.bars {
+                    let [x, y, w, h] = bar.line;
+                    let line = [part(x, 0), part(y, 1), (part(x + w, 0) - part(x, 0)).max(1.0), 0.0];
+                    frame.veil([line[0], line[1], line[2], (part(y + h, 1) - line[1]).max(1.0)], 0.0, theme.fg, 0.15);
+                }
+                if let Some([x, y, w, h]) = places.preview {
+                    let mid = (part(x + w / 2.0, 0), part(y + h / 2.0, 1));
+                    frame.icon(ui::icon::PAGE, mid.0, mid.1, 28.0 * scale, colors.muted);
+                }
+            }
+            (frame.px, frame.cell) = (px, cell);
         }
         if let (Some(open), Some(at), None) =
             (self.suggest.as_ref().filter(|s| !s.items.is_empty()), anchor, &self.palette)
@@ -1407,6 +1541,7 @@ impl App {
             Ok(config) => (config, None),
             Err(e) => (Config::default(), Some(e)),
         };
+        prompt::tell_shells(&config);
         let (fonts, font_error) = Fonts::new(&config.font.family);
         Self {
             _watcher: watch_config(proxy.clone()),
@@ -1583,11 +1718,12 @@ impl App {
             menu: None,
             form: None,
             suggest: None,
+            overview: None,
             search: None,
             link: None,
             dragging: None,
             held: None,
-            tabs_at: self.config.tabs.at(false),
+            tabs_at: self.config.tabs_at(false),
             panel: None,
             newcomer: self.newcomers.first().map(|n| (n.name.clone(), n.check.clone())),
             mouse: PhysicalPosition::new(-1.0, -1.0),
@@ -1674,6 +1810,8 @@ impl App {
                 input: [0.0; 4],
                 hidden: (0, 0),
                 back: 0,
+                foot: 0.0,
+                prompt: None,
                 alert: false,
                 messaged: None,
                 start: None,
@@ -2277,6 +2415,11 @@ impl App {
         if old.drop_down_key != self.config.drop_down_key {
             self.take_hotkey();
         }
+        if old.prompt != self.config.prompt {
+            // It may have been added a moment ago, by another ffs.
+            prompt::reload();
+        }
+        prompt::tell_shells(&self.config);
         self.update_tray();
         self.load_effects();
         if old.remote != self.config.remote {
@@ -2810,6 +2953,25 @@ impl App {
                     self.look_at(id, i, target, false);
                 }
             }
+            Next::PromptFile => {
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Choose a theme of Oh My Posh")
+                    .add_filter("Themes", &["json"])
+                    .pick_file();
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    if let Some(file) = pollster::block_on(dialog) {
+                        let _ = proxy.send_event(UserEvent::PromptFile(id, file.path().to_owned()));
+                    }
+                });
+            }
+            Next::Prompt(from, name) => {
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let done = prompt::add(&from, Some(name.as_str()).filter(|name| !name.is_empty()));
+                    let _ = proxy.send_event(UserEvent::Prompt(id, done));
+                });
+            }
             Next::Go(what) => {
                 if let Some(repo) = win.form.as_ref().map(|form| form.repo.clone()) {
                     self.ask_git(id, repo, git::Ask::Do(what));
@@ -3193,6 +3355,16 @@ impl App {
             Command::Settings => {
                 win.panel = if win.panel.is_some() { None } else { Some(Panel::new()) };
                 packs::load();
+                win.window.request_redraw();
+            }
+            Command::Zen => {
+                let on = if self.config.zen.on { "off" } else { "on" };
+                self.set("zen", on, true);
+            }
+            Command::OpenPin(i) => self.open_pin(event_loop, id, i),
+            Command::Overview => {
+                win.overview = if win.overview.is_some() { None } else { Some(win.active) };
+                (win.palette, win.menu, win.panel) = (None, None, None);
                 win.window.request_redraw();
             }
             Command::Sidebar => {
@@ -3594,9 +3766,11 @@ impl App {
                 }
             }
             Action::Dismiss => {
-                (win.palette, win.menu) = (None, None);
+                (win.palette, win.menu, win.overview) = (None, None, None);
                 win.window.request_redraw();
             }
+            Action::Overview(i) if i < win.tabs.len() => win.select_tab(i),
+            Action::Overview(_) => {}
             Action::Nothing => {}
             Action::Settings => self.run(event_loop, id, Command::Settings),
             Action::Sidebar => self.run(event_loop, id, Command::Sidebar),
@@ -3787,6 +3961,11 @@ impl App {
             }
             Some(SettingRow::Font(name, _)) => self.set("font", name, true),
             Some(SettingRow::AddFont) => self.choose_fonts(),
+            Some(SettingRow::AddPrompt) => {
+                if let Some(win) = self.windows.get_mut(&id) {
+                    win.form = Some(Form::prompt());
+                }
+            }
             Some(SettingRow::Shell(found, _)) => {
                 let text = settings::file_text().and_then(|text| settings::write_shell(&text, Some(&found.shell)));
                 self.change(text, true);
@@ -3797,7 +3976,7 @@ impl App {
                 State::Looking | State::Installing(_) => {}
             },
             Some(&SettingRow::Key(command, ..)) => panel.capturing = Some(command),
-            Some(SettingRow::Note(_) | SettingRow::Head(_) | SettingRow::Sample) | None => {}
+            Some(SettingRow::Note(_) | SettingRow::Head(_) | SettingRow::Sample | SettingRow::PromptSample) | None => {}
             Some(SettingRow::Shot(_) | SettingRow::About(_) | SettingRow::Agent(..)) => {}
         }
     }
@@ -4068,7 +4247,11 @@ impl App {
                 return;
             }
         }
-        let shortcut = command::shortcut(&event.logical_key, mods, &self.config.keys);
+        let base = event.key_without_modifiers();
+        let shortcut = command::shortcut(&event.logical_key, &base, mods, &self.config.keys);
+        if win.overview.is_some() && !matches!(shortcut, Some(Command::Overview)) {
+            return win.overview_key(&event.logical_key, mods);
+        }
         if win.palette.is_some() && !matches!(shortcut, Some(Command::Palette)) {
             return self.palette_key(event_loop, id, &event);
         }
@@ -4796,22 +4979,33 @@ fn suggestions(session: &Session, typed: &str, history: &History) -> Vec<Item> {
     complete::items(typed, session.folder.as_deref(), history, slash)
 }
 
+/// What `arrange` has to know about a pane.
+struct Edges {
+    area: Rect,
+    /// Where the text starts, and what stays free below all of it.
+    at: (f32, f32),
+    foot: f32,
+    /// Lines of the prompt above the input.
+    above: usize,
+    /// The input goes to the edges of the pane.
+    flush: bool,
+}
+
 /// Puts the output above the input box and the text of both on their lines. Returns where the two are.
 /// `fits` is how many columns a narrow box has, and how many are left of it.
 fn arrange(
     rows: &mut [Row],
     first: usize,
-    area: Rect,
-    at: (f32, f32),
+    Edges { area, at, foot, above, flush }: Edges,
     cell: Cell,
     scale: f32,
     fits: Option<(usize, usize)>,
 ) -> [Rect; 2] {
     let u = |v: f32| (v * scale).round();
     let [x, y, width, height] = ui::sheet(area, scale);
-    let (edge, inside) = (u(ui::BOX_EDGE), u(ui::BOX_INSIDE));
-    let tall = blocks::heights(&rows[first..]).max(1) as f32 * cell.h + 2.0 * inside;
-    let mut input = [x + edge, y + height - edge - tall, width - 2.0 * edge, tall];
+    let (edge, inside) = (if flush { 0.0 } else { u(ui::BOX_EDGE) }, u(ui::BOX_INSIDE));
+    let tall = (above + blocks::heights(&rows[first..]).max(1)) as f32 * cell.h + 2.0 * inside;
+    let mut input = [x + edge, y + height - foot - edge - tall, width - 2.0 * edge, tall];
     if let Some((columns, left)) = fits {
         let pad = at.0 - input[0];
         input[0] += left as f32 * cell.w;
@@ -4826,7 +5020,7 @@ fn arrange(
         row.y = if i < first {
             end - (first - i) as f32 * cell.h
         } else {
-            input[1] + inside - at.1 + height.saturating_sub(1) as f32 * cell.h
+            input[1] + inside - at.1 + (above + height.saturating_sub(1)) as f32 * cell.h
         };
     }
     [output, input]
@@ -4987,6 +5181,25 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Video(Err(e)) | UserEvent::Connected(Err(e)) => self.complain(&e),
             UserEvent::Edited(session, documents) => self.edited(session, &documents),
             UserEvent::Picture(path) => self.set("wallpaper", &path.to_string_lossy(), true),
+            UserEvent::PromptFile(id, file) => {
+                if let Some(win) = self.windows.get_mut(&id) {
+                    win.form.iter_mut().for_each(|form| form.take_file(&file.to_string_lossy()));
+                    win.window.request_redraw();
+                }
+            }
+            UserEvent::Prompt(id, done) => {
+                let win = self.windows.get_mut(&id);
+                let form = win.map(|win| &mut win.form).filter(|form| form.as_ref().is_some_and(Form::is_prompt));
+                match (done, form) {
+                    (Ok(name), form) => {
+                        form.map(Option::take);
+                        self.set("prompt", &name, true);
+                    }
+                    (Err(e), Some(Some(form))) => form.fail(e),
+                    (Err(e), _) => self.complain(&e),
+                }
+                self.redraw_all();
+            }
             UserEvent::Fonts(files) => match font::add(&files) {
                 Ok(family) => {
                     // More styles of the font in use do not change the settings.
@@ -5222,15 +5435,20 @@ mod tests {
         // Two lines of output, and two of input of which the second goes on where the first ends.
         let mut rows = [row(0, false), row(1, false), row(2, false), row(2, true), row(3, false)];
         let area = [0.0, 0.0, 800.0, 600.0];
-        let [output, input] = arrange(&mut rows, 2, area, (20.0, 40.0), cell, 1.0, None);
+        let pane = |above, flush| Edges { area, at: (20.0, 40.0), foot: 0.0, above, flush };
+        let [output, input] = arrange(&mut rows, 2, pane(0, false), cell, 1.0, None);
         assert!(output[1] + output[3] <= input[1] && input[1] + input[3] <= 600.0, "{output:?} {input:?}");
         assert_eq!(rows[1].y + cell.h, output[3], "the last line touches the end");
         assert_eq!(rows[1].y - rows[0].y, cell.h);
         assert_eq!((rows[2].y, rows[3].y + cell.h), (rows[3].y, rows[4].y));
         // A narrow box in the middle moves its text along.
-        let [_, narrow] = arrange(&mut rows, 2, area, (20.0, 40.0), cell, 1.0, Some((30, 25)));
+        let [_, narrow] = arrange(&mut rows, 2, pane(0, false), cell, 1.0, Some((30, 25)));
         assert_eq!((rows[1].shift, rows[2].shift), (0, 25));
         assert!(narrow[0] >= 250.0 && narrow[2] < input[2]);
+        // Only a line above it: it reaches the edges of the pane, and a prompt with two lines makes it higher.
+        let [_, flush] = arrange(&mut rows, 2, pane(1, true), cell, 1.0, None);
+        assert_eq!((flush[0], flush[2], flush[1] + flush[3]), (4.0, 792.0, 596.0));
+        assert_eq!((flush[3], rows[2].y + 40.0), (input[3] + cell.h, flush[1] + ui::BOX_INSIDE + cell.h));
     }
 
     #[test]
