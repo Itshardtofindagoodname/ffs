@@ -9,6 +9,7 @@
 
 <sub>An animated terminal for every shell, full-screen programs and agentic environments.</sub>
 
+[Website](https://ffs.devtag.fun) ·
 [Download](https://github.com/Itshardtofindagoodname/ffs/releases/latest) ·
 [Install](#2-installation-and-build) ·
 [Keys](#4-commands-and-default-keys) ·
