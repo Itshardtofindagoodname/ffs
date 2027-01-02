@@ -53,6 +53,8 @@ pub enum Command {
     Sidebar,
     /// Only the terminal, without anything around it.
     Zen,
+    /// The windows stay in front of those of other programs, or not any more.
+    PinToTop,
     /// Shows all tabs at once.
     Overview,
     /// Opens the folder that is pinned here.
@@ -86,7 +88,7 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 33] = [
+const LISTED: [Listed; 34] = [
     listed(icon::ADD, "New tab", "new-default-tab", "T", Command::NewTab),
     listed(icon::ADD, "New tab in this folder", "new-tab", "T", Command::CopyTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
@@ -106,6 +108,7 @@ const LISTED: [Listed; 33] = [
     listed(icon::SETTINGS, "Settings", "settings", ",", Command::Settings),
     listed(icon::SIDEBAR, "Open or close the sidebar", "sidebar", "B", Command::Sidebar),
     listed(icon::MAXIMIZE, "Zen mode: only the terminal, or everything", "zen", "Q", Command::Zen),
+    listed(icon::PIN, "Pin to top: stay in front of other windows, or not", "pin-to-top", "F11", Command::PinToTop),
     listed(icon::TAB, "See all tabs at once", "overview", "`", Command::Overview),
     listed(icon::PIN, "Pin this tab, or unpin it", "pin", "I", Command::Pin),
     listed(icon::BRANCH, "Git: commit, push, pull, branches", "git", "G", Command::Git),

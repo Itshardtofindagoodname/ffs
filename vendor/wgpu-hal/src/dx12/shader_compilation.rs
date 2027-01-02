@@ -239,6 +239,13 @@ fn compile_fxc(
         compile_flags |= Fxc::D3DCOMPILE_DEBUG | Fxc::D3DCOMPILE_SKIP_OPTIMIZATION;
     }
 
+    // ffs: the same source, entry point, stage and flags give the same code.
+    let key = std::format!("{raw_ep}\n{full_stage}\n{compile_flags}\n{source}\0").into_bytes();
+    let folder = super::kept::FOLDER.get();
+    if let Some(code) = folder.and_then(|folder| super::kept::read(folder, &key)) {
+        return Ok(super::CompiledShader::Precompiled(code));
+    }
+
     let mut shader_data = None;
     let mut error = None;
     let hr = fxc.compile(
@@ -253,7 +260,18 @@ fn compile_fxc(
 
     match hr {
         Ok(()) => {
-            let shader_data = shader_data.unwrap();
+            let shader_data: ID3DBlob = shader_data.unwrap();
+            if let Some(folder) = folder {
+                let code = unsafe {
+                    core::slice::from_raw_parts(
+                        shader_data.GetBufferPointer().cast::<u8>(),
+                        shader_data.GetBufferSize(),
+                    )
+                };
+                if let Err(e) = super::kept::write(folder, &key, code) {
+                    log::debug!("Could not keep a shader: {e}");
+                }
+            }
             Ok(super::CompiledShader::Fxc(shader_data))
         }
         Err(e) => {

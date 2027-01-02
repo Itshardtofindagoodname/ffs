@@ -59,6 +59,8 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const AZURE: &str = "https://shell.azure.com";
 const LONG: Duration = Duration::from_secs(10);
 const FRAME: Duration = Duration::from_millis(8);
+/// Output this soon after a key is its echo.
+const ANSWER: Duration = Duration::from_millis(100);
 /// Between two frames of a cursor that fades.
 const BREATH: Duration = Duration::from_millis(33);
 const BLINK: Duration = Duration::from_millis(500);
@@ -281,6 +283,7 @@ struct Win {
     key_at: Option<Instant>,
     typed: Instant,
     next_frame: Option<Instant>,
+    last_frame: Option<Instant>,
     /// When the input box has something new to say.
     settle: Option<Duration>,
     opened: Instant,
@@ -895,6 +898,14 @@ impl Win {
         Some((Point::new(row.line, Column(column)), side))
     }
 
+    /// Output can come much faster than a screen shows it. What answers a key is never late.
+    fn redraw_for_output(&mut self) {
+        match output_waits(self.last_frame, self.typed, Instant::now()) {
+            Some(at) => self.next_frame = Some(self.next_frame.map_or(at, |next| next.min(at))),
+            None => self.window.request_redraw(),
+        }
+    }
+
     fn blinking(&self, config: &Config) -> bool {
         config.cursor_blink && self.focused && !self.hidden && self.typed.elapsed() < BLINK_FOR
     }
@@ -1008,7 +1019,8 @@ impl Win {
             let counting = self.panel.as_ref().filter(|p| p.counts()).map(|_| Duration::from_secs(1));
             recorder.map(|_| record::FRAME).or(breathing).or(self.settle).or(counting)
         };
-        self.next_frame = wait.map(|wait| Instant::now() + wait);
+        let now = Instant::now();
+        (self.last_frame, self.next_frame) = (Some(now), wait.map(|wait| now + wait));
 
         trace("frame");
         if !self.drawn {
@@ -1582,9 +1594,15 @@ impl App {
         let display = event_loop.owned_display_handle();
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
+            #[cfg(windows)]
+            if let Some(folder) = Config::data_dir() {
+                let _ = wgpu::hal::dx12::kept::FOLDER.set(folder.join("shaders"));
+            }
             let start = |backends: wgpu::Backends| {
                 let mut descriptor = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display.clone()));
                 descriptor.backends = wgpu::Backends::from_env().unwrap_or(backends);
+                // This compiles shaders at every start, for a way to draw that ffs does not use.
+                descriptor.flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
                 // Needed for transparent windows.
                 descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
                 let lost = proxy.clone();
@@ -1685,7 +1703,7 @@ impl App {
             .with_visible(false)
             .with_min_inner_size(LogicalSize::new(480.0, 280.0))
             .with_inner_size(LogicalSize::new(1240.0, 780.0))
-            .with_window_level(if at_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+            .with_window_level(level(at_top || self.config.pin_to_top));
         let attributes = match place {
             Some((size, Some(at))) => attributes.with_inner_size(size).with_position(at),
             Some((size, None)) => attributes.with_inner_size(size),
@@ -1763,6 +1781,7 @@ impl App {
             key_at: None,
             typed: opened,
             next_frame: None,
+            last_frame: None,
             settle: None,
             opened,
             drawn: false,
@@ -2486,7 +2505,10 @@ impl App {
             self.load_wallpaper();
         }
         self.follow_agents();
-        for win in self.windows.values_mut() {
+        for (id, win) in &mut self.windows {
+            if old.pin_to_top != self.config.pin_to_top && Some(*id) != self.drop_down {
+                win.window.set_window_level(level(self.config.pin_to_top));
+            }
             if old.blurred() != self.config.blurred() {
                 platform::blur_behind(&win.window, self.config.blurred());
             }
@@ -3405,6 +3427,10 @@ impl App {
             Command::Zen => {
                 let on = if self.config.zen.on { "off" } else { "on" };
                 self.set("zen", on, true);
+            }
+            Command::PinToTop => {
+                let on = if self.config.pin_to_top { "off" } else { "on" };
+                self.set("pin-to-top", on, true);
             }
             Command::OpenPin(i) => self.open_pin(event_loop, id, i),
             Command::Overview => {
@@ -4821,7 +4847,7 @@ impl App {
         let size = pane.grid.window_size(cell);
         let Some(event) = Self::answer(&pane.session, size, &self.config, event) else { return };
         match event {
-            TermEvent::Wakeup if visible => win.window.request_redraw(),
+            TermEvent::Wakeup if visible => win.redraw_for_output(),
             TermEvent::Title(title) => {
                 pane.session.title = short_title(title);
                 win.seen();
@@ -5024,6 +5050,16 @@ fn link_key(mods: ModifiersState) -> bool {
     if cfg!(target_os = "macos") { mods.super_key() } else { mods.control_key() }
 }
 
+fn level(on_top: bool) -> WindowLevel {
+    if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }
+}
+
+/// Until when the next frame waits if it only shows new output.
+fn output_waits(last_frame: Option<Instant>, typed: Instant, now: Instant) -> Option<Instant> {
+    let at = last_frame? + FRAME;
+    (at > now && now.duration_since(typed) > ANSWER).then_some(at)
+}
+
 /// When the message that is shown goes away. A new one gets its whole time, and a mistake more of it.
 fn told_until(told: &mut Option<(String, Instant)>, shown: Option<(&str, bool)>, now: Instant) -> Option<Instant> {
     let Some((text, bad)) = shown else {
@@ -5172,6 +5208,9 @@ impl ApplicationHandler<UserEvent> for App {
         if matches!(cause, StartCause::ResumeTimeReached { .. }) {
             let due = |w: &&Win| w.focused || w.next_frame.is_some_and(|at| at <= Instant::now());
             self.windows.values().filter(due).for_each(|w| w.window.request_redraw());
+            // A window that is not drawn now, like a minimized one, would be due again and again.
+            let over = |w: &&mut Win| w.next_frame.is_some_and(|at| at <= Instant::now());
+            self.windows.values_mut().filter(over).for_each(|w| w.next_frame = None);
         }
     }
 
@@ -5548,6 +5587,16 @@ mod tests {
         assert_eq!(notice(&wrong, &news), Some(("wrong", true)));
         assert_eq!(notice(&None, &news), Some(("news", false)));
         assert_eq!(notice(&None, &None), None);
+    }
+
+    #[test]
+    fn output_waits_for_the_next_frame_but_an_echo_does_not() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        assert_eq!(output_waits(None, start, after(500)), None);
+        assert_eq!(output_waits(Some(after(500)), start, after(503)), Some(after(508)));
+        assert_eq!(output_waits(Some(after(500)), start, after(508)), None);
+        assert_eq!(output_waits(Some(after(500)), after(499), after(503)), None, "a key was pressed");
     }
 
     #[test]

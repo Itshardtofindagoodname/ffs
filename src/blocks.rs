@@ -1,5 +1,6 @@
 // Block ids live in the cells as hyperlinks: ffs:p:ID for prompts, ffs:i:ID for input.
 
+use std::cell::Cell as Kept;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -49,7 +50,12 @@ pub struct Blocks {
     phase: Phase,
     kept: Vec<Text>,
     kept_until: Option<Instant>,
+    /// Where the next mark above a long output was: which output that is, and the line of the mark.
+    above: Kept<Option<(Long, i32)>>,
 }
+
+/// Whether the input has a box, and how many lines with a mark are below the output.
+type Long = (bool, usize);
 
 struct Text {
     start: i32,
@@ -128,6 +134,7 @@ impl Blocks {
     }
 
     pub fn apply<T: EventListener>(&mut self, mark: &Mark, term: &mut Term<T>) -> Option<&Block> {
+        self.above.set(None);
         match mark {
             Mark::Prompt => {
                 // Prompts are redrawn after a resize or Ctrl+L.
@@ -186,6 +193,7 @@ impl Blocks {
     }
 
     pub fn restore<T: EventListener>(&mut self, term: &mut Term<T>) {
+        self.above.set(None);
         if self.kept_until.is_none_or(|until| until < Instant::now()) {
             self.kept.clear();
             return;
@@ -217,6 +225,23 @@ impl Blocks {
         }
     }
 
+    /// The next line with a mark from here on up, or the one above the first line. Each frame asks, and reading
+    /// thousands of lines takes longer than drawing them. Without a new mark, lines of the scrollback only move up, so
+    /// it goes on where it was the last time.
+    fn next_mark<T: EventListener>(&self, term: &Term<T>, line: i32, output: Long) -> i32 {
+        let (grid, top) = (term.grid(), term.grid().topmost_line().0);
+        // While the prompt is printed there are new marks, and the other screen has lines of its own.
+        let other = self.phase == Phase::Prompt || term.mode().contains(TermMode::ALT_SCREEN);
+        let steady = !other && grid.display_offset() == 0;
+        let known = self.above.get().filter(|(long, at)| steady && *long == output && *at < 0 && *at <= line);
+        let from = known.map_or(line, |(_, at)| at);
+        let found = (top..=from).rev().find(|&line| link(grid, Line(line)).is_some()).unwrap_or(top - 1);
+        if steady {
+            self.above.set(Some((output, found)));
+        }
+        found
+    }
+
     pub fn rows<T: EventListener>(&self, term: &Term<T>) -> Vec<Row> {
         let (grid, screen) = (term.grid(), term.screen_lines());
         let bottom = screen as i32 - 1 - grid.display_offset() as i32;
@@ -227,32 +252,39 @@ impl Blocks {
 
         // Bottom up: a block is identified by the prompt above its output.
         let mut rows = Vec::with_capacity(screen);
-        let mut output = Vec::new();
-        let mut hidden = 0;
-        for line in (grid.topmost_line().0..=bottom).rev() {
-            if rows.len() >= screen {
-                break;
-            }
+        // The lines since the last prompt. There can be very many, and only those that fit become rows.
+        let mut output = bottom + 1..bottom + 1;
+        let (mut hidden, mut below, mut next) = (0, 0, bottom);
+        while next >= grid.topmost_line().0 && rows.len() < screen {
+            let line = next;
+            next -= 1;
             let Some((kind, id)) = link(grid, Line(line)) else {
-                output.push(line);
+                output.start = line;
+                if output.len() >= screen - rows.len() {
+                    next = self.next_mark(term, next, (false, below));
+                    output.start = next + 1;
+                }
                 continue;
             };
+            below += 1;
             if !output.is_empty() {
                 if self.get(id).is_some_and(|b| b.collapsed) {
                     hidden = output.len();
                 } else {
-                    rows.extend(output.iter().map(|&line| row(line, Some(id))));
+                    let room = screen - rows.len();
+                    rows.extend(output.rev().take(room).map(|line| row(line, Some(id))));
                 }
-                output.clear();
             }
+            output = line..line;
             let head = is_head(grid, line, kind, id);
             rows.push(Row { head, hidden: if head { std::mem::take(&mut hidden) } else { 0 }, ..row(line, Some(id)) });
         }
         let blank = |line: i32| pictures::blank(&grid[Line(line)]);
-        while output.last().is_some_and(|&line| line <= bottom - screen as i32 && blank(line)) {
-            output.pop();
+        while !output.is_empty() && output.start <= bottom - screen as i32 && blank(output.start) {
+            output.start += 1;
         }
-        rows.extend(output.iter().map(|&line| row(line, None)));
+        let room = screen.saturating_sub(rows.len());
+        rows.extend(output.rev().take(room).map(|line| row(line, None)));
         rows.truncate(screen);
         rows.reverse();
         rows
@@ -322,26 +354,35 @@ impl Blocks {
 
         // Bottom up: a block is identified by the prompt above its output.
         let room = screen as usize + 1 - heights(&input).max(1);
-        let (mut rows, mut output) = (Vec::new(), Vec::new());
+        let bottom = end - grid.display_offset() as i32;
+        let (mut rows, mut output) = (Vec::new(), bottom + 1..bottom + 1);
         let (mut hidden, mut edge) = (0, grid.display_offset() == 0);
-        for line in (top..=end - grid.display_offset() as i32).rev() {
-            if rows.len() >= room {
-                break;
-            }
+        let (mut below, mut next) = (0, bottom);
+        while next >= top && rows.len() < room {
+            let line = next;
+            next -= 1;
             let Some((kind, id)) = link(grid, Line(line)) else {
-                if !(edge && blank(line) && !(self.running() && line == cursor)) {
+                if edge && blank(line) && !(self.running() && line == cursor) {
+                    output = line..line;
+                } else {
                     edge = false;
-                    output.push(Row::new(line, None));
+                    output.start = line;
+                    if output.len() >= room - rows.len() {
+                        next = self.next_mark(term, next, (true, below));
+                        output.start = next + 1;
+                    }
                 }
                 continue;
             };
+            below += 1;
             edge = true;
             if self.get(id).is_some_and(|b| b.collapsed) {
                 hidden = output.len();
             } else {
-                rows.extend(output.iter().map(|row| Row { block: Some(id), ..*row }));
+                let room = room - rows.len();
+                rows.extend(output.rev().take(room).map(|line| Row::new(line, Some(id))));
             }
-            output.clear();
+            output = line..line;
             let typed_below = rows.last().is_some_and(|r| r.block == Some(id) && link(grid, r.line) == Some(('i', id)));
             if kind != 'p' {
                 rows.push(Row::new(line, Some(id)));
@@ -358,7 +399,8 @@ impl Blocks {
                 (row.head, row.hidden) = (true, hidden);
             }
         }
-        rows.extend(output);
+        let left = room.saturating_sub(rows.len());
+        rows.extend(output.rev().take(left).map(|line| Row::new(line, None)));
         rows.truncate(room);
         rows.reverse();
         let first = rows.len();
@@ -722,6 +764,37 @@ mod tests {
         s.print("\x1b]133;A\x07$ \x1b]133;B\x07");
         s.blocks.toggle_collapsed(1);
         assert_eq!(s.screen(), ["$ one", "$"]);
+    }
+
+    #[test]
+    fn a_long_output_makes_only_the_rows_that_fit() {
+        let mut s = Shell::new(20, 8);
+        s.run("one", &"x\r\n".repeat(5000), 0);
+        s.print("\x1b]133;A\x07$ \x1b]133;B\x07");
+        let boxed = s.blocks.boxed_rows(&s.term, WHOLE).rows;
+        for rows in [s.blocks.rows(&s.term), boxed] {
+            assert!(rows.len() <= 9 && rows[0].block == Some(1));
+            assert!(rows.capacity() < 100, "each frame would copy all of the output");
+        }
+        s.blocks.toggle_collapsed(1);
+        assert_eq!(s.blocks.rows(&s.term)[0].hidden, 5000);
+    }
+
+    #[test]
+    fn a_long_output_belongs_to_its_command_until_that_is_gone() {
+        let mut s = Shell::new(20, 8);
+        let first = |s: &mut Shell, more: usize| {
+            s.print(&"x\r\n".repeat(more));
+            s.blocks.rows(&s.term)[0].block
+        };
+        s.print("\x1b]133;A\x07$ \x1b]133;B\x07one\r\n\x1b]133;C\x07");
+        assert_eq!([first(&mut s, 50), first(&mut s, 3000), first(&mut s, 6900)], [Some(1); 3]);
+        assert_eq!(s.blocks.above.get(), Some(((false, 0), -9944)), "only the lines above it are read again");
+        assert_eq!([first(&mut s, 100), first(&mut s, 5)], [None; 2], "the scrollback has lost it");
+        s.print("\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07two\r\n\x1b]133;C\x07");
+        assert_eq!([first(&mut s, 50), first(&mut s, 500)], [Some(2); 2]);
+        s.term.scroll_display(Scroll::Top);
+        assert_eq!(first(&mut s, 0), None);
     }
 
     #[test]

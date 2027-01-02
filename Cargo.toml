@@ -80,6 +80,7 @@ windows = { version = "0.62", features = [
 windows-core = "0.62"
 
 [build-dependencies]
+flate2 = "1"
 winresource = "0.1"
 
 [package.metadata.deb]
@@ -96,8 +97,9 @@ assets = [
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 strip = true
 
-# wgpu-hal 30.0.2, probing only the first GPU. Saves 0.5s at startup with two GPUs.
+# wgpu-hal 30.0.2. It probes only the first GPU, which saves 0.5s at startup with two, and keeps compiled shaders.
 [patch.crates-io]
 wgpu-hal = { path = "vendor/wgpu-hal" }

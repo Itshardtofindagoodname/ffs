@@ -85,6 +85,7 @@ mod descriptor;
 mod device;
 mod device_creation;
 mod instance;
+pub mod kept;
 mod pipeline_desc;
 mod sampler;
 mod shader_compilation;

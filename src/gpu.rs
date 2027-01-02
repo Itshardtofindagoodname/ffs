@@ -823,3 +823,28 @@ pub fn wide(c: char) -> u32 {
     // The last two are for icons.
     if matches!(c, ..'\u{1100}' | '\u{2000}'..'\u{2e80}' | '\u{e000}'..'\u{f900}' | '\u{f0000}'..) { 1 } else { 2 }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use wgpu::hal::dx12::kept::{read, write};
+
+    #[test]
+    fn a_kept_shader_is_only_used_whole_and_for_its_source() {
+        let folder = std::env::temp_dir().join(format!("ffs-shaders-{}", std::process::id()));
+        write(&folder, b"source", b"DXBC code").unwrap();
+        assert_eq!(read(&folder, b"source").unwrap(), b"DXBC code");
+        assert!(read(&folder, b"other").is_none());
+        let file = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+        let whole = std::fs::read(&file).unwrap();
+        let mut changed = whole.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        for bad in [&whole[..whole.len() - 1], &changed, &[]] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(read(&folder, b"source").is_none());
+        }
+        // Compiled again, it replaces the damaged one.
+        write(&folder, b"source", b"DXBC code").unwrap();
+        assert!(read(&folder, b"source").is_some());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

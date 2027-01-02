@@ -240,6 +240,7 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs wallpaper night-city`, `ffs wallpaper clip.mp4` | a video or a GIF behind the text |
 | `ffs cursor-animation fire` | what plays around the cursor while you type |
 | `ffs zen on`, `ffs zen off` | only the terminal, see [Zen mode](#zen-mode) |
+| `ffs pin-to-top on`, `ffs pin-to-top off` | ffs stays in front of the windows of other programs. On Linux not with Wayland, which leaves that to the desktop |
 | `ffs notch bottom-middle`, `ffs notch off` | where the pinned folders are in zen mode |
 | `ffs notch-size 80` | how large the notch and its icons are, in percent from 60 to 200 |
 | `ffs window here`, `ffs window auto` | new windows always open with the size and place this one has now, or where the system puts them |
@@ -287,6 +288,7 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+\` | all tabs at once, small. The arrows, Tab and Enter choose one, or a click, and Esc goes back |
 | Ctrl+Alt+1 to Ctrl+Alt+6 | open the first to the sixth pinned folder, also on macOS |
 | Ctrl+Shift+Q | zen mode, and back. On macOS Shift+Cmd+Z |
+| Ctrl+F11 | pin to top: ffs stays in front of other windows, and back |
 | Ctrl+Shift+I | pin this tab or the agent in it, or unpin it |
 | Ctrl+Shift+W | close the pane, preview or tab |
 | Ctrl+Shift+D, Ctrl+Shift+S | split to the right, split down |
@@ -912,6 +914,7 @@ background = true        # stay in the background for a fast next window
 prewarm = true           # keep a shell ready for the next tab
 paste_warning = true     # ask before a shell without bracketed paste runs what you paste
 program_copy = true      # let the program you are in copy to the clipboard
+pin_to_top = false       # stays in front of the windows of other programs
 drop_down_key = "off"    # opens a window at the top of the screen from everywhere, like "F12" or "Ctrl+`"
 drop_down_height = 50    # percent of the screen, from 10
 notifications = true
@@ -1088,7 +1091,7 @@ ffs makes a few choices on purpose. This is what they cost, and for whom it matt
 | what | why | when it matters |
 |---|---|---|
 | A window with only a shell uses about 180 MB. Windows Terminal, WezTerm and Alacritty use 70 to 85 MB | ffs keeps the next shell and the parts for effects and previews ready, that is where the quick start comes from. `ffs prewarm off` gives a part of it back | on a computer with 4 GB, or with many windows that only hold a shell |
-| Alacritty shows its first window about 100 ms sooner on a cold start | ffs prepares more before it shows one. It stays in the background, so this happens once | if you turn `background` off |
+| Alacritty shows its first window about 30 ms sooner on a cold start | ffs prepares more before it shows one. It stays in the background, so this happens once | if you turn `background` off |
 | Detached sessions end when the computer restarts | they live in ffs, on your computer | for work on a server that must survive your laptop. Run tmux there, it works in ffs like anywhere |
 | On Linux, web pages and PDFs open in your browser | there is no web view that every Linux system has | if previews of pages are why you want ffs on Linux |
 | No scripting language for the settings | a panel, one file and `ffs <setting>` do it for most people | if your setup is a program in Lua, WezTerm is made for that |
@@ -1106,4 +1109,4 @@ The icons of pins are [Material Design Icons](https://pictogrammers.com/library/
 The phone's pages use [xterm.js](https://github.com/xtermjs/xterm.js) (MIT) and [pdf.js](https://github.com/mozilla/pdf.js)
 (Apache-2.0), with their licenses in `assets/remote/vendor`. The app uses
 [ZXing](https://github.com/zxing/zxing) and its [Android library](https://github.com/journeyapps/zxing-android-embedded)
-and AndroidX, all Apache-2.0. `vendor/wgpu-hal` is wgpu-hal (MIT or Apache-2.0) with one line changed.
+and AndroidX, all Apache-2.0. `vendor/wgpu-hal` is wgpu-hal (MIT or Apache-2.0), changed to start faster.

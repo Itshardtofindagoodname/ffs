@@ -121,11 +121,25 @@ const TEXT: &[&str] = &[
     "Segoe UI",
 ];
 
-macro_rules! more {
-    ($($name:literal),*) => { [$(include_bytes!(concat!("../assets/fonts/more/", $name, ".ttf"))),*] };
+/// Once in the program, because phones get them too.
+pub static MONO: &[u8] = include_bytes!("../assets/fonts/SplineSansMono-Regular.ttf");
+pub static MONO_BOLD: &[u8] = include_bytes!("../assets/fonts/SplineSansMono-SemiBold.ttf");
+pub static MEDIUM: &[u8] = include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf");
+pub static SEMI_BOLD: &[u8] = include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf");
+pub static SYMBOLS: &[u8] = include_bytes!("../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
+
+/// A file that build.rs has packed.
+pub fn unpack(packed: &[u8]) -> Vec<u8> {
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(packed), &mut data).expect("packed by build.rs");
+    data
 }
 
-/// Comes with ffs, next to Spline Sans Mono: regular, bold, italic, both.
+macro_rules! more {
+    ($($name:literal),*) => { [$(include_bytes!(concat!(env!("OUT_DIR"), "/packed/fonts/more/", $name, ".ttf"))),*] };
+}
+
+/// Comes with ffs, next to Spline Sans Mono: regular, bold, italic, both. Packed.
 #[rustfmt::skip]
 static MORE: [(&str, [&[u8]; 4]); 8] = [
     ("JetBrains Mono", more!("JetBrainsMono-Regular", "JetBrainsMono-Bold", "JetBrainsMono-Italic", "JetBrainsMono-BoldItalic")),
@@ -232,8 +246,8 @@ impl Fonts {
     pub fn new(family: &str) -> (Self, Option<String>) {
         let bundled = || {
             [
-                &include_bytes!("../assets/fonts/SplineSansMono-Regular.ttf")[..],
-                include_bytes!("../assets/fonts/SplineSansMono-SemiBold.ttf"),
+                MONO,
+                MONO_BOLD,
                 include_bytes!("../assets/fonts/SplineSansMono-Italic.ttf"),
                 include_bytes!("../assets/fonts/SplineSansMono-SemiBoldItalic.ttf"),
             ]
@@ -253,7 +267,7 @@ impl Fonts {
         let faces = if family.is_empty() {
             bundled()
         } else if let Some((_, faces)) = MORE.iter().find(|m| m.0 == family) {
-            faces.map(|data| Face::new(data, 0).expect("bundled font"))
+            faces.map(|data| Face::new(&unpack(data), 0).expect("bundled font"))
         } else {
             match (installed(false, false), installed(true, false), installed(false, true), installed(true, true)) {
                 (Some(a), Some(b), Some(c), Some(d)) => [a, b, c, d],
@@ -263,18 +277,13 @@ impl Fonts {
                 }
             }
         };
-        let ui = [
-            &include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf")[..],
-            include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
-            include_bytes!("../assets/fonts/MaterialSymbols-ffs.ttf"),
-        ]
-        .map(|data| Face::new(data, 0).expect("bundled font"));
-        let symbols = include_bytes!("../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
+        let ui = [MEDIUM, SEMI_BOLD, include_bytes!("../assets/fonts/MaterialSymbols-ffs.ttf")]
+            .map(|data| Face::new(data, 0).expect("bundled font"));
         let fonts = Self {
             faces,
             ui,
             samples: Vec::new(),
-            symbols: Face::new(symbols, 0).expect("bundled font"),
+            symbols: Face::new(SYMBOLS, 0).expect("bundled font"),
             fallbacks: HashMap::new(),
             scaler: ScaleContext::new(),
             shaper: ShapeContext::new(),
@@ -312,10 +321,8 @@ impl Fonts {
     pub fn sample(&mut self, family: &str) -> UiFont {
         let i = self.samples.iter().position(|s| s.0 == family).unwrap_or_else(|| {
             let face = match MORE.iter().find(|m| m.0 == family) {
-                Some((_, faces)) => Face::new(faces[0], 0),
-                None if family == "default" => {
-                    Face::new(include_bytes!("../assets/fonts/SplineSansMono-Regular.ttf"), 0)
-                }
+                Some((_, faces)) => Face::new(&unpack(faces[0]), 0),
+                None if family == "default" => Face::new(MONO, 0),
                 None => {
                     let db = lock(&SYSTEM);
                     db.query(&Query { families: &[Family::Name(family)], ..Query::default() })
@@ -487,6 +494,16 @@ fn find_installed(c: char, span: u32) -> Option<Face> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_files_come_back_as_they_were() {
+        for (name, faces) in &MORE {
+            assert!(Fonts::new(name).1.is_none() && faces.iter().all(|data| Face::new(&unpack(data), 0).is_some()));
+        }
+        let wasm = include_bytes!("../assets/remote/vendor/openjpeg.wasm");
+        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/packed/remote/vendor/openjpeg.wasm"));
+        assert!(unpack(packed) == wasm && packed.len() < wasm.len());
+    }
 
     #[test]
     fn bundled_fonts_cover_text_and_prompt_icons() {

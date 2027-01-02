@@ -59,6 +59,8 @@ expect '[c+a b] at 1 detached []' run close
 
 "$exe" theme nord || exit 1
 grep -q 'theme = "nord"' "$FFS_CONFIG" || exit 1
+"$exe" pin-to-top on || exit 1
+grep -q 'pin_to_top = true' "$FFS_CONFIG" || exit 1
 "$exe" quit
 wait $pid || { echo "exit code $?"; cat "$dir/log"; exit 1; }
 if grep -E 'panicked|GPU lost' "$dir/log"; then exit 1; fi

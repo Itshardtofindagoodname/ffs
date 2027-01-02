@@ -59,7 +59,7 @@ const CURSOR_ANIMATIONS: [&str; 10] =
 const NOTCHES: [&str; 7] =
     ["top-left", "top-middle", "top-right", "bottom-left", "bottom-middle", "bottom-right", "off"];
 
-static SETTINGS: [Setting; 61] = [
+static SETTINGS: [Setting; 62] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -71,6 +71,7 @@ static SETTINGS: [Setting; 61] = [
     setting("notch", &["zen", "notch"], "Notch with your pins", Choice(&NOTCHES)),
     setting("notch-size", &["zen", "notch_size"], "Size of the notch", Number(60.0, 200.0, 10.0, "%")),
     setting("window", &["window"], "Where new windows open", Choice(&["auto", "here"])),
+    setting("pin-to-top", &["pin_to_top"], "Pin to top", Switch),
     setting("opacity", &["opacity"], "Opacity", Number(10.0, 100.0, 5.0, "%")),
     setting("blur", &["blur"], "Blur", Switch),
     setting("font", &["font", "family"], "Font", Kind::Font),
@@ -761,7 +762,7 @@ impl Panel {
                 let mut updates = vec![update_row()];
                 updates.extend(named(&["updates"]));
                 section("Updates", updates)
-                    .chain(section("Start", named(&["window", "background", "prewarm"])))
+                    .chain(section("Start", named(&["window", "pin-to-top", "background", "prewarm"])))
                     .chain(section("Sessions", named(&["keep-sessions", "tmux-keys"])))
                     .chain(section("Drop-down window", named(&["drop-down-key", "drop-down-height"])))
                     .chain(section(
@@ -1744,6 +1745,7 @@ fn hint(name: &str) -> &'static str {
         "notch" => "Only in zen mode, and only if you have pinned folders",
         "notch-size" => "The icons in it grow and shrink too",
         "window" => "Here keeps the size and place this window has now, for every new one",
+        "pin-to-top" => "The windows of ffs stay in front of all others. On Linux not with Wayland",
         "input-width" => "100% goes from one edge of the pane to the other",
         "input-lines" => "Longer commands scroll, with the mouse over them",
         "ligatures" => "Joins signs like -> and != if the font can, JetBrains Mono does",

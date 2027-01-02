@@ -22,9 +22,9 @@ use super::stream::{Next, Viewer};
 use super::transport::Conn;
 use super::{Ask, Remote, files};
 use crate::config::Config;
-use crate::links;
 use crate::pty::Msg;
 use crate::session::GridSize;
+use crate::{font, links};
 
 const MOST_HEAD: usize = 16 * 1024;
 const MOST_BODY: usize = 256 * 1024;
@@ -34,13 +34,13 @@ const GONE: Duration = Duration::from_secs(25);
 
 macro_rules! ours {
     ($($name:literal $kind:literal $file:literal,)*) => {
-        &[$(($name, $kind, include_bytes!(concat!("../../assets/", $file)))),*]
+        &[$(($name, $kind, include_bytes!(concat!(env!("OUT_DIR"), "/packed/", $file)))),*]
     };
 }
 
-/// The app, built into ffs.
+/// The app, built into ffs. Packed.
 #[rustfmt::skip]
-const FILES: &[(&str, &str, &[u8])] = ours![
+static FILES: &[(&str, &str, &[u8])] = ours![
     "/" "text/html; charset=utf-8" "remote/index.html",
     "/app.css" "text/css; charset=utf-8" "remote/app.css",
     "/app.js" "text/javascript; charset=utf-8" "remote/app.js",
@@ -53,13 +53,17 @@ const FILES: &[(&str, &str, &[u8])] = ours![
     "/wasm/openjpeg.wasm" "application/wasm" "remote/vendor/openjpeg.wasm",
     "/wasm/jbig2.wasm" "application/wasm" "remote/vendor/jbig2.wasm",
     "/wasm/qcms_bg.wasm" "application/wasm" "remote/vendor/qcms_bg.wasm",
-    "/fonts/medium.ttf" "font/ttf" "fonts/InstrumentSans-Medium.ttf",
-    "/fonts/semibold.ttf" "font/ttf" "fonts/InstrumentSans-SemiBold.ttf",
-    "/fonts/mono.ttf" "font/ttf" "fonts/SplineSansMono-Regular.ttf",
-    "/fonts/mono-bold.ttf" "font/ttf" "fonts/SplineSansMono-SemiBold.ttf",
     "/fonts/boxes.ttf" "font/ttf" "fonts/more/JetBrainsMono-Regular.ttf",
     "/fonts/signs.ttf" "font/ttf" "remote/vendor/signs.ttf",
-    "/fonts/symbols.ttf" "font/ttf" "fonts/SymbolsNerdFontMono-Regular.ttf",
+];
+
+/// The ones that ffs draws with too.
+static FONTS: [(&str, &[u8]); 5] = [
+    ("/fonts/medium.ttf", font::MEDIUM),
+    ("/fonts/semibold.ttf", font::SEMI_BOLD),
+    ("/fonts/mono.ttf", font::MONO),
+    ("/fonts/mono-bold.ttf", font::MONO_BOLD),
+    ("/fonts/symbols.ttf", font::SYMBOLS),
 ];
 
 /// Only our own files run. xterm.js needs styles of its own, and pdf.js decodes some pictures with WebAssembly.
@@ -277,7 +281,10 @@ fn http(remote: &Remote, conn: &Arc<Conn>, input: &mut Input, secret: &str, phon
         return say(conn, 403, "text/plain", INERT, b"Only the app ffs remote can open this.");
     }
     if let Some((_, kind, file)) = FILES.iter().find(|f| f.0 == head.path && head.method == "GET") {
-        return say(conn, 200, kind, RULES, file);
+        return say(conn, 200, kind, RULES, &font::unpack(file));
+    }
+    if let Some((_, file)) = FONTS.iter().find(|f| f.0 == head.path && head.method == "GET") {
+        return say(conn, 200, "font/ttf", RULES, file);
     }
     if let Some(id) = head.path.strip_prefix("/api/terminal/") {
         terminal(remote, conn, input, &head, id.parse().unwrap_or(0), phone)?;
@@ -501,4 +508,16 @@ fn terminal(
     });
     (remote.ask)(size(None, false, false));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_file_of_the_app_can_be_read() {
+        for (name, _, file) in FILES {
+            assert!(!font::unpack(file).is_empty(), "{name}");
+        }
+    }
 }

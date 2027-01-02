@@ -266,6 +266,8 @@ pub struct Config {
     pub zen: Zen,
     /// Where new windows open: "auto", a `Geometry`, or "here" until ffs has written the place of the window in use.
     pub window: String,
+    /// Windows stay in front of those of other programs.
+    pub pin_to_top: bool,
     pub scrollback: usize,
     /// Where new terminals open. Empty is the home folder.
     pub start_folder: String,
@@ -351,6 +353,7 @@ impl Default for Config {
             welcome: true,
             zen: Zen::default(),
             window: "auto".into(),
+            pin_to_top: false,
             scrollback: 10_000,
             start_folder: String::new(),
             padding: 16.0,
