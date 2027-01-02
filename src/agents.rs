@@ -534,7 +534,7 @@ fn one_line(text: &str) -> String {
     words.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 
-fn same_folder(a: &str, b: &Path) -> bool {
+pub fn same_folder(a: &str, b: &Path) -> bool {
     let plain = |path: &str| {
         let path = if cfg!(windows) { path.replace('\\', "/").to_lowercase() } else { path.to_owned() };
         path.trim_end_matches('/').to_owned()

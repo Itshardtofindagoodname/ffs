@@ -17,6 +17,31 @@ pub(super) struct Saved {
     windows: Vec<SavedWindow>,
 }
 
+impl Saved {
+    /// The tab of the last window that is in this folder, the one in use before the others.
+    pub(super) fn tab_in(&self, dir: &Path) -> Option<usize> {
+        let window = self.windows.last()?;
+        let is_in = |i: &usize| {
+            let panes = window.tabs.get(*i).and_then(|tab| tab.panes.as_ref());
+            panes.is_some_and(|panes| panes.is_in(dir))
+        };
+        std::iter::once(window.active).chain(0..window.tabs.len()).find(is_in)
+    }
+}
+
+impl SavedTree {
+    fn is_in(&self, dir: &Path) -> bool {
+        match self {
+            Self::Pane(pane) => pane.folder.as_ref().is_some_and(|folder| {
+                agents::same_folder(&folder.to_string_lossy(), dir)
+                    // Through a link it has two names, as the temporary folder of macOS.
+                    || folder.canonicalize().is_ok_and(|folder| dir.canonicalize().is_ok_and(|dir| dir == folder))
+            }),
+            Self::Cut { sides, .. } => sides.iter().any(|side| side.is_in(dir)),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct SavedWindow {
     active: usize,
@@ -55,7 +80,7 @@ struct SavedPane {
 
 pub(super) struct Keeper {
     /// What was there when ffs started, until the first window opens.
-    old: Option<Saved>,
+    pub(super) old: Option<Saved>,
     written: Option<String>,
     /// Not before there was a window, and not while ffs ends.
     on: bool,
@@ -283,6 +308,7 @@ mod tests {
         let page = Some("https://a.b".into());
         let tab = SavedTab { panes: Some(panes), focus: 1, zoomed: false, part: 0.5, page, pin: None, name: None };
         let saved = Saved { windows: vec![SavedWindow { active: 0, tabs: vec![tab] }] };
+        assert_eq!((saved.tab_in(Path::new("/ü/")), saved.tab_in(Path::new("/a"))), (Some(0), None));
         let text = serde_json::to_string(&saved).unwrap();
         assert_eq!(serde_json::from_str::<Saved>(&text).unwrap(), saved);
         assert!(serde_json::from_str::<Saved>("{\"windows\":[{}]}").is_err());

@@ -2,7 +2,8 @@
 # Opens a real window, waits for a frame and a shell prompt, opens, drags, splits and detaches tabs, changes a setting,
 # lets a script type in a terminal, quits, and looks whether the tabs come back.
 set -uo pipefail
-exe=$1
+# It is also started from another folder.
+exe=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 dir=$(mktemp -d)
 export FFS_TRACE=1 FFS_INSTANCE=smoke FFS_CONFIG=$dir/ffs.toml
 printf 'background = false\nnotifications = false\nagent_control = "on"\n' > "$FFS_CONFIG"

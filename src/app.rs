@@ -1702,10 +1702,13 @@ impl App {
     }
 
     fn open_window(&mut self, event_loop: &ActiveEventLoop, dir: &Path, env: HashMap<String, String>) {
-        // Another folder than the usual one was asked for, so it opens too.
+        let there = self.keeper.old.as_ref().and_then(|old| old.tab_in(dir));
+        // Another folder than the usual one was asked for, so it opens too if it is not there yet.
         if let Some(id) = self.restore(event_loop) {
-            if dir != self.config.start_folder() {
-                self.open_tab(id, dir, env, None);
+            match (there, self.windows.get_mut(&id)) {
+                _ if dir == self.config.start_folder() => {}
+                (Some(tab), Some(win)) if tab < win.tabs.len() => win.select_tab(tab),
+                _ => self.open_tab(id, dir, env, None),
             }
             return;
         }
