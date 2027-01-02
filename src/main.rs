@@ -13,6 +13,7 @@ mod boxdraw;
 mod command;
 mod complete;
 mod config;
+mod control;
 mod cursor;
 mod draw;
 mod edits;
@@ -106,6 +107,8 @@ pub enum UserEvent {
     Remote(remote::Ask),
     /// Something about the sessions without a window, and where the answer goes.
     Sessions(String, std::sync::mpsc::SyncSender<Result<String, String>>),
+    /// What a script or an agent wants, and where the answer goes.
+    Control(Box<serde_json::Value>, app::Reply),
     /// A slow folder was read, so there may be more to suggest.
     FolderRead,
     /// From a screen reader.
@@ -199,6 +202,9 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(done) = control::command(&args) {
+        return say(done.as_ref().unwrap_or_else(|e| e), done.is_ok());
+    }
     if let Some(done) = settings::command_line(&args) {
         return say(done.as_ref().unwrap_or_else(|e| e), done.is_ok());
     }
@@ -322,7 +328,7 @@ fn open(dir: Option<PathBuf>, request: Option<resident::Request>) -> ExitCode {
     };
     let proxy = event_loop.create_proxy();
     let ask = event_loop.create_proxy();
-    let sessions = event_loop.create_proxy();
+    let (sessions, steps) = (event_loop.create_proxy(), event_loop.create_proxy());
     remote::start(move |question| drop(ask.send_event(UserEvent::Remote(question))));
     let resident = resident::serve(
         move |request| drop(proxy.send_event(UserEvent::Request(request))),
@@ -336,6 +342,18 @@ fn open(dir: Option<PathBuf>, request: Option<resident::Request>) -> ExitCode {
                 let _ = sessions.send_event(UserEvent::Sessions(words.clone(), reply));
                 let answer = answer.recv_timeout(std::time::Duration::from_secs(5));
                 Some(match answer.unwrap_or(Err("ffs does not answer.".into())) {
+                    Ok(text) => format!("yes\n{text}"),
+                    Err(text) => format!("no\n{text}"),
+                })
+            }
+            resident::Request::Control(what) => {
+                let send = |step: &serde_json::Value, wait| {
+                    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+                    let _ = steps.send_event(UserEvent::Control(Box::new(step.clone()), reply));
+                    answer.recv_timeout(wait).unwrap_or(Err("There is no answer yet. Try it again.".into()))
+                };
+                let what = serde_json::from_str(what).map_err(|e| format!("That is not a request: {e}"));
+                Some(match what.and_then(|what| control::drive(&what, &send)) {
                     Ok(text) => format!("yes\n{text}"),
                     Err(text) => format!("no\n{text}"),
                 })

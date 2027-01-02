@@ -129,6 +129,12 @@ document.adoptedStyleSheets=[s,...document.adoptedStyleSheets]}}catch{{}}"
             let _ = self.0.zoom(factor as f64);
         }
 
+        /// Runs a script of ours. What it returns is text.
+        pub fn run(&self, script: &str, done: impl Fn(String) + Send + 'static) {
+            let done = move |said: String| done(serde_json::from_str(&said).unwrap_or(said));
+            let _ = self.0.evaluate_script_with_callback(script, done);
+        }
+
         pub fn url(&self) -> Option<String> {
             self.0.url().ok().filter(|url| url.starts_with("http"))
         }
@@ -182,6 +188,8 @@ mod view {
         pub fn release(&self) {}
         pub fn reload(&self) {}
         pub fn zoom(&self, _: f32) {}
+
+        pub fn run(&self, _: &str, _: impl Fn(String) + Send + 'static) {}
 
         pub fn back(&self) -> bool {
             false

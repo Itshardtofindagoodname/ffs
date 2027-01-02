@@ -59,7 +59,7 @@ const CURSOR_ANIMATIONS: [&str; 10] =
 const NOTCHES: [&str; 7] =
     ["top-left", "top-middle", "top-right", "bottom-left", "bottom-middle", "bottom-right", "off"];
 
-static SETTINGS: [Setting; 62] = [
+static SETTINGS: [Setting; 63] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -125,6 +125,12 @@ static SETTINGS: [Setting; 62] = [
     setting("notifications", &["notifications"], "Notifications", Switch),
     setting("updates", &["updates"], "Look for new versions", Switch),
     setting("agents", &["agents"], "Work with AI agents", Switch),
+    setting(
+        "agent-control",
+        &["agent_control"],
+        "Let scripts and agents use your terminals",
+        Choice(&["ask", "on", "off"]),
+    ),
     setting("remote", &["remote"], "Let devices connect", Switch),
     setting("sign-in", &["sign_in"], "Start when you sign in", Switch),
 ];
@@ -1769,6 +1775,7 @@ fn hint(name: &str) -> &'static str {
         "wallpaper" => "Paint one in the colors of the theme, or use your own picture or video",
         "cursor-animation" => "Plays around the cursor while you type",
         "agents" => "Shows what they change, and lets them show you things",
+        "agent-control" => "Ask is once for each pane. Web pages always ask once for each site",
         "wallpaper-fit" => "Fill cuts off the edges, whole shows all of it",
         "animations" => "Off means that text simply appears",
         "power" => "Little lights where you type and where the cursor goes",

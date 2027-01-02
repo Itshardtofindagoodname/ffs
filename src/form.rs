@@ -109,6 +109,8 @@ enum What {
     Paste(String),
     /// Whether an agent may open this address next to the shell with this number.
     Page(u64, String),
+    /// Whether scripts or agents may do something, which has this name in the list of what is allowed.
+    Allow(String),
     /// A theme for the prompt, from a file or an address.
     Prompt,
 }
@@ -148,6 +150,7 @@ pub enum Next {
     Go(Do),
     Type(String),
     Look(u64, String),
+    Allow(String),
     /// Choose the file of a theme for the prompt.
     PromptFile,
     /// Add it, under this name.
@@ -393,6 +396,15 @@ impl Form {
         Self::new(PathBuf::new(), What::Page(session, url), title, about, vec!["Open it"])
     }
 
+    pub fn allow(what: String, title: String, about: &str) -> Self {
+        Self::new(PathBuf::new(), What::Allow(what), title, about.into(), vec!["Allow it"])
+    }
+
+    /// What it asks the user to allow.
+    pub fn asks_for(&self) -> Option<&str> {
+        if let What::Allow(what) = &self.what { Some(what) } else { None }
+    }
+
     /// For a screen reader.
     pub fn said(&self) -> String {
         let field = self.fields.get(self.focus).map_or("", |field| field.label);
@@ -416,6 +428,9 @@ impl Form {
         }
         if let What::Page(session, url) = &self.what {
             return Next::Look(*session, url.clone());
+        }
+        if let What::Allow(what) = &self.what {
+            return Next::Allow(what.clone());
         }
         let text = |i: usize| self.fields.get(i).map(|f| f.text.trim().to_owned()).unwrap_or_default();
         let files = || self.files.iter().filter(|f| f.1).map(|f| f.0.clone()).collect::<Vec<_>>();
@@ -451,7 +466,7 @@ impl Form {
             What::Rename(old) => Do::Rename(old.clone(), name()),
             What::Request => Do::Request { title: text(0), about: text(1), base: text(2) },
             What::Sure(what) => what.clone(),
-            What::Paste(_) | What::Page(..) | What::Prompt => return Next::Stay,
+            What::Paste(_) | What::Page(..) | What::Allow(_) | What::Prompt => return Next::Stay,
         })
     }
 
@@ -486,7 +501,8 @@ impl Form {
         match key {
             Key::Named(NamedKey::Escape) => return Next::Close,
             // It comes while the user types to the agent, so an Enter may still be meant for that.
-            Key::Named(NamedKey::Enter) if matches!(self.what, What::Page(..)) && self.since.elapsed() < READ => {}
+            Key::Named(NamedKey::Enter)
+                if matches!(self.what, What::Page(..) | What::Allow(_)) && self.since.elapsed() < READ => {}
             Key::Named(NamedKey::Enter) if ctrl || !long => return self.submit(0),
             _ if self.busy => {}
             Key::Named(NamedKey::F5) => return self.refresh(),

@@ -22,6 +22,8 @@ pub enum Request {
     Remote(String),
     /// What to do with sessions that have no window. It is answered with text.
     Sessions(String),
+    /// What a script or an agent wants with the terminals and pages, as JSON. It is answered with text.
+    Control(String),
     /// Shows or hides the window at the top of the screen.
     DropDown,
     Quit,
@@ -45,6 +47,7 @@ impl Request {
             Request::Update(version) => format!("update {version}\n"),
             Request::Remote(words) => format!("remote {}\n", Some(words).filter(|w| !w.contains('\n'))?),
             Request::Sessions(words) => format!("sessions {}\n", Some(words).filter(|w| !w.contains('\n'))?),
+            Request::Control(what) => format!("control {}\n", Some(what).filter(|w| !w.contains('\n'))?),
             Request::DropDown => "drop-down\n".into(),
             Request::Quit => "quit\n".into(),
         })
@@ -63,6 +66,7 @@ impl Request {
             Some(("update", version)) => Some(Request::Update(version.into())),
             Some(("remote", words)) => Some(Request::Remote(words.into())),
             Some(("sessions", words)) => Some(Request::Sessions(words.into())),
+            Some(("control", what)) => Some(Request::Control(what.into())),
             None if line == "drop-down" => Some(Request::DropDown),
             _ => (line == "quit").then_some(Request::Quit),
         }
@@ -121,7 +125,7 @@ pub fn ask(request: &Request) -> Option<String> {
 
 pub fn serve(
     on_request: impl Fn(Request) + Send + 'static,
-    answer: impl Fn(&Request) -> Option<String> + Send + 'static,
+    answer: impl Fn(&Request) -> Option<String> + Send + Clone + 'static,
 ) -> io::Result<()> {
     let address = address()?;
     #[cfg(unix)]
@@ -135,6 +139,14 @@ pub fn serve(
                 && let Some(request) = Request::parse(&line)
             {
                 let mut stream = reader.into_inner().into_inner();
+                // These can wait for the user or a page, and nobody else has to wait for that.
+                if matches!(request, Request::Control(_)) {
+                    let answer = answer.clone();
+                    std::thread::spawn(move || {
+                        let _ = stream.write_all(answer(&request).unwrap_or_default().as_bytes());
+                    });
+                    continue;
+                }
                 if let Some(text) = answer(&request) {
                     let _ = stream.write_all(text.as_bytes());
                     continue;
@@ -161,6 +173,7 @@ mod tests {
             Request::Update("1.2.3".into()),
             Request::Remote("remove My phone".into()),
             Request::Sessions("attach 7 my work".into()),
+            Request::Control(r#"{"do":"type","text":"a\\nb"}"#.into()),
             Request::DropDown,
             Request::Quit,
         ] {

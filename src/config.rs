@@ -33,6 +33,16 @@ pub enum TabPlaces {
     BottomRight,
 }
 
+/// Whether scripts and agents may use the terminals.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Control {
+    /// Once for each pane they run in.
+    Ask,
+    On,
+    Off,
+}
+
 /// What the input box looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -297,6 +307,8 @@ pub struct Config {
     pub suggestions: Suggestions,
     /// Shows what agents change, and lets them show things.
     pub agents: bool,
+    /// Whether they, and scripts, may open terminals and type in them.
+    pub agent_control: Control,
     /// Folders with a tab that is always there.
     pub pins: Vec<Pin>,
     pub cursor: Cursor,
@@ -345,6 +357,7 @@ impl Default for Config {
         Self {
             theme: "ffs-light".into(),
             agents: true,
+            agent_control: Control::Ask,
             input: Input::Bottom,
             input_look: InputLook::Box,
             input_width: 100,

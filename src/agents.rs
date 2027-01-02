@@ -11,8 +11,8 @@ use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use serde_json::{Value, json};
 
 use crate::config::{Config, Pin, Shell};
-use crate::links;
 use crate::resident::{self, Request};
+use crate::{control, links};
 
 /// What keeps code out of the conversation. It is said with the tools too, because not every agent reads instructions.
 macro_rules! no_code {
@@ -30,12 +30,15 @@ const ABOUT: &str = concat!(
 Markdown, PDFs, pictures, text and source files, folders, HTML files and web pages, including ones served on \
 localhost. When the user asks to open, show, view or preview one of these, call show_preview instead of starting a \
 browser or another viewer. Also use it when you have just made a document, a picture or a web page that the user \
-wants to see. The preview follows changes of the file by itself. The user sees it, you do not get its content. ",
+wants to see. The preview follows changes of the file by itself, and you do not get its content. \
+To read, scan, try or test a web page yourself, like when the user says \"scan these docs: https://...\", call \
+browser_open: it opens next to this conversation, and you can click and type in it. To run a server, a watcher or \
+something else in parallel, call terminal_open. ",
     no_code!()
 );
 
 /// The shell this process was started from.
-fn session() -> u64 {
+pub fn session() -> u64 {
     std::env::var("FFS_SESSION").ok().and_then(|id| id.parse().ok()).unwrap_or(0)
 }
 
@@ -62,7 +65,8 @@ fn in_ffs() -> bool {
 }
 
 fn tools() -> Value {
-    json!([
+    let mut all = control::tools();
+    let show = json!([
         {
             "name": "show_preview",
             "description": concat!(
@@ -89,10 +93,19 @@ fn tools() -> Value {
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "title": "Close preview in ffs", "destructiveHint": false }
         }
-    ])
+    ]);
+    all.splice(0..0, show.as_array().into_iter().flatten().cloned());
+    all.into()
 }
 
-fn call(params: &Value, send: &impl Fn(&Request) -> bool) -> Result<String, String> {
+fn call(
+    params: &Value,
+    send: &impl Fn(&Request) -> bool,
+    ask: &impl Fn(Value) -> Result<String, String>,
+) -> Result<String, String> {
+    if let Some(what) = control::of_tool(params["name"].as_str().unwrap_or_default(), &params["arguments"]) {
+        return what.and_then(ask);
+    }
     let request = match params["name"].as_str() {
         Some("show_preview") => {
             let target = params["arguments"]["target"].as_str().ok_or("target is missing")?;
@@ -118,7 +131,12 @@ fn call(params: &Value, send: &impl Fn(&Request) -> bool) -> Result<String, Stri
 }
 
 /// The answer to one message, if it needs one.
-fn answer(message: &Value, here: bool, send: &impl Fn(&Request) -> bool) -> Option<Value> {
+fn answer(
+    message: &Value,
+    here: bool,
+    send: &impl Fn(&Request) -> bool,
+    ask: &impl Fn(Value) -> Result<String, String>,
+) -> Option<Value> {
     let id = message.get("id")?;
     let result = match message["method"].as_str()? {
         "initialize" => {
@@ -136,7 +154,7 @@ fn answer(message: &Value, here: bool, send: &impl Fn(&Request) -> bool) -> Opti
         "ping" => json!({}),
         "tools/list" => json!({ "tools": if here { tools() } else { json!([]) } }),
         "tools/call" => {
-            let done = call(&message["params"], send);
+            let done = call(&message["params"], send, ask);
             let (text, bad) = (done.as_ref().unwrap_or_else(|e| e), done.is_err());
             json!({ "content": [{ "type": "text", "text": text }], "isError": bad })
         }
@@ -153,7 +171,7 @@ pub fn serve() {
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { return };
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-        if let Some(answer) = answer(&message, in_ffs(), &resident::send)
+        if let Some(answer) = answer(&message, in_ffs(), &resident::send, &control::ask)
             && writeln!(out, "{answer}").and_then(|()| out.flush()).is_err()
         {
             return;
@@ -938,7 +956,7 @@ mod tests {
             sent.borrow_mut().push(request.clone());
             true
         };
-        let ask = |here, text: Value| answer(&text, here, &send);
+        let ask = |here, text: Value| answer(&text, here, &send, &|_| Ok("done".into()));
         let hello = ask(true, json!({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
         let hello = hello.unwrap();
         assert_eq!(hello["result"]["protocolVersion"], "2025-03-26");
@@ -946,7 +964,7 @@ mod tests {
         assert_eq!(ask(true, json!({"method": "notifications/initialized"})), None);
 
         let tools = |here| ask(here, json!({"id": "a", "method": "tools/list"})).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools(true).as_array().unwrap().len(), 2);
+        assert_eq!(tools(true).as_array().unwrap().len(), 2 + control::tools().len());
         // Claude Code cuts both off after 2048 characters.
         for said in [&hello["result"]["instructions"], &tools(true)[0]["description"]] {
             let said = said.as_str().unwrap();

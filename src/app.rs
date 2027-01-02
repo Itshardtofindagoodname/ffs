@@ -1,3 +1,5 @@
+mod control;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -55,6 +57,8 @@ use crate::video::{self, Player};
 use crate::warm::{self, Spare};
 use crate::{UserEvent, access, blocks, draw, font, keys, packs, platform, prompt, shell, trace, tray};
 
+pub use control::Reply;
+
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const AZURE: &str = "https://shell.azure.com";
 const LONG: Duration = Duration::from_secs(10);
@@ -85,6 +89,10 @@ pub struct App {
     told: Option<(String, Instant)>,
     /// The hosts whose pages agents may open until ffs ends.
     allowed: HashSet<String>,
+    /// What the user did not allow, and when.
+    denied: HashMap<String, Instant>,
+    /// What waits for the user to allow it.
+    asked: Option<control::Asked>,
     history: Option<History>,
     recorder: Option<Recorder>,
     /// Behind the text.
@@ -1570,6 +1578,8 @@ impl App {
             next_session: 0,
             notice: config_error.or(font_error),
             allowed: HashSet::new(),
+            denied: HashMap::new(),
+            asked: None,
             told: None,
             news: crate::log::crashed().then(|| "ffs broke the last time. ffs log shows where the report is.".into()),
             history: None,
@@ -1949,16 +1959,23 @@ impl App {
         line: Option<String>,
         pin: Option<String>,
     ) {
-        let Some(area) = self.windows.get(&id).map(Win::area) else { return };
-        if let Some(mut pane) = self.start_session(id, dir, area, env, shell) {
-            // A shell without marks does not say when it is ready, but it reads what was typed before.
-            let ready = !pane.session.marked || pane.session.blocks().at_prompt();
-            pane.start = line;
-            if ready {
-                pane.begin();
-            }
-            self.add_tab(id, Tab { pin, ..Tab::new(Some(pane), None) });
+        if let Some(tab) = self.make_tab(id, dir, env, shell, line) {
+            self.add_tab(id, Tab { pin, ..tab });
         }
+    }
+
+    fn make_tab(
+        &mut self,
+        id: WindowId,
+        dir: &Path,
+        env: HashMap<String, String>,
+        shell: Option<Shell>,
+        line: Option<String>,
+    ) -> Option<Tab> {
+        let area = self.windows.get(&id).map(Win::area)?;
+        let mut pane = self.start_session(id, dir, area, env, shell)?;
+        pane.start_with(line);
+        Some(Tab::new(Some(pane), None))
     }
 
     fn add_tab(&mut self, id: WindowId, tab: Tab) {
@@ -1970,23 +1987,43 @@ impl App {
 
     fn split(&mut self, id: WindowId, down: bool) {
         let Some(win) = self.windows.get(&id) else { return };
-        let Some(pane) = win.pane() else { return };
-        let (at, area, shell) = (pane.session.id, panes::cut(pane.area, down, 0.5).1, pane.shell.clone());
-        let grid = win.place(&self.config, area, self.config.boxed()).1;
-        if !roomy(grid) {
-            return self.say(NO_ROOM);
+        let Some(tab) = win.tab().filter(|tab| tab.focus < tab.panes.len()) else { return };
+        let (i, j, dir, before) = (win.active, tab.focus, self.folder(id), self.notice.is_some());
+        match self.split_pane(id, (i, j), down, &dir, None) {
+            Some(_) => {
+                let Some(win) = self.windows.get_mut(&id) else { return };
+                win.select_pane(win.tabs[i].panes.len() - 1);
+            }
+            None if before || self.notice.is_none() => self.say(NO_ROOM),
+            None => {}
         }
-        let dir = self.folder(id);
-        let Some(pane) = self.start_session(id, &dir, area, platform::current_env(), shell) else { return };
-        let Some(win) = self.windows.get_mut(&id) else { return };
-        let Some(tab) = win.tabs.get_mut(win.active) else { return };
-        let new = Tree::Pane(pane.session.id);
-        tab.tree = tab.tree.take().map(|tree| tree.join(new, Some(at), down, false));
+    }
+
+    /// Returns the number of the new pane, or none if there is no room or its shell does not start.
+    fn split_pane(
+        &mut self,
+        id: WindowId,
+        (i, j): (usize, usize),
+        down: bool,
+        dir: &Path,
+        line: Option<String>,
+    ) -> Option<u64> {
+        let win = self.windows.get(&id)?;
+        let pane = win.tabs.get(i)?.panes.get(j)?;
+        let (at, area, shell) = (pane.session.id, panes::cut(pane.area, down, 0.5).1, pane.shell.clone());
+        if !roomy(win.place(&self.config, area, self.config.boxed()).1) {
+            return None;
+        }
+        let mut pane = self.start_session(id, dir, area, platform::current_env(), shell)?;
+        pane.start_with(line);
+        let win = self.windows.get_mut(&id)?;
+        let tab = win.tabs.get_mut(i)?;
+        let number = pane.session.id;
+        tab.tree = tab.tree.take().map(|tree| tree.join(Tree::Pane(number), Some(at), down, false));
         tab.zoomed = false;
         tab.panes.push(pane);
-        let last = tab.panes.len() - 1;
         win.layout(&self.config, &self.fonts);
-        win.select_pane(last);
+        Some(number)
     }
 
     fn close_pane(&mut self, event_loop: &ActiveEventLoop, id: WindowId, i: usize, j: usize) {
@@ -2103,7 +2140,7 @@ impl App {
     fn request(&mut self, event_loop: &ActiveEventLoop, request: Request) {
         match request {
             // `resident` has answered it.
-            Request::Remote(_) | Request::Sessions(_) => {}
+            Request::Remote(_) | Request::Sessions(_) | Request::Control(_) => {}
             Request::Open(dir) => {
                 self.open_window(event_loop, &dir, platform::current_env());
                 self.tell_of_detached();
@@ -2327,6 +2364,12 @@ impl App {
                 self.mouse_button(event_loop, id, MouseButton::Left, false);
             }
             (Some((&"state", _)), _) => {}
+            (Some((&"asks", _)), _) => return Ok(self.asks()),
+            (Some((&"answer", [yes])), Some(id)) => {
+                let what = self.windows[&id].form.as_ref().and_then(Form::asks_for).ok_or("Nothing is asked.")?;
+                let next = if *yes == "yes" { Next::Allow(what.into()) } else { Next::Close };
+                self.form_next(event_loop, id, next);
+            }
             _ => return Err("poke run <command>, type <text>, drag <from> <to>, drop-down or state".into()),
         }
         // The session that was seen first is a, the next one b.
@@ -2989,11 +3032,20 @@ impl App {
         self.ask_git(id, repo, git::Ask::Do(what));
     }
 
-    fn form_next(&mut self, id: WindowId, next: Next) {
+    fn form_next(&mut self, event_loop: &ActiveEventLoop, id: WindowId, next: Next) {
         let Some(win) = self.windows.get_mut(&id) else { return };
         match next {
             Next::Stay => {}
-            Next::Close => win.form = None,
+            Next::Close => {
+                let asked = win.form.take().and_then(|form| form.asks_for().map(str::to_owned));
+                if let Some(what) = asked {
+                    self.answer_asked(event_loop, &what, false);
+                }
+            }
+            Next::Allow(what) => {
+                win.form = None;
+                self.answer_asked(event_loop, &what, true);
+            }
             Next::Paste => {
                 let text = self.clipboard().and_then(|c| c.get_text().ok()).unwrap_or_default();
                 if let Some(form) = self.windows.get_mut(&id).and_then(|w| w.form.as_mut()) {
@@ -3838,7 +3890,7 @@ impl App {
             Action::Form(part) => {
                 win.window.request_redraw();
                 if let Some(next) = win.form.as_mut().map(|form| form.click(part)) {
-                    self.form_next(id, next);
+                    self.form_next(event_loop, id, next);
                 }
             }
             Action::Dismiss => {
@@ -4300,7 +4352,7 @@ impl App {
         if let Some(form) = &mut win.form {
             win.window.request_redraw();
             let next = form.key(&event.logical_key, event.text.as_deref(), mods);
-            return self.form_next(id, next);
+            return self.form_next(event_loop, id, next);
         }
         if win.menu.is_some() {
             return self.menu_key(event_loop, id, &event.logical_key);
@@ -5005,6 +5057,16 @@ impl Pane {
         }
     }
 
+    /// What to type as soon as the shell is ready.
+    fn start_with(&mut self, line: Option<String>) {
+        // A shell without marks does not say when it is ready, but it reads what was typed before.
+        let ready = !self.session.marked || self.session.blocks().at_prompt();
+        self.start = line;
+        if ready {
+            self.begin();
+        }
+    }
+
     /// The folder and the shell, for another one like it.
     fn place(&self) -> Option<Place> {
         let folder = own_folder(self)?;
@@ -5348,6 +5410,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Sessions(words, reply) => {
                 let _ = reply.try_send(self.sessions(event_loop, &words));
             }
+            UserEvent::Control(step, reply) => self.control(event_loop, *step, reply),
             UserEvent::Git(id, repo, news) => self.git_news(id, repo, *news),
             UserEvent::Agents(id, news) => self.agent_news(id, news),
             UserEvent::StartFolder(folder) => self.set("start-folder", &folder.to_string_lossy(), true),

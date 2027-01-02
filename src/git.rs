@@ -181,6 +181,43 @@ pub fn ask(folder: &Path, ask: Ask) -> News {
     }
 }
 
+/// Checks out a branch, new or not, in a folder next to the repository. If that is done already, it is that folder.
+pub fn add_worktree(folder: &Path, branch: &str) -> Result<PathBuf, String> {
+    let git = Git { folder };
+    let branch = branch.split_whitespace().collect::<Vec<_>>().join("-");
+    if branch.starts_with('-') || git.git(&["check-ref-format", "--branch", &branch]).is_err() {
+        return Err(format!("\"{branch}\" cannot be the name of a branch."));
+    }
+    let all = worktrees(&git.git(&["worktree", "list", "--porcelain"])?);
+    let main = all.first().map(|tree| tree.0.clone()).ok_or("This is not a repository.")?;
+    if let Some((path, _)) = all.iter().find(|tree| tree.1.as_ref() == Some(&branch)).filter(|tree| tree.0.is_dir()) {
+        return Ok(path.clone());
+    }
+    let name = main.file_name().ok_or("This repository has no folder of its own.")?.to_string_lossy().into_owned();
+    let place = main.with_file_name(format!("{name}-worktrees")).join(branch.replace(['/', '\\'], "-"));
+    let text = place.to_string_lossy().into_owned();
+    let known = git.names(false)?;
+    let remote = |known: &String| known.split_once('/').is_some_and(|(_, name)| name == branch);
+    // git makes a branch for one that is only on the server by itself.
+    if known.contains(&branch) || known.iter().any(remote) {
+        git.git(&["worktree", "add", &text, &branch])?;
+    } else {
+        git.git(&["worktree", "add", "-b", &branch, &text])?;
+    }
+    Ok(place)
+}
+
+/// The folders of `git worktree list --porcelain`, with their branches. The first one is the repository itself.
+fn worktrees(list: &str) -> Vec<(PathBuf, Option<String>)> {
+    let one = |part: &str| {
+        let path = part.lines().find_map(|line| line.strip_prefix("worktree "))?;
+        let path = if cfg!(windows) { path.replace('/', "\\") } else { path.to_owned() };
+        let branch = part.lines().find_map(|line| line.strip_prefix("branch refs/heads/"));
+        Some((PathBuf::from(path), branch.map(str::to_owned)))
+    };
+    list.replace("\r\n", "\n").split("\n\n").filter_map(one).collect()
+}
+
 /// For the preview, which only shows files.
 fn page(name: &str, text: &str) -> Result<PathBuf, String> {
     let path = Config::data_dir().ok_or("There is no folder for ffs.")?.join(name);

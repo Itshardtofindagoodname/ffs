@@ -342,6 +342,14 @@ impl Preview {
         }
     }
 
+    /// The web page that is shown now, once it is there.
+    pub fn page(&self) -> Option<(&Web, String)> {
+        match &self.body {
+            Body::Web(web) if !self.loading => Some((web, web.url()?)),
+            _ => None,
+        }
+    }
+
     pub fn reload(&mut self) {
         match &self.body {
             Body::Web(web) => web.reload(),
