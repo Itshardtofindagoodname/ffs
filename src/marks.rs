@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mark {
@@ -7,6 +8,10 @@ pub enum Mark {
     Run(Option<String>),
     Done(Option<i32>),
     Folder(PathBuf),
+    /// From here on the marks are those of a shell on a server, with its folder once that is known.
+    Away(Option<String>),
+    /// They are of the shell here again.
+    Back,
     Message(String),
     /// All of what a program sent for a picture, see `pictures`.
     Picture(Vec<u8>),
@@ -73,19 +78,47 @@ fn picture_end(body: &[u8], from: usize) -> Option<(usize, usize)> {
     }
 }
 
+pub type Guest = Arc<Mutex<Option<String>>>;
+
 #[derive(Default)]
 pub struct Scanner {
     /// What the marks of our shell scripts end with. Any text on the screen could contain the others, so with a key
     /// those are not believed.
     key: Option<String>,
+    /// The same for a shell on a server, while there is one. It is only believed until ours speaks again.
+    guest: Guest,
+    away: bool,
     held: Vec<u8>,
     /// A picture that has not ended yet, and whether it is too large to keep.
     picture: Option<(Vec<u8>, bool)>,
 }
 
 impl Scanner {
-    pub fn new(key: Option<String>) -> Self {
-        Self { key, ..Self::default() }
+    pub fn new(key: Option<String>, guest: Guest) -> Self {
+        Self { key, guest, ..Self::default() }
+    }
+
+    /// What a mark says, and whether the shell that says it is another one than before.
+    fn read(&mut self, body: &[u8]) -> [Option<Mark>; 2] {
+        if let Some(mark) = parse(body, self.key.as_deref()) {
+            // Notifications have no key, so they say nothing about where they are from.
+            let ours = !matches!(mark, Mark::Message(_));
+            let back = ours && std::mem::take(&mut self.away);
+            if ours {
+                // Also if nobody ever came in there.
+                *self.guest.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
+            return [back.then_some(Mark::Back), Some(mark)];
+        }
+        let guest = self.guest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let Some(mark) = guest.and_then(|guest| parse(body, Some(&guest))) else { return [None, None] };
+        let new = !std::mem::replace(&mut self.away, true);
+        let mark = match mark {
+            // It is not a folder of this computer.
+            Mark::Folder(path) => Mark::Away(Some(path.to_string_lossy().into_owned())),
+            mark => mark,
+        };
+        [new.then_some(Mark::Away(None)), Some(mark)]
     }
 
     pub fn feed(&mut self, bytes: &[u8], mut out: impl FnMut(Piece)) {
@@ -160,12 +193,12 @@ impl Scanner {
             };
             let after = at + 2 + len + close;
             if close > 0
-                && let Some(mark) = parse(&data[at + 2..at + 2 + len], self.key.as_deref())
+                && let [new, Some(mark)] = self.read(&data[at + 2..at + 2 + len])
             {
                 if at > sent {
                     out(Piece::Text(&data[sent..at]));
                 }
-                out(Piece::Mark(mark));
+                new.into_iter().chain([mark]).for_each(|mark| out(Piece::Mark(mark)));
                 sent = after;
             }
             i = after;
@@ -289,10 +322,34 @@ mod tests {
     }
 
     #[test]
+    fn a_server_speaks_only_until_the_shell_here_does() {
+        let guest = Guest::default();
+        let mut scanner = Scanner::new(Some("us".into()), guest.clone());
+        let mut marks = |text: &str| {
+            let mut marks = Vec::new();
+            scanner.feed(text.as_bytes(), |piece| {
+                if let Piece::Mark(mark) = piece {
+                    marks.push(mark);
+                }
+            });
+            marks
+        };
+        let there = "\x1b]7;file:///srv/a#ffs=them\x07\x1b]133;A;ffs=them\x07";
+        assert_eq!(marks(there), [], "nobody let them in");
+        *guest.lock().unwrap() = Some("them".into());
+        assert_eq!(marks(there), [Mark::Away(None), Mark::Away(Some("/srv/a".into())), Mark::Prompt]);
+        assert_eq!(marks("\x1b]133;D;0;ffs=us\x07"), [Mark::Back, Mark::Done(Some(0))]);
+        assert_eq!(marks(there), [], "it is over");
+        *guest.lock().unwrap() = Some("them".into());
+        assert_eq!(marks("\x1b]133;D;255;ffs=us\x07"), [Mark::Done(Some(255))]);
+        assert!(guest.lock().unwrap().is_none(), "also without an answer from there");
+    }
+
+    #[test]
     fn printed_text_cannot_pass_for_the_shell() {
         let marks = |key: Option<&str>, text: &str| {
             let mut marks = Vec::new();
-            Scanner::new(key.map(str::to_owned)).feed(text.as_bytes(), |piece| {
+            Scanner::new(key.map(str::to_owned), Guest::default()).feed(text.as_bytes(), |piece| {
                 if let Piece::Mark(mark) = piece {
                     marks.push(mark);
                 }

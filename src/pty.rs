@@ -13,7 +13,7 @@ use alacritty_terminal::tty::{ChildEvent, EventedPty, EventedReadWrite, Pty};
 use alacritty_terminal::vte::ansi::Processor;
 use polling::{Event as PollEvent, Events, PollMode, Poller};
 
-use crate::marks::{Mark, Piece, Scanner};
+use crate::marks::{Guest, Mark, Piece, Scanner};
 use crate::pictures::Print;
 use crate::remote::peer::Peer;
 use crate::remote::stream::Tap;
@@ -29,8 +29,8 @@ pub enum Msg {
 }
 
 pub enum Source {
-    /// With the key of its marks.
-    Shell(Pty, Option<String>),
+    /// With the key of its marks, and the one of a shell on a server.
+    Shell(Pty, Option<String>, Guest),
     #[cfg(windows)]
     Guest(Pipes),
     /// A session of another computer.
@@ -69,8 +69,8 @@ pub fn spawn<T: EventListener + Send + 'static>(
     let (tx, rx) = channel();
     let poller = Arc::new(Poller::new()?);
     let handle = Handle { tx, poller: poller.clone() };
-    let (pty, key) = match source {
-        Source::Shell(pty, key) => (pty, key),
+    let (pty, key, guest) = match source {
+        Source::Shell(pty, key, guest) => (pty, key, guest),
         Source::Peer(peer) => {
             peer.serve(rx, term, tap, listener)?;
             return Ok(handle);
@@ -83,7 +83,7 @@ pub fn spawn<T: EventListener + Send + 'static>(
     };
     let mut shell = Loop {
         pty,
-        scanner: Scanner::new(key),
+        scanner: Scanner::new(key, guest),
         term,
         tap,
         listener,
@@ -346,8 +346,15 @@ mod tests {
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
         let pty = tty::new(&options, window, 0).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
-        let handle =
-            spawn(Source::Shell(pty, None), term.clone(), Arc::default(), VoidListener, |_, _| None, || {}).unwrap();
+        let handle = spawn(
+            Source::Shell(pty, None, Guest::default()),
+            term.clone(),
+            Arc::default(),
+            VoidListener,
+            |_, _| None,
+            || {},
+        )
+        .unwrap();
 
         let screen = || term.lock().bounds_to_string(Point::new(Line(0), Column(0)), Point::new(Line(23), Column(79)));
         let start = Instant::now();
@@ -370,7 +377,7 @@ mod tests {
         let shell = tty::Shell::new("powershell".into(), ["-NoProfile", "-Command", keys].map(str::to_owned).to_vec());
         let options = tty::Options { shell: Some(shell), escape_args: true, ..Default::default() };
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, VoidListener)));
-        let source = Source::Shell(tty::new(&options, window, 0).unwrap(), None);
+        let source = Source::Shell(tty::new(&options, window, 0).unwrap(), None, Guest::default());
         let handle = spawn(source, term.clone(), Arc::default(), VoidListener, |_, _| None, || {}).unwrap();
         let screen = || term.lock().bounds_to_string(Point::new(Line(0), Column(0)), Point::new(Line(23), Column(79)));
         let shows = |wanted: &str| {

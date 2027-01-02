@@ -45,6 +45,7 @@ mod search;
 mod session;
 mod settings;
 mod shell;
+mod ssh;
 mod theme;
 mod tray;
 mod ui;
@@ -223,6 +224,7 @@ fn main() -> ExitCode {
                 Err(e) => say(&e, false),
             };
         }
+        ["ssh", ref rest @ ..] => return ssh::run(rest),
         ["drop-down"] => return open(None, Some(resident::Request::DropDown)),
         ["mcp"] => {
             agents::serve();

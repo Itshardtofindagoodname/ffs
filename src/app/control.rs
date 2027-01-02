@@ -48,6 +48,15 @@ fn key_bytes(name: &str, mode: TermMode) -> Option<Vec<u8>> {
     keys::encode(&Key::Named(key), None, ModifiersState::empty(), mode)
 }
 
+/// Whether the user typed `ffs ssh ...`, and nothing else with it.
+fn is_ssh(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    let program = words.next().and_then(|word| word.rsplit(['/', '\\']).next()).unwrap_or_default();
+    matches!(program, "ffs" | "ffs.exe" | "ffs.com")
+        && words.next() == Some("ssh")
+        && !line.contains([';', '|', '&', '\n', '`', '(', '<', '>'])
+}
+
 impl App {
     /// Does one step, and answers now or when the user has decided.
     pub(super) fn control(&mut self, event_loop: &ActiveEventLoop, step: Value, reply: Reply) {
@@ -118,6 +127,9 @@ impl App {
         if step["do"] == "page" {
             return self.page_step(event_loop, step, reply);
         }
+        if step["do"] == "ssh" {
+            return Some(self.key_for_ssh(step));
+        }
         let asker = self.asker(step);
         match self.config.agent_control {
             Control::On => {}
@@ -168,6 +180,24 @@ impl App {
         })
     }
 
+    /// A key for the marks of a shell on a server. Only once for a command that the user typed, which our own marks
+    /// prove, so no other program can get one and pretend to be a prompt.
+    fn key_for_ssh(&self, step: &Value) -> Result<String, String> {
+        let no = || "This is not for other programs.".to_owned();
+        let (id, i, j) = self.find(step["session"].as_u64().unwrap_or(0)).ok_or_else(no)?;
+        let session = &self.windows[&id].tabs[i].panes[j].session;
+        if session.peer || !session.marked || !session.blocks().current().is_some_and(|(line, _)| is_ssh(line)) {
+            return Err(no());
+        }
+        let mut guest = session.guest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guest.is_some() {
+            return Err(no());
+        }
+        let key = remote::random(18);
+        *guest = Some(key.clone());
+        Ok(key)
+    }
+
     /// The pane that a step is about. Those of other computers are not for scripts of this one.
     fn pane_of(&self, step: &Value) -> Result<(WindowId, usize, usize), String> {
         let number = step["pane"].as_u64().ok_or("Say the number of the pane.")?;
@@ -181,10 +211,10 @@ impl App {
         for (id, win) in &self.windows {
             for (i, tab) in win.tabs.iter().enumerate() {
                 for (j, pane) in tab.panes.iter().enumerate().filter(|(_, pane)| !pane.session.peer) {
-                    let (info, folder) = (info(pane), pane.session.place().1);
+                    let (info, (shell, folder)) = (info(pane), pane.session.place());
                     let what = info.running.map_or("waits for a command".into(), |what| format!("runs {what}"));
                     let own = if asker == Some((*id, i, j)) { ", this is where you are" } else { "" };
-                    let text = format!("{}: {} in {folder}, tab {}, {what}{own}", info.id, info.shell, i + 1);
+                    let text = format!("{}: {shell} in {folder}, tab {}, {what}{own}", info.id, i + 1);
                     all.push((info.id, text));
                 }
             }
@@ -332,6 +362,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_typed_ssh_gets_a_key() {
+        assert!(is_ssh("ffs ssh -p 22 me@host") && is_ssh("/opt/ffs/ffs ssh host"));
+        for line in ["ssh host", "ffs ssh host; ./other", "evil ffs ssh host", "ffs sshx", "ffs ssh a | cat"] {
+            assert!(!is_ssh(line), "{line}");
+        }
+    }
 
     #[test]
     fn keys_go_by_their_names() {

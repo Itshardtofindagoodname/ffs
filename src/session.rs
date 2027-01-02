@@ -16,7 +16,7 @@ use crate::UserEvent;
 use crate::blocks::Blocks;
 use crate::config::{Config, TabLabel};
 use crate::font::Cell;
-use crate::marks::Mark;
+use crate::marks::{Guest, Mark};
 use crate::pictures::{self, Pictures};
 use crate::prompt;
 use crate::pty::{self, Msg};
@@ -25,9 +25,20 @@ use crate::shell::{self, Launch};
 
 #[derive(Debug)]
 pub enum ShellEvent {
-    Prompt { folder: PathBuf, branch: Option<String> },
+    Prompt {
+        folder: PathBuf,
+        branch: Option<String>,
+    },
+    /// The prompt of a shell on a server, in this folder there.
+    Away(String),
     Started,
-    Done { command: String, took: Duration, failed: bool },
+    /// `away` if it ran on a server.
+    Done {
+        command: String,
+        took: Duration,
+        failed: bool,
+        away: bool,
+    },
     Message(String),
 }
 
@@ -90,6 +101,10 @@ pub struct Session {
     pub took: Option<Duration>,
     /// It runs on another computer, which has the size and answers what programs ask.
     pub peer: bool,
+    /// The folder on the server where `ffs ssh` is, while it is there.
+    pub away: Option<String>,
+    /// The key for the marks from there.
+    pub guest: Guest,
     /// Windows started the program and put it here.
     pub adopted: bool,
 }
@@ -143,7 +158,10 @@ impl Session {
         let listener = Listener { id, proxy: proxy.clone() };
         let term = Arc::new(FairMutex::new(Term::new(term_config(config), &size, listener)));
         let pty = tty::new(&options, size.window_size(cell), id).map_err(|e| format!("Could not start {name}: {e}"))?;
-        let session = Self::attach(id, name, has_marks, term, proxy, pty::Source::Shell(pty, key))?;
+        let guest = Guest::default();
+        let source = pty::Source::Shell(pty, key, guest.clone());
+        let mut session = Self::attach(id, name, has_marks, term, proxy, source)?;
+        session.guest = guest;
         session.pictures().unit = pictures::unit(cell);
         Ok(session)
     }
@@ -207,7 +225,8 @@ impl Session {
         let (shown, answers) = (pictures.clone(), listener.clone());
         let send = move |event| drop(proxy.send_event(UserEvent::Shell(id, event)));
         let send_prompt = send.clone();
-        let mut folder: Option<PathBuf> = None;
+        let (mut folder, mut away): (Option<PathBuf>, Option<String>) = (None, None);
+        let mut left = false;
         let at_prompt = Arc::new(Mutex::new(None));
         let prompted = at_prompt.clone();
         let on_mark = move |mark: Mark, term: &mut Term<Listener>| {
@@ -224,13 +243,22 @@ impl Session {
                 }
                 _ => {}
             }
-            if let Some(block) = lock(&marked).apply(&mark, term) {
+            // The command that led to a server has done its work, what follows are blocks of their own.
+            let arrived = (mark == Mark::Away(None)).then_some(Mark::Done(Some(0)));
+            if let Some(block) = lock(&marked).apply(arrived.as_ref().unwrap_or(&mark), term) {
                 let (command, took) = (block.command.clone(), block.took.unwrap_or_default());
-                send(ShellEvent::Done { command, took, failed: block.failed() });
+                send(ShellEvent::Done { command, took, failed: block.failed(), away: away.is_some() || left });
             }
             match mark {
                 Mark::Folder(path) => folder = Some(path),
-                Mark::Prompt => *lock(&at_prompt) = folder.clone(),
+                Mark::Away(there) => away = there.or(away.take()).or(Some(String::new())),
+                // The last command there was the one that left.
+                Mark::Back => left = away.take().is_some(),
+                Mark::Prompt if away.is_some() => send(ShellEvent::Away(away.clone().unwrap_or_default())),
+                Mark::Prompt => {
+                    left = false;
+                    *lock(&at_prompt) = folder.clone();
+                }
                 Mark::Message(text) => send(ShellEvent::Message(text)),
                 Mark::Run(_) => send(ShellEvent::Started),
                 _ => {}
@@ -267,6 +295,8 @@ impl Session {
             branch: None,
             took: None,
             peer: false,
+            away: None,
+            guest: Guest::default(),
             adopted: false,
         })
     }
@@ -340,8 +370,16 @@ impl Session {
         new.take(2).collect::<Vec<_>>().join(" · ")
     }
 
+    /// Whether its files are on another computer, so that those with the same names here are others.
+    pub fn elsewhere(&self) -> bool {
+        self.peer || self.away.is_some()
+    }
+
     /// The name of the shell and the folder it is in.
     pub fn place(&self) -> (String, String) {
+        if let Some(away) = &self.away {
+            return ("ssh".into(), away.clone());
+        }
         let Some(folder) = &self.folder else { return (self.label(), String::new()) };
         let path = match dirs::home_dir().and_then(|home| Some(folder.strip_prefix(home).ok()?.to_owned())) {
             Some(rest) if rest.as_os_str().is_empty() => "~".into(),

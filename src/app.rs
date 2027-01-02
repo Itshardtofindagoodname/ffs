@@ -386,13 +386,19 @@ fn find_prompt(
     blocks: &blocks::Blocks,
     columns: usize,
 ) {
-    let of = (config.prompt.clone(), blocks.id(), session.folder.clone(), session.branch.clone(), columns);
+    let of = (
+        config.prompt.clone(),
+        blocks.id(),
+        session.folder.clone().or(session.away.as_ref().map(PathBuf::from)),
+        session.branch.clone(),
+        columns,
+    );
     if made.as_ref().is_some_and(|p| p.0 == of) {
         return;
     }
     let last = blocks.target().and_then(|id| blocks.get(id));
     let here = prompt::Here {
-        folder: session.folder.clone().unwrap_or_default(),
+        folder: session.folder.clone().or(session.away.as_ref().map(PathBuf::from)).unwrap_or_default(),
         branch: session.branch.clone(),
         shell: session.shell.clone(),
         code: last.and_then(|b| b.exit).unwrap_or(0),
@@ -831,7 +837,7 @@ impl Win {
         }
         let at = Point::new(row.line, Column(column));
         let link = links::at(&pane.session.term.lock(), at, pane.session.folder.as_deref());
-        link.filter(|link| !(pane.session.peer && matches!(link.target, Target::File(..))))
+        link.filter(|link| !(pane.session.elsewhere() && matches!(link.target, Target::File(..))))
     }
 
     fn update_icon(&mut self) {
@@ -3514,7 +3520,7 @@ impl App {
                 let lines: Vec<i32> = pane.rows.iter().map(|r| r.line.0).collect();
                 let mut links = links::all(&pane.session.term.lock(), &lines, pane.session.folder.as_deref());
                 // Files with these names here are other files.
-                links.retain(|link| !(pane.session.peer && matches!(link, Target::File(..))));
+                links.retain(|link| !(pane.session.elsewhere() && matches!(link, Target::File(..))));
                 if links.is_empty() {
                     return self.say("There is no link and no file on the screen.");
                 }
@@ -4989,12 +4995,13 @@ impl App {
             let pane = &mut self.detached[k].panes[j];
             match event {
                 ShellEvent::Prompt { folder, branch } => {
-                    (pane.session.folder, pane.session.branch) = (Some(folder), branch);
+                    pane.at(Some(folder), branch, None);
                     pane.begin();
                 }
-                ShellEvent::Done { command, took, failed } => {
+                ShellEvent::Away(there) => pane.at(None, None, Some(there)),
+                ShellEvent::Done { command, took, failed, away } => {
                     pane.session.took = Some(took);
-                    if let Some(history) = self.history.as_mut().filter(|_| pane.session.marked) {
+                    if let Some(history) = self.history.as_mut().filter(|_| pane.session.marked && !away) {
                         history.add(pane.session.folder.as_deref(), &command);
                     }
                     if took >= LONG {
@@ -5018,8 +5025,12 @@ impl App {
         let Some(win) = self.windows.get_mut(&id) else { return };
         let pane = &mut win.tabs[i].panes[j];
         match event {
+            ShellEvent::Away(there) => {
+                pane.at(None, None, Some(there));
+                win.seen();
+            }
             ShellEvent::Prompt { folder, branch } => {
-                (pane.session.folder, pane.session.branch) = (Some(folder), branch);
+                pane.at(Some(folder), branch, None);
                 pane.begin();
                 win.seen();
                 trace("prompt");
@@ -5029,10 +5040,10 @@ impl App {
                 let (grid, cell) = (win.place(&self.config, win.area(), self.config.boxed()).1, win.cell);
                 self.warm_up(grid, cell);
             }
-            ShellEvent::Done { command, took, failed } => {
+            ShellEvent::Done { command, took, failed, away } => {
                 pane.session.took = Some(took);
                 // Other shells cannot prove that a command was really theirs.
-                if let Some(history) = self.history.as_mut().filter(|_| pane.session.marked) {
+                if let Some(history) = self.history.as_mut().filter(|_| pane.session.marked && !away) {
                     history.add(pane.session.folder.as_deref(), &command);
                 }
                 win.window.request_redraw();
@@ -5118,6 +5129,11 @@ impl Pane {
         }
     }
 
+    /// Where its prompt is: in a folder here, or on a server.
+    fn at(&mut self, folder: Option<PathBuf>, branch: Option<String>, away: Option<String>) {
+        (self.session.folder, self.session.branch, self.session.away) = (folder, branch, away);
+    }
+
     /// What to type as soon as the shell is ready.
     fn start_with(&mut self, line: Option<String>) {
         // A shell without marks does not say when it is ready, but it reads what was typed before.
@@ -5147,7 +5163,7 @@ impl Pane {
 
 /// Where the shell of a pane is. The folders of another computer are not here.
 fn own_folder(pane: &Pane) -> Option<PathBuf> {
-    pane.session.folder.clone().filter(|_| !pane.session.peer)
+    pane.session.folder.clone().filter(|_| !pane.session.elsewhere())
 }
 
 /// The tabs that "Close the other tabs" closes. Those with a pin stay.

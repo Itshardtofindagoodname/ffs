@@ -68,7 +68,12 @@ if (-not (Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Ctrl+v')) { Se
 
 # PowerShell does not wait for GUI programs unless their output is piped.
 if ($env:FFS_EXE) {
-    function global:ffs { & $env:FFS_EXE @args 2>&1 | Out-Host }
+    function global:ffs {
+        # ssh has to see that this is a terminal. PowerShell waits for ffs.com by itself.
+        $cli = [IO.Path]::ChangeExtension($env:FFS_EXE, 'com')
+        if ($args[0] -eq 'ssh') { & $(if (Test-Path -LiteralPath $cli) { $cli } else { $env:FFS_EXE }) @args }
+        else { & $env:FFS_EXE @args 2>&1 | Out-Host }
+    }
 }
 
 # aniterm draws its own effects, ffs already does that.
