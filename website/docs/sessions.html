@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sessions, ffs tty docs</title>
-<meta name="description" content="Detach a tab, close the window, and bring it back later.">
+<meta name="description" content="Detach a tab and bring it back later, and what opens again after a restart.">
 <meta name="theme-color" content="#f2f2f2">
 <meta property="og:title" content="Sessions, ffs tty docs">
-<meta property="og:description" content="Detach a tab, close the window, and bring it back later.">
+<meta property="og:description" content="Detach a tab and bring it back later, and what opens again after a restart.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -31,7 +31,7 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html" aria-current="page">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html" aria-current="page">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="browser.html">Browser pane</a><a href="control.html">Scripts and terminals</a><a href="local-models.html">Local models</a><a href="ssh.html">Servers</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>Sessions</h1></div></header>
 <figure class="cel"><img class="shot" src="../images/sessions.webp" alt="Choosing a detached session with two panes to attach it again" loading="lazy"></figure>
@@ -80,12 +80,18 @@ a notification.</p>
 <td><code>x</code></td>
 <td>close</td>
 <td><code>[</code>, <code>]</code></td>
-<td>search, paste</td>
+<td>select with the keys, paste</td>
 </tr>
 </tbody></table></div>
 <p><kbd>Ctrl+B</kbd> twice sends it to the program.</p>
 <p class="how"><strong>How it works.</strong> All windows of ffs tty belong to one process in the background, which holds the shells. A detached tab is
 one that no window shows. So sessions end with <code>ffs quit</code>, or when the computer restarts.</p>
+<h2 id="your-tabs-after-a-restart"><a href="#your-tabs-after-a-restart">Your tabs after a restart</a></h2>
+<p>When ffs tty or the computer starts again, your windows open with the same tabs, splits, folders and previews. Claude Code, Codex,
+opencode and the other agents whose <a href="../docs/agents.html">old sessions</a> ffs tty can list go on with the session they were in.</p>
+<p>Other programs are not started again, because ffs tty cannot know whether that is safe: a tab where a deployment ran opens with a
+shell in its folder. The old output is gone, detached sessions too, and agents with a <a href="../docs/local-models.html">local model</a> start as a
+shell. <code>ffs restore tabs</code> leaves the agents out, and <code>ffs restore off</code> starts with an empty window.</p>
 
 <nav class="near" aria-label="Previous and next page"><a href="suggestions.html"><span>Before</span>Suggestions and search</a><a href="readers.html"><span>Next</span>Screen readers, right to left</a></nav>
 </article>

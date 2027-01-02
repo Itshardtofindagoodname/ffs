@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Opens a real window, waits for a frame and a shell prompt, opens, drags, splits and detaches tabs, changes a setting
-# and quits.
+# Opens a real window, waits for a frame and a shell prompt, opens, drags, splits and detaches tabs, changes a setting,
+# lets a script type in a terminal, quits, and looks whether the tabs come back.
 set -uo pipefail
 exe=$1
 dir=$(mktemp -d)
 export FFS_TRACE=1 FFS_INSTANCE=smoke FFS_CONFIG=$dir/ffs.toml
-printf 'background = false\nnotifications = false\n' > "$FFS_CONFIG"
+printf 'background = false\nnotifications = false\nagent_control = "on"\n' > "$FFS_CONFIG"
 "$exe" "$dir" 2> "$dir/log" &
 pid=$!
 
@@ -61,6 +61,27 @@ expect '[c+a b] at 1 detached []' run close
 grep -q 'theme = "nord"' "$FFS_CONFIG" || exit 1
 "$exe" pin-to-top on || exit 1
 grep -q 'pin_to_top = true' "$FFS_CONFIG" || exit 1
+
+# A script opens a terminal, and reads what ran in it.
+"$exe" new -- echo smoke-was-here > "$dir/new" 2>&1 || { cat "$dir/new"; exit 1; }
+for _ in $(seq 40); do
+    "$exe" panes > "$dir/panes" 2>&1 || { cat "$dir/panes"; exit 1; }
+    pane=$(grep -oE '[0-9]+' "$dir/new" | head -1)
+    "$exe" read "$pane" > "$dir/read" 2>&1 && grep -q '^smoke-was-here' "$dir/read" && break
+    sleep 0.5
+done
+grep -q '^smoke-was-here' "$dir/read" || { cat "$dir/new" "$dir/panes" "$dir/read"; fail 'the script does not get what its command printed'; }
+echo "ok: a script opens a terminal and reads it"
+"$exe" close "$pane" || fail 'the script cannot close its terminal'
+expect '[c+a b] at 1 detached []' state
+
+"$exe" quit
+wait $pid || { echo "exit code $?"; cat "$dir/log"; exit 1; }
+
+# The same tabs and splits come back. They are new shells, so they have new names.
+(cd "$dir" && exec "$exe") 2>> "$dir/log" &
+pid=$!
+expect '[a+b c] at 1 detached []' state
 "$exe" quit
 wait $pid || { echo "exit code $?"; cat "$dir/log"; exit 1; }
 if grep -E 'panicked|GPU lost' "$dir/log"; then exit 1; fi

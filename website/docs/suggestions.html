@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Suggestions and search, ffs tty docs</title>
-<meta name="description" content="Bring back what you ran, and find what it printed.">
+<meta name="description" content="Bring back what you ran, save commands with blanks, and find what was printed.">
 <meta name="theme-color" content="#f2f2f2">
 <meta property="og:title" content="Suggestions and search, ffs tty docs">
-<meta property="og:description" content="Bring back what you ran, and find what it printed.">
+<meta property="og:description" content="Bring back what you ran, save commands with blanks, and find what was printed.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://raw.githubusercontent.com/Itshardtofindagoodname/ffs/main/website/images/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -31,7 +31,7 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html" aria-current="page">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html" aria-current="page">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="browser.html">Browser pane</a><a href="control.html">Scripts and terminals</a><a href="local-models.html">Local models</a><a href="ssh.html">Servers</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>Suggestions and search</h1></div></header>
 <figure class="cel"><img class="shot" src="../images/dropdown.webp" alt="The dropdown of recent commands: git commands from the history of this folder" loading="lazy"></figure>
@@ -44,6 +44,14 @@ does not hold up your typing: its files are added to the list when they are ther
 histories of PowerShell, bash, zsh and fish, which ffs tty reads but never writes. Commands that start with a space or
 contain words like <code>password</code>, <code>token</code> or <code>secret</code> are not kept. bash hides the leading space from ffs tty. ffs tty stays
 out of the way when the shell suggests commands on its own.</p>
+<h2 id="saved-commands"><a href="#saved-commands">Saved commands</a></h2>
+<p>Commands you need again, but not often enough to remember, can be kept with blanks to fill in. <kbd>Ctrl+F9</kbd> saves one and starts
+with the last command you ran. They are in the command palette, <kbd>Ctrl+Shift+K</kbd>. Choose one, fill in the blanks, and it is
+typed for you. It does not run until you press Enter.</p>
+<div class="code"><pre tabindex="0"><code>[[commands]]
+name = &quot;Follow the log of a service&quot;
+command = &quot;journalctl -u {{service}} -n {{lines=100}} -f&quot;</code></pre><button type="button" class="copy">Copy</button></div>
+<p><code>{{lines=100}}</code> is a blank that says 100 until you write something else.</p>
 <h2 id="search"><a href="#search">Search</a></h2>
 <figure class="cel"><img class="shot" src="../images/search.webp" alt="A search for &quot;iss&quot; in the output of a server, three matches" loading="lazy"></figure>
 <p><kbd>Ctrl+Shift+F</kbd> searches everything that can be scrolled back to. Enter goes to older matches, <kbd>Shift+Enter</kbd> to newer ones.</p>
@@ -70,7 +78,7 @@ out of the way when the shell suggests commands on its own.</p>
 
 <nav class="near" aria-label="Previous and next page"><a href="blocks.html"><span>Before</span>Command blocks</a><a href="sessions.html"><span>Next</span>Sessions</a></nav>
 </article>
-<aside class="toc"></aside>
+<aside class="toc" aria-label="On this page"><h2>On this page</h2><a class="d2" href="#saved-commands">Saved commands</a><a class="d2" href="#search">Search</a></aside>
 </div>
 </main>
 <footer class="foot">

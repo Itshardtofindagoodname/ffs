@@ -207,7 +207,7 @@ mod tests {
             ("g$hhvb", "one t"),
             ("gl\x16jl", "ne\nhr"),
             ("gvlv", "one two"),
-            ("Gkkk", "three"),
+            ("Gkkkk", "three"),
         ] {
             let mut term = printed("one two\r\nthree\r\nfour five\r\nsix\r\nseven\r\nend");
             let mut select = Select { session: 0, at: (0, 0), from: None, search: None };

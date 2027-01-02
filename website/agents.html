@@ -43,7 +43,7 @@
   <span class="print"><img src="images/ink/agent-pdf.webp" width="1438" height="898" loading="lazy" alt="Claude Code was asked to open report.pdf, and it is next to the conversation"></span>
   <div class="say">
     <h2>“Open the report” opens the report</h2>
-    <dl class="facts"><div><dt>PDF, Markdown, pictures</dt><dd>and localhost:3000</dd></div><div><dt>Live</dt><dd>a page updates while the agent writes it</dd></div><div><dt>Private</dt><dd>the agent never gets your screen back</dd></div></dl>
+    <dl class="facts"><div><dt>PDF, Markdown, pictures</dt><dd>and localhost:3000</dd></div><div><dt>Live</dt><dd>a page updates while the agent writes it</dd></div><div><dt>Private</dt><dd>to read a page or a terminal, it has to ask you</dd></div></dl>
   </div>
 </section>
 <section class="sheet">
@@ -68,6 +68,32 @@
     <figure><pre>● Edit src/orbit.py <i>+6 −0</i>
 ● Edit orbit/README.md <i>+9 −0</i></pre><figcaption>In ffs tty, at no extra tokens. <kbd>Ctrl+O</kbd> still shows it all.</figcaption></figure>
   </div>
+</section>
+<section class="sheet" id="use">
+  <div class="top-line"><h2>It can use the web and your terminals</h2><a href="docs/browser.html">The browser pane</a></div>
+  <div class="before">
+    <figure><pre>● Open localhost:3000
+● Type "gadget" in Search
+● Click "Show"
+● Read the page</pre><figcaption>Pages next to the conversation, one question for each site</figcaption></figure>
+    <figure><pre>● Open a terminal to the right
+  npm run dev
+● Read it
+  error: port 3000 is in use</pre><figcaption>Terminals you see, one question for each agent. <a href="docs/control.html">Scripts can do it too</a></figcaption></figure>
+  </div>
+</section>
+<section class="sheet">
+  <div class="top-line"><h2>Agents that stay out of each other’s way</h2><a href="docs/agents.html#a-worktree-for-each-agent">Worktrees</a></div>
+  <dl class="facts"><div><dt>A worktree for each</dt><dd>a branch and a folder of its own, from the menu</dd></div><div><dt>#42 checks failed · :3000</dt><dd>the sidebar says the pull request, open ports and the last words of each agent</dd></div><div><dt>After a restart</dt><dd>tabs and splits are back, and the agents go on with their sessions</dd></div></dl>
+</section>
+<section class="sheet">
+  <div class="top-line"><h2>With a model on your own computer</h2><a href="docs/local-models.html">Local models</a></div>
+  <div class="lines">
+    <div class="line-cmd"><span>Claude Code</span><code>ffs local claude</code><button type="button" class="copy">Copy</button></div>
+    <div class="line-cmd"><span>opencode</span><code>ffs local opencode</code><button type="button" class="copy">Copy</button></div>
+    <div class="line-cmd"><span>A command</span><code>ffs local ask find files over 1 GB here</code><button type="button" class="copy">Copy</button></div>
+  </div>
+  <div class="systems"><a href="docs/local-models.html">Ollama</a><a href="docs/local-models.html">LM Studio</a><a href="docs/local-models.html">llama.cpp</a><a href="docs/local-models.html">Codex, Aider and Goose too</a></div>
 </section>
 <section class="sheet">
   <div class="top-line"><h2>13 agents, one command</h2><code>ffs agents on</code></div>

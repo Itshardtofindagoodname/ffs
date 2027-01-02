@@ -31,7 +31,7 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html" aria-current="page">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html" aria-current="page">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="browser.html">Browser pane</a><a href="control.html">Scripts and terminals</a><a href="local-models.html">Local models</a><a href="ssh.html">Servers</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>Commands</h1></div></header>
 <p>These work in any shell, also while ffs tty is closed, and open windows follow at once.</p>
@@ -78,9 +78,53 @@
 <td><code>ffs end &lt;name&gt;</code></td>
 <td>stop one</td>
 </tr>
+<tr id="ffs-panes">
+<td><code>ffs panes</code></td>
+<td>the terminals that are open, with their numbers, see <a href="../docs/control.html">Terminals for scripts</a></td>
+</tr>
+<tr id="ffs-new-right-or-down-folder----command">
+<td><code>ffs new [right or down] [folder] [-- command]</code></td>
+<td>a tab or a split, and what to run in it. <code>--worktree &lt;branch&gt;</code> checks out a branch for it</td>
+</tr>
+<tr id="ffs-type-pane-text-ffs-press-pane-key">
+<td><code>ffs type &lt;pane&gt; &lt;text&gt;</code>, <code>ffs press &lt;pane&gt; &lt;key&gt;</code></td>
+<td>type in one. <code>--no-enter</code> leaves the text there</td>
+</tr>
+<tr id="ffs-read-pane-lines-ffs-wait-pane">
+<td><code>ffs read &lt;pane&gt; [lines]</code>, <code>ffs wait &lt;pane&gt;</code></td>
+<td>what it shows, or wait until its command has ended</td>
+</tr>
+<tr id="ffs-close-pane">
+<td><code>ffs close &lt;pane&gt;</code></td>
+<td>close one</td>
+</tr>
+<tr id="ffs-browser-open-address">
+<td><code>ffs browser open &lt;address&gt;</code></td>
+<td>a web page next to the shell that scripts and agents can use, then <code>read</code>, <code>click</code>, <code>type</code>, <code>press</code>, <code>scroll</code>, <code>wait</code>, <code>back</code> and <code>close</code>, see <a href="../docs/browser.html">A browser pane</a></td>
+</tr>
+<tr id="ffs-ssh-server">
+<td><code>ffs ssh &lt;server&gt;</code></td>
+<td>ssh with command blocks, see <a href="../docs/ssh.html">Servers</a></td>
+</tr>
+<tr id="ffs-local">
+<td><code>ffs local</code></td>
+<td>the models on this computer, see <a href="../docs/local-models.html">Local models</a></td>
+</tr>
+<tr id="ffs-local-claude">
+<td><code>ffs local claude</code></td>
+<td>an agent with one of them, also codex, opencode, aider and goose</td>
+</tr>
+<tr id="ffs-local-ask-words">
+<td><code>ffs local ask &lt;words&gt;</code></td>
+<td>ask one for a command</td>
+</tr>
 <tr id="ffs-agents-on-ffs-agents-off">
 <td><code>ffs agents on</code>, <code>ffs agents off</code></td>
-<td>tell Claude Code, Codex, Gemini CLI and opencode about <code>ffs show</code>, or take it back</td>
+<td>tell Claude Code, Codex, Gemini CLI, opencode and others what ffs tty can do, or take it back</td>
+</tr>
+<tr id="ffs-agent-control-ask">
+<td><code>ffs agent-control ask</code></td>
+<td>whether scripts and agents may use your terminals: <code>ask</code>, <code>on</code> or <code>off</code></td>
 </tr>
 <tr id="ffs-mcp">
 <td><code>ffs mcp</code></td>
@@ -118,6 +162,10 @@
 <td><code>ffs zen on</code>, <code>ffs zen off</code></td>
 <td>only the terminal, see <a href="../docs/zen.html">Zen mode</a></td>
 </tr>
+<tr id="ffs-pin-to-top-on-ffs-pin-to-top-off">
+<td><code>ffs pin-to-top on</code>, <code>ffs pin-to-top off</code></td>
+<td>ffs tty stays in front of the windows of other programs. On Linux not with Wayland, which leaves that to the desktop</td>
+</tr>
 <tr id="ffs-notch-bottom-middle-ffs-notch-off">
 <td><code>ffs notch bottom-middle</code>, <code>ffs notch off</code></td>
 <td>where the pinned folders are in zen mode</td>
@@ -125,6 +173,14 @@
 <tr id="ffs-notch-size-80">
 <td><code>ffs notch-size 80</code></td>
 <td>how large the notch and its icons are, in percent from 60 to 200</td>
+</tr>
+<tr id="ffs-restore-all">
+<td><code>ffs restore all</code></td>
+<td>what opens again after a restart: <code>all</code>, only the <code>tabs</code>, or <code>off</code></td>
+</tr>
+<tr id="ffs-sidebar-info-off">
+<td><code>ffs sidebar-info off</code></td>
+<td>no pull requests, ports and last words in the sidebar</td>
 </tr>
 <tr id="ffs-window-here-ffs-window-auto">
 <td><code>ffs window here</code>, <code>ffs window auto</code></td>

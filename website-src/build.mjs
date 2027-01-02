@@ -20,10 +20,10 @@ const DOCS = [
   ]],
   ['Use it', [
     ['commands', 'Commands', 'Every ffs command, for any shell.', ['Commands']],
-    ['keys', 'Keys', 'The default shortcuts, how to change them, and which keys programs get.', ['Keys', 'Keys for programs', 'Pasting']],
+    ['keys', 'Keys', 'The default shortcuts, how to change them, and which keys programs get.', ['Keys', 'Select with the keyboard', 'Keys for programs', 'Pasting']],
     ['blocks', 'Command blocks', 'Run times, exit codes, folding, and the input box.', ['Command blocks']],
-    ['suggestions', 'Suggestions and search', 'Bring back what you ran, and find what it printed.', ['Suggestions and the dropdown of recent commands', 'Search']],
-    ['sessions', 'Sessions', 'Detach a tab, close the window, and bring it back later.', ['Sessions that go on without a window']],
+    ['suggestions', 'Suggestions and search', 'Bring back what you ran, save commands with blanks, and find what was printed.', ['Suggestions and the dropdown of recent commands', 'Search']],
+    ['sessions', 'Sessions', 'Detach a tab and bring it back later, and what opens again after a restart.', ['Sessions that go on without a window']],
     ['readers', 'Screen readers, right to left', 'What screen readers get, and how Hebrew and Arabic are shown.', ['Screen readers and right-to-left text']],
     ['pictures', 'Pictures from programs', 'Sixel, the kitty protocol and iTerm2 pictures in the output.', ['Pictures from programs']],
     ['panes', 'Panes, tabs and pins', 'Split, drag, group, and keep folders above the tabs.', ['Panes and tabs']],
@@ -33,6 +33,10 @@ const DOCS = [
   ]],
   ['Agents and devices', [
     ['agents', 'AI agents', 'Diffs next to the agent, documents it can open for you, and how to connect one.', ['AI agents']],
+    ['browser', 'Browser pane', 'A web page next to the conversation that agents read, click and type in.', ['A browser pane for agents']],
+    ['control', 'Scripts and terminals', 'Open terminals, type in them and read them, from a script or an agent.', ['Terminals for scripts and agents']],
+    ['local-models', 'Local models', 'Agents and a helper with Ollama, LM Studio or llama.cpp.', ['Local models']],
+    ['ssh', 'Servers', 'Command blocks over ssh, with nothing to install on the server.', ['Servers with ffs ssh']],
     ['remote', 'ffs remote', 'Your sessions on a phone or another computer, without a server.', ['ffs remote, your sessions on a phone or another computer']],
   ]],
   ['Make it yours', [

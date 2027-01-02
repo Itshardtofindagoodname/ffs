@@ -46,6 +46,13 @@ What it does differently:
 - **Agents can show you things.** `ffs agents on` tells Claude Code, Codex, Gemini CLI and opencode that this
   terminal can show files and web pages. Ask "open the report" and the PDF opens next to the conversation, not in
   another window.
+- **Agents can use the web in front of you.** Say "scan these docs" with an address, and the page opens next to the
+  conversation. Claude Code, Codex, opencode and every other agent that speaks MCP reads it, clicks and types there, after
+  you said yes to the site. See [A browser pane for agents](#a-browser-pane-for-agents).
+- **Agents and scripts can use terminals too.** They open a split, run a command there and read what came out, once you
+  have agreed. See [Terminals for scripts and agents](#terminals-for-scripts-and-agents).
+- **It works with models on your computer.** `ffs local claude` starts Claude Code with a model of Ollama, LM Studio or
+  llama.cpp, and nothing leaves the computer. See [Local models](#local-models).
 - **Commands are blocks.** Every command has its run time and exit code, can be folded, copied or typed again. You type
   in a box at the bottom, with suggestions from what you ran before.
 - **Git without typing it.** The branch is at the top right of the shell. Click it to commit, push, pull, change or
@@ -59,6 +66,10 @@ What it does differently:
   windows or notifications.
 - **Sessions go on without a window.** `ffs detach` puts a tab away while its programs keep running, `ffs attach`
   brings it back, as in tmux. See [Sessions](#sessions-that-go-on-without-a-window).
+- **Your tabs come back.** After a restart of ffs or the computer, tabs and splits are where they were, and your agents go
+  on with their sessions. See [After a restart](#your-tabs-after-a-restart).
+- **The same on a server.** `ffs ssh` is your ssh with command blocks, and nothing is installed there. See
+  [Servers](#servers-with-ffs-ssh).
 - **Pictures and ligatures.** Programs can draw pictures with sixel, kitty or iTerm2, also on Windows, and `->` or `!=`
   become one sign in fonts that have it.
 - **For every keyboard, language and reader.** Programs get every key with the kitty keyboard protocol, Hebrew and Arabic
@@ -72,7 +83,7 @@ What it does differently:
   the text. A small notch keeps your pinned folders at hand. See [Zen mode](#zen-mode).
 - **Prompts are built in.** 14 themes of Oh My Posh work without installing anything, and you can add more of them. See
   [Prompts](#prompts).
-- **It starts fast.** On the computer it was built on, a cold start shows a window in about 275 ms and a new window
+- **It starts fast.** On the computer it was built on, a cold start shows a window in about 160 ms and a new window
   from the background in about 55 ms. See [the comparison](#7-comparison-with-other-terminals).
 
 Why you might like it: you want a terminal that feels alive without plugins or a JavaScript runtime, you work with AI
@@ -205,10 +216,12 @@ readme, and depends on libxkbcommon, libxcursor, libxi and Vulkan or OpenGL. The
 | `fonts/`, `packs/`, `prompts/` | next to `ffs.toml` | fonts you added, packs you installed, themes for the prompt you added |
 | `claude/` | next to `ffs.toml` | the add-on for Claude Code, once you connect it, see [AI agents](#ai-agents) |
 | `history.txt` | `%LOCALAPPDATA%\ffs`, `~/.local/share/ffs`, `~/Library/Application Support/ffs` | the commands you ran, for suggestions |
+| `windows.json` | the same folder | which tabs and splits are open, with their folders, shells and agent sessions, to open them again. Not what is in them |
 | `ffs.log`, `ffs.old.log`, `crash.txt` | the same folder | what went wrong, up to 1 MB. `ffs log` shows it. Nothing is sent anywhere |
 | `shell/` | the same folder | the scripts that mark prompts and commands, see [Command blocks](#command-blocks) |
 | `prompt` | the same folder | the name of the prompt that the shells show, only if you chose one |
-| `web/` | the same folder | the cache and cookies of web previews, Windows only |
+| `shaders/` | the same folder | compiled programs for the graphics card, for a faster start, Windows only |
+| `web/` | the same folder | the cache and cookies of web previews and the browser pane, Windows only |
 
 Recordings go to your videos folder. Your own shell profile is never changed: ffs starts the shell with its script,
 and the script loads your profile.
@@ -230,7 +243,18 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs sessions` | the ones that do |
 | `ffs attach`, `ffs attach <name>` | bring one back, by its name or number |
 | `ffs end <name>` | stop one |
-| `ffs agents on`, `ffs agents off` | tell Claude Code, Codex, Gemini CLI and opencode about `ffs show`, or take it back |
+| `ffs panes` | the terminals that are open, with their numbers, see [Terminals for scripts](#terminals-for-scripts-and-agents) |
+| `ffs new [right or down] [folder] [-- command]` | a tab or a split, and what to run in it. `--worktree <branch>` checks out a branch for it |
+| `ffs type <pane> <text>`, `ffs press <pane> <key>` | type in one. `--no-enter` leaves the text there |
+| `ffs read <pane> [lines]`, `ffs wait <pane>` | what it shows, or wait until its command has ended |
+| `ffs close <pane>` | close one |
+| `ffs browser open <address>` | a web page next to the shell that scripts and agents can use, then `read`, `click`, `type`, `press`, `scroll`, `wait`, `back` and `close`, see [A browser pane](#a-browser-pane-for-agents) |
+| `ffs ssh <server>` | ssh with command blocks, see [Servers](#servers-with-ffs-ssh) |
+| `ffs local` | the models on this computer, see [Local models](#local-models) |
+| `ffs local claude` | an agent with one of them, also codex, opencode, aider and goose |
+| `ffs local ask <words>` | ask one for a command |
+| `ffs agents on`, `ffs agents off` | tell Claude Code, Codex, Gemini CLI, opencode and others what ffs can do, or take it back |
+| `ffs agent-control ask` | whether scripts and agents may use your terminals: `ask`, `on` or `off` |
 | `ffs mcp` | the MCP server that agents start, see [AI agents](#ai-agents) |
 | `ffs settings` | list all settings with their values |
 | `ffs <setting> <value>` | change one, for example `ffs theme ffs-dark`, `ffs typing particles`, `ffs opacity 85` |
@@ -243,6 +267,8 @@ These work in any shell, also while ffs is closed, and open windows follow at on
 | `ffs pin-to-top on`, `ffs pin-to-top off` | ffs stays in front of the windows of other programs. On Linux not with Wayland, which leaves that to the desktop |
 | `ffs notch bottom-middle`, `ffs notch off` | where the pinned folders are in zen mode |
 | `ffs notch-size 80` | how large the notch and its icons are, in percent from 60 to 200 |
+| `ffs restore all` | what opens again after a restart: `all`, only the `tabs`, or `off` |
+| `ffs sidebar-info off` | no pull requests, ports and last words in the sidebar |
 | `ffs window here`, `ffs window auto` | new windows always open with the size and place this one has now, or where the system puts them |
 | `ffs prompt`, `ffs prompt agnoster` | list the prompts, choose one, see [Prompts](#prompts) |
 | `ffs prompt add <file or address> [name]` | add a theme of Oh My Posh. `ffs prompt remove <name>` removes it |
@@ -296,6 +322,9 @@ On macOS, Cmd takes the place of Ctrl+Shift.
 | Ctrl+Shift+J, Ctrl+Shift+Z | next pane, show only this pane (and all again) |
 | Ctrl+Shift+H, Ctrl+Shift+U | detach this tab, attach a detached session |
 | Ctrl+Shift+F | search the output |
+| Ctrl+F10 | select with the keys, see [Select with the keyboard](#select-with-the-keyboard) |
+| Ctrl+F9 | save a command, see [Saved commands](#saved-commands) |
+| Ctrl+F8 | ask a local model for a command |
 | Ctrl+Shift+L | list the links and files on the screen |
 | Ctrl+Shift+P | move the preview to a tab, or back |
 | Ctrl+Shift+A | what the AI agent in this pane changed |
@@ -315,6 +344,23 @@ Shift selects text in programs that use the mouse, and Shift+right click opens t
 the shell; to give it back, for example to fzf, write `new-default-tab = "Ctrl+Alt+T"` under `[keys]`. The same goes for
 Alt+T, which Claude Code uses to turn thinking on and off: `new-tab = "Ctrl+Shift+T"`. Any of these can be changed under `[keys]` in `ffs.toml`, by the
 names of the command palette: `new-tab = "Ctrl+Alt+N"`, `record = "F9"`.
+
+### Select with the keyboard
+
+Ctrl+F10 puts a cursor into the output that moves as in vi, without a mouse. What is typed then does not reach the shell.
+
+| keys | |
+|---|---|
+| `h` `j` `k` `l`, arrows | one letter or line |
+| `w` `b` `e`, `W` `B` `E` | words |
+| `0` `^` `$` | start and end of the line |
+| `g` `G`, `H` `M` `L` | everything, and the screen |
+| `{` `}`, `%` | paragraphs, the other bracket |
+| Ctrl+`u` Ctrl+`d`, Ctrl+`b` Ctrl+`f` | half a page, a page |
+| `v`, `V`, Ctrl+`v` | select letters, lines, a block |
+| `y`, Enter | copy and leave. Without a selection it is the whole line |
+| `/`, `n`, `N` | search, older and newer matches |
+| Esc, `q` | take the selection away, leave |
 
 ### Keys for programs
 
@@ -461,6 +507,20 @@ histories of PowerShell, bash, zsh and fish, which ffs reads but never writes. C
 contain words like `password`, `token` or `secret` are not kept. bash hides the leading space from ffs. ffs stays
 out of the way when the shell suggests commands on its own.
 
+#### Saved commands
+
+Commands you need again, but not often enough to remember, can be kept with blanks to fill in. Ctrl+F9 saves one and starts
+with the last command you ran. They are in the command palette, Ctrl+Shift+K. Choose one, fill in the blanks, and it is
+typed for you. It does not run until you press Enter.
+
+```toml
+[[commands]]
+name = "Follow the log of a service"
+command = "journalctl -u {{service}} -n {{lines=100}} -f"
+```
+
+`{{lines=100}}` is a blank that says 100 until you write something else.
+
 ### AI agents
 
 A right click on a tab, a pin or a pane has "Open with agent", which lists the agents that are installed: Claude Code,
@@ -508,15 +568,111 @@ to show the user a document, a picture or a web page. Do not print code, name th
 
 **How it works.** Claude Code, Codex, Gemini CLI and opencode have a command `mcp add`, which ffs runs to register
 `ffs mcp` for your user. For the others it adds the server to their settings file and leaves everything else in there.
-`ffs mcp` speaks the Model Context Protocol on stdin and stdout and offers two tools, `show_preview` and
-`close_preview`. Each shell ffs starts gets the variable `FFS_SESSION`, the agent passes it on to the server it
-starts, and the server hands the request to the running ffs, which opens the preview next to exactly that pane. The
-agent only learns that the user sees the file, never its content. Outside ffs the server offers no tools, so the agent
+`ffs mcp` speaks the Model Context Protocol on stdin and stdout and offers `show_preview` and `close_preview`, and the
+tools for [web pages](#a-browser-pane-for-agents) and [terminals](#terminals-for-scripts-and-agents). Each shell ffs starts gets the variable `FFS_SESSION`, the agent passes it on to the server it
+starts, and the server hands the request to the running ffs, which opens the preview next to exactly that pane. With
+`show_preview` the agent only learns that you see the file, never its content. Outside ffs the server offers no tools, so the agent
 is not told about something it cannot use.
 
 opencode 2 is different: one server in the background starts `ffs mcp` for all terminals, so it cannot tell which pane
 asked. Its previews open next to the opencode that runs in ffs, the one in use if there are more, and it is offered the
 tools outside ffs too.
+
+#### A worktree for each agent
+
+Two agents in one folder write over each other. "In a worktree of its own..." in the menu of the agents asks for a branch,
+checks it out in a folder next to the repository and starts the agent there. The git menu has "New worktree..." for a
+plain shell, and `ffs new --worktree fix-login -- claude` does it from a script.
+
+The folder is `<repository>-worktrees/<branch>`. "Remove this worktree..." in the git menu takes it away again when nothing
+in it is uncommitted, and the branch stays.
+
+### A browser pane for agents
+
+Tell your agent "scan these docs: https://docs.example.com", and the page opens next to the conversation. The agent
+reads it, follows links, clicks buttons, types into fields and chooses from lists, and you watch it do so. It is a real
+browser, so pages that are made by JavaScript work, and you can take over with the mouse at any time.
+
+This works with every agent that speaks MCP: run `ffs agents on` once, and start the agent again. An agent without MCP,
+or a script, uses the same as commands:
+
+```sh
+ffs browser open https://docs.example.com
+ffs browser click 12               # the numbers stand in what it read, or use the name: click "Next"
+ffs browser type 3 "rate limits"
+ffs browser press Enter
+ffs browser wait "results"
+ffs browser read
+```
+
+- **You are asked once for each site**, before the agent sees anything of it. The answer counts until ffs ends. Pages on
+  this computer, like `localhost:3000`, need no question. A link to another site asks again.
+- **It uses the browser pane of ffs, not your browser.** What you are signed in to in Chrome or Edge is not there. If you
+  sign in to a site in the pane, an agent that you allow on that site acts as you.
+- **Passwords are not read.** The agent sees that a field for one is filled in, not what is in it.
+- **A page is marked as the words of somebody else**, so that an agent does not take what it reads there for your orders. That
+  helps, but it is no guarantee. Allow sites that you trust.
+
+`ffs agent-control off` turns this off, together with the use of terminals. On Linux there is no browser pane, because
+there is no web view that every system has. Agents get the page as text, not as a picture.
+
+**How it works.** The server `ffs mcp` has the tools `browser_open`, `browser_read`, `browser_click`, `browser_type`,
+`browser_press`, `browser_scroll`, `browser_wait` and `browser_back`. ffs reads the page inside its web view, writes it
+down as text and gives a number to everything that can be used. There is no port and no debugging protocol that another
+program could connect to.
+
+### Terminals for scripts and agents
+
+A script, or an agent, can open terminals in ffs, type in them and read them. So an agent starts the server in a split
+where you see it, and looks at its output when something fails.
+
+```sh
+ffs new right -- npm run dev       # says the number of the new pane
+ffs panes                          # all of them, with their folders and what runs
+ffs type 4 "git status"
+ffs press 4 Ctrl+C
+ffs wait 4                         # until its command has ended
+ffs read 4 40                      # its last 40 lines
+ffs close 4
+```
+
+Agents have the same as tools: `terminal_list`, `terminal_open`, `terminal_type`, `terminal_read` and `terminal_close`.
+
+What is typed runs as you, so **ffs asks the first time a pane wants this**, and the answer counts for that pane until ffs
+ends. `ffs agent-control on` never asks, and `off` never allows it. With `on`, every program you start can type in your other terminals.
+
+### Local models
+
+ffs works with models on your own computer, from [Ollama](https://ollama.com), LM Studio, llama.cpp or any other server that
+speaks the language of OpenAI.
+
+```sh
+ffs local                          # which models there are
+ffs local use qwen3                # the one to take from now on
+ffs local claude                   # also codex, opencode, aider, goose
+ffs local opencode --model gemma3
+ffs local ask find files over 1 GB here
+ffs local at http://127.0.0.1:1234 # LM Studio. Ollama is found by itself
+```
+
+"With a local model..." is in the menu of the agents too. Ctrl+F8 asks the model for a command: say what you want to do, and
+the answer is typed for you, but it does not run. Read it first, small models are often wrong.
+
+**How it works.** ffs starts the agent with the address and the name of the model in its environment, and changes none
+of its settings, so `claude` without `ffs local` is the same as ever. Claude Code needs Ollama 0.14 or newer, which speaks
+its language. Agents need a model that can use tools and has a large context, and very small ones do not get far. ffs
+downloads no models.
+
+### Servers with ffs ssh
+
+`ffs ssh me@example.com` is your own ssh, with your keys and your `~/.ssh/config`. The difference is that bash, zsh or fish on the
+other side has command blocks: run times, exit codes, folding, and the box at the bottom. Any other shell starts as it
+always does.
+
+**How it works.** The script for the shell travels with the command that ssh runs, and stays in the memory of the server.
+No file is written there, and its settings are not touched. The server gets a key of its own for its marks, which is worth
+nothing after you leave. Its commands do not go into your history, and the files it names are not opened here.
+`ffs ssh me@example.com uptime`, port forwarding with `-N` and the like are plain ssh.
 
 ### Previews of files and web pages
 
@@ -545,11 +701,28 @@ system's web view: WebView2 on Windows, WKWebView on macOS. Pages cannot use the
 location, cannot download files and cannot start programs. Pictures from the web are not loaded in Markdown files, so
 a document cannot tell anyone that you read it.
 
+#### Your own words to click
+
+Ticket numbers, commits or anything else that has a page can be made a link, with a regular expression in `ffs.toml`:
+
+```toml
+[[links]]
+pattern = "PROJ-[0-9]+"
+address = "https://example.com/browse/$0"
+```
+
+`$0` is what was found, and `$1` to `$9` are its groups. The site itself has to be written out, so that printed text cannot
+choose where a click leads.
+
 ### Panes and tabs
 
 The tabs are in the sidebar, each with its folder and branch. Ctrl+Shift+B, or the button above them, closes it and
 opens it again; while it is closed, the tabs are in a row. `ffs tabs bottom/right` puts that row at the bottom and the
 sidebar at the right, and there are `top/left`, `top/right` and `bottom/left`. A narrow window shows only the row.
+
+Below its folder, a tab says more when there is more: the pull request of its branch and whether its checks passed, the
+ports that are open, like `:3000`, and the last words of its agent. So you see which of five agents waits for you. Pull
+requests come from the [GitHub CLI](https://cli.github.com), if you are signed in there. `ffs sidebar-info off` leaves it out.
 
 ![Two panes side by side, a server log on the right](docs/images/panes.png)
 
@@ -583,6 +756,11 @@ Put a window where you want it, give it the size you like, and run `ffs window h
 in the settings. Every new window opens exactly like that, also after a restart. `ffs window 1240x780+100+50` sets the
 size and place in pixels, and `ffs window auto` leaves it to the system again. If the screen it was on is gone, only the
 size stays. On Wayland, programs cannot choose their place, so there too it is only the size.
+
+#### Pin to top
+
+`ffs pin-to-top on`, or Ctrl+F11, keeps ffs in front of the windows of all other programs, for example next to a video or a
+browser. The same key takes it back. On Wayland the desktop decides that, so it has no effect there.
 
 #### A drop-down window
 
@@ -638,12 +816,21 @@ Used to tmux? `ffs tmux-keys on` gives you Ctrl+B and then:
 | `%` | split to the right | `"` | split down |
 | `o`, arrows | another pane | `z` | only this pane, and all again |
 | `c` | new tab | `n`, `p`, `1` to `9` | another tab |
-| `x` | close | `[`, `]` | search, paste |
+| `x` | close | `[`, `]` | select with the keys, paste |
 
 Ctrl+B twice sends it to the program.
 
 **How it works.** All windows of ffs belong to one process in the background, which holds the shells. A detached tab is
 one that no window shows. So sessions end with `ffs quit`, or when the computer restarts.
+
+#### Your tabs after a restart
+
+When ffs or the computer starts again, your windows open with the same tabs, splits, folders and previews. Claude Code, Codex,
+opencode and the other agents whose [old sessions](#ai-agents) ffs can list go on with the session they were in.
+
+Other programs are not started again, because ffs cannot know whether that is safe: a tab where a deployment ran opens with a
+shell in its folder. The old output is gone, detached sessions too, and agents with a [local model](#local-models) start as a
+shell. `ffs restore tabs` leaves the agents out, and `ffs restore off` starts with an empty window.
 
 ### Pictures from programs
 
@@ -744,6 +931,10 @@ Text in a terminal can come from anywhere: a log, a web server, a file you only 
   that server. ffs does not follow such a path from the output, in a link or in the settings of a git folder.
 - **Folders start nothing.** To show what an agent changes, ffs asks git about the folder. It turns off the programs that the
   settings of a folder can name for that. A folder with filters of its own, as git-crypt sets up, is followed without git.
+- **Scripts and agents ask before they use something of yours.** Once for each pane that wants to
+  [type in your terminals](#terminals-for-scripts-and-agents), and once for each [site](#a-browser-pane-for-agents).
+- **A server cannot pass for your computer.** What comes through [`ffs ssh`](#servers-with-ffs-ssh) has a key of its own, so
+  it cannot add to your history or open your files.
 - **You see what is copied and opened.** ffs tells you when a program [copies](#pasting), and asks before an agent
   [opens an address](#ai-agents) that is not on this computer.
 
@@ -790,7 +981,11 @@ delay, so a pause costs nothing. GIFs are encoded by ffs itself; MP4 frames go t
 ### Starts fast, stays out of the way
 
 ffs stays in the background after the last window closes, so the next one opens at once; `background = false` turns
-that off. It also keeps one shell started for the next tab or window; `prewarm = false` turns that off. Only the first
+that off. A cold start is quick too: the fonts are read while the window is being made, and on Windows the programs for the
+graphics card are compiled once and kept. Output alone is drawn at most 125 times a second, so a build that prints a lot
+leaves the processor to the build. What you type is always drawn at once.
+
+ffs also keeps one shell started for the next tab or window; `prewarm = false` turns that off. Only the first
 GPU is asked for its abilities at startup, which saves about half a second on laptops with two. `ffs why-slow` measures
 how much of your shell's start is its profile, for PowerShell, bash, zsh and fish, and points at the slow lines where it
 can, because a slow prompt is usually the profile and not the terminal.
@@ -914,6 +1109,10 @@ background = true        # stay in the background for a fast next window
 prewarm = true           # keep a shell ready for the next tab
 paste_warning = true     # ask before a shell without bracketed paste runs what you paste
 program_copy = true      # let the program you are in copy to the clipboard
+restore = "all"          # open tabs, splits and agents again after a restart, or only "tabs", or "off"
+agent_control = "ask"    # may scripts and agents use the terminals: "ask", "on", "off"
+local_model = ""         # for ffs local. Empty is the first one there is
+local_model_address = "http://127.0.0.1:11434" # Ollama, or another server
 pin_to_top = false       # stays in front of the windows of other programs
 drop_down_key = "off"    # opens a window at the top of the screen from everywhere, like "F12" or "Ctrl+`"
 drop_down_height = 50    # percent of the screen, from 10
@@ -948,6 +1147,7 @@ animation = "off"        # ripple, echo, sparkle, fire, bubbles, orbit, lightnin
 [tabs]
 place = "top/left"       # the row of the tabs and the side of the sidebar: top/right, bottom/left, bottom/right
 sidebar = true           # false puts the tabs in the row
+info = true              # pull requests, ports and the last words of agents in the sidebar
 style = "pill"           # line, block, plain
 label = "shell"          # folder, both
 width = "fit"            # equal
@@ -989,6 +1189,14 @@ new-tab = "Ctrl+Alt+N"   # any command of the palette, by its name
 [shell]                  # default: PowerShell, or your login shell
 program = "C:/Program Files/Git/bin/bash.exe"
 args = ["-l", "-i"]
+
+[[commands]]             # as many as you like, in the command palette
+name = "Follow a log"
+command = "tail -n {{lines=100}} -f {{file}}"
+
+[[links]]                # as many as you like, what to click in the output
+pattern = "PROJ-[0-9]+"
+address = "https://example.com/browse/$0"
 ```
 
 Programs like vim can still ask for another cursor shape.
@@ -1038,6 +1246,14 @@ shell is ready first in every case, because ffs starts it while the window is st
 - **Shell** is the time until the shell in it has run its first command.
 - kitty, Ghostty and iTerm2 do not run on Windows and Warp was not measured, so they are compared on features only.
 
+**ffs 7.0.0** starts faster than the 5.4.0 in the table. On the same laptop on 2 January 2027, the median of 9 cold starts, which
+took turns:
+
+- ffs 7.0.0 shows its window after **159 ms**, ffs 6.3.0 after 255 ms, and Alacritty 0.17.0 after 136 ms.
+- From the background it is 54 ms, as before.
+- 50 MB of output take 0.60 s instead of 0.95 s, with 40 % less work for the processor.
+- The program is 32 MB instead of 41 MB. Alacritty, which has no previews, fonts, themes or videos in it, is 6 MB.
+
 ### Memory with a page and a PDF open
 
 Work in a terminal rarely stays in the terminal: there is a page of the documentation, and a PDF. ffs shows them next to
@@ -1055,7 +1271,7 @@ the shell. With another terminal, a browser does. The same laptop and day, Power
 
 ### Features
 
-What each terminal does without add-ons, from its own documentation in December 2026.
+What each terminal does without add-ons, from its own documentation in December 2026 and January 2027.
 
 | | ffs | Windows Terminal | WezTerm | Alacritty | kitty | Ghostty | Warp | iTerm2 |
 |---|---|---|---|---|---|---|---|---|
@@ -1068,16 +1284,21 @@ What each terminal does without add-ons, from its own documentation in December 
 | Command blocks with time and exit code | ✓ | marks | – | – | prompt jumps | prompt jumps | ✓ | marks |
 | Suggestions from the history | ✓ grey and dropdown | dropdown, after setup | – | – | – | – | ✓ | command history |
 | Sessions that go on without a window | ✓ | – | ✓ | – | – | – | – | ✓ |
+| Tabs and splits come back after a restart | ✓ and agents go on | once turned on | – | – | with session files | on macOS | ✓ | ✓ |
+| Scripts can open terminals and type in them | ✓ also agents over MCP, asks first | opens tabs | ✓ | – | ✓ | on macOS | – | ✓ |
 | Pictures from programs | ✓ sixel, kitty, iTerm2 | sixel | ✓ | – | kitty | kitty | kitty, iTerm2 | ✓ |
 | Ligatures | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
 | Tabs and splits | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
 | Settings | panel, TOML, `ffs <setting>` | panel, JSON | Lua | TOML | conf file | conf file | panel | panel |
 
 Sources: [Windows Terminal shell integration and suggestions](https://learn.microsoft.com/en-us/windows/terminal/tutorials/shell-integration),
-[WezTerm](https://wezterm.org/features.html), [WezTerm multiplexing](https://wezterm.org/multiplexing.html),
+[Windows Terminal startup](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/startup),
+[WezTerm](https://wezterm.org/features.html), [WezTerm command line](https://wezterm.org/cli/cli/index.html), [WezTerm multiplexing](https://wezterm.org/multiplexing.html),
 [kitty](https://sw.kovidgoyal.net/kitty/overview/),
 [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/),
-[Ghostty](https://ghostty.org/docs/features), [Warp](https://docs.warp.dev/changelog/2025/),
+[kitty remote control](https://sw.kovidgoyal.net/kitty/remote-control/),
+[Ghostty](https://ghostty.org/docs/features), [Ghostty AppleScript](https://ghostty.org/docs/features/applescript),
+[Warp session restoration](https://docs.warp.dev/terminal/sessions/session-restoration), [Warp](https://docs.warp.dev/changelog/2025/),
 [Warp Markdown viewer](https://docs.warp.dev/terminal/more-features/markdown-viewer),
 [Warp session sharing](https://docs.warp.dev/agents/cli-agents/remote-control/),
 [iTerm2 features](https://iterm2.com/documentation-one-page.html),
@@ -1091,8 +1312,8 @@ ffs makes a few choices on purpose. This is what they cost, and for whom it matt
 | what | why | when it matters |
 |---|---|---|
 | A window with only a shell uses about 180 MB. Windows Terminal, WezTerm and Alacritty use 70 to 85 MB | ffs keeps the next shell and the parts for effects and previews ready, that is where the quick start comes from. `ffs prewarm off` gives a part of it back | on a computer with 4 GB, or with many windows that only hold a shell |
-| Alacritty shows its first window about 30 ms sooner on a cold start | ffs prepares more before it shows one. It stays in the background, so this happens once | if you turn `background` off |
-| Detached sessions end when the computer restarts | they live in ffs, on your computer | for work on a server that must survive your laptop. Run tmux there, it works in ffs like anywhere |
+| Alacritty shows its first window about 25 ms sooner on a cold start | ffs prepares more before it shows one. It stays in the background, so this happens once | if you turn `background` off |
+| Detached sessions and the output in your tabs end when the computer restarts | they live in ffs, on your computer. Only the tabs themselves come back | for work on a server that must survive your laptop. Run tmux there, it works in ffs like anywhere |
 | On Linux, web pages and PDFs open in your browser | there is no web view that every Linux system has | if previews of pages are why you want ffs on Linux |
 | No scripting language for the settings | a panel, one file and `ffs <setting>` do it for most people | if your setup is a program in Lua, WezTerm is made for that |
 

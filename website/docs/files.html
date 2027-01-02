@@ -31,7 +31,7 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html" aria-current="page">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="browser.html">Browser pane</a><a href="control.html">Scripts and terminals</a><a href="local-models.html">Local models</a><a href="ssh.html">Servers</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html" aria-current="page">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>What it installs</h1></div></header>
 <p>Nothing runs at login unless you turn on <code>ffs sign-in</code>, and nothing is installed for other users.</p>
@@ -101,6 +101,11 @@ readme, and depends on libxkbcommon, libxcursor, libxi and Vulkan or OpenGL. The
 <td>the commands you ran, for suggestions</td>
 </tr>
 <tr>
+<td><code>windows.json</code></td>
+<td>the same folder</td>
+<td>which tabs and splits are open, with their folders, shells and agent sessions, to open them again. Not what is in them</td>
+</tr>
+<tr>
 <td><code>ffs.log</code>, <code>ffs.old.log</code>, <code>crash.txt</code></td>
 <td>the same folder</td>
 <td>what went wrong, up to 1 MB. <code>ffs log</code> shows it. Nothing is sent anywhere</td>
@@ -116,9 +121,14 @@ readme, and depends on libxkbcommon, libxcursor, libxi and Vulkan or OpenGL. The
 <td>the name of the prompt that the shells show, only if you chose one</td>
 </tr>
 <tr>
+<td><code>shaders/</code></td>
+<td>the same folder</td>
+<td>compiled programs for the graphics card, for a faster start, Windows only</td>
+</tr>
+<tr>
 <td><code>web/</code></td>
 <td>the same folder</td>
-<td>the cache and cookies of web previews, Windows only</td>
+<td>the cache and cookies of web previews and the browser pane, Windows only</td>
 </tr>
 </tbody></table></div>
 <p>Recordings go to your videos folder. Your own shell profile is never changed: ffs tty starts the shell with its script,

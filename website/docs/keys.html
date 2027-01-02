@@ -31,7 +31,7 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html" aria-current="page">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html" aria-current="page">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="browser.html">Browser pane</a><a href="control.html">Scripts and terminals</a><a href="local-models.html">Local models</a><a href="ssh.html">Servers</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>Keys</h1></div></header>
 <p>On macOS, Cmd takes the place of Ctrl+Shift.</p>
@@ -102,6 +102,10 @@
 <td><kbd>Ctrl+Shift+Q</kbd></td>
 <td>zen mode, and back. On macOS <kbd>Shift+Cmd+Z</kbd></td>
 </tr>
+<tr id="ctrlf11">
+<td><kbd>Ctrl+F11</kbd></td>
+<td>pin to top: ffs tty stays in front of other windows, and back</td>
+</tr>
 <tr id="ctrlshifti">
 <td><kbd>Ctrl+Shift+I</kbd></td>
 <td>pin this tab or the agent in it, or unpin it</td>
@@ -129,6 +133,18 @@
 <tr id="ctrlshiftf">
 <td><kbd>Ctrl+Shift+F</kbd></td>
 <td>search the output</td>
+</tr>
+<tr id="ctrlf10">
+<td><kbd>Ctrl+F10</kbd></td>
+<td>select with the keys, see <a href="../docs/keys.html#select-with-the-keyboard">Select with the keyboard</a></td>
+</tr>
+<tr id="ctrlf9">
+<td><kbd>Ctrl+F9</kbd></td>
+<td>save a command, see <a href="../docs/suggestions.html#saved-commands">Saved commands</a></td>
+</tr>
+<tr id="ctrlf8">
+<td><kbd>Ctrl+F8</kbd></td>
+<td>ask a local model for a command</td>
 </tr>
 <tr id="ctrlshiftl">
 <td><kbd>Ctrl+Shift+L</kbd></td>
@@ -191,6 +207,56 @@
 the shell; to give it back, for example to fzf, write <code>new-default-tab = &quot;Ctrl+Alt+T&quot;</code> under <code>[keys]</code>. The same goes for
 <kbd>Alt+T</kbd>, which Claude Code uses to turn thinking on and off: <code>new-tab = &quot;Ctrl+Shift+T&quot;</code>. Any of these can be changed under <code>[keys]</code> in <code>ffs.toml</code>, by the
 names of the command palette: <code>new-tab = &quot;Ctrl+Alt+N&quot;</code>, <code>record = &quot;F9&quot;</code>.</p>
+<h2 id="select-with-the-keyboard"><a href="#select-with-the-keyboard">Select with the keyboard</a></h2>
+<p><kbd>Ctrl+F10</kbd> puts a cursor into the output that moves as in vi, without a mouse. What is typed then does not reach the shell.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>keys</th>
+<th></th>
+</tr>
+</thead>
+<tbody><tr id="h-j-k-l-arrows">
+<td><code>h</code> <code>j</code> <code>k</code> <code>l</code>, arrows</td>
+<td>one letter or line</td>
+</tr>
+<tr id="w-b-e-w-b-e">
+<td><code>w</code> <code>b</code> <code>e</code>, <code>W</code> <code>B</code> <code>E</code></td>
+<td>words</td>
+</tr>
+<tr id="0--">
+<td><code>0</code> <code>^</code> <code>$</code></td>
+<td>start and end of the line</td>
+</tr>
+<tr id="g-g-h-m-l">
+<td><code>g</code> <code>G</code>, <code>H</code> <code>M</code> <code>L</code></td>
+<td>everything, and the screen</td>
+</tr>
+<tr id="--">
+<td><code>{</code> <code>}</code>, <code>%</code></td>
+<td>paragraphs, the other bracket</td>
+</tr>
+<tr id="ctrlu-ctrld-ctrlb-ctrlf">
+<td>Ctrl+<code>u</code> Ctrl+<code>d</code>, Ctrl+<code>b</code> Ctrl+<code>f</code></td>
+<td>half a page, a page</td>
+</tr>
+<tr id="v-v-ctrlv">
+<td><code>v</code>, <code>V</code>, Ctrl+<code>v</code></td>
+<td>select letters, lines, a block</td>
+</tr>
+<tr id="y-enter">
+<td><code>y</code>, Enter</td>
+<td>copy and leave. Without a selection it is the whole line</td>
+</tr>
+<tr id="-n-n">
+<td><code>/</code>, <code>n</code>, <code>N</code></td>
+<td>search, older and newer matches</td>
+</tr>
+<tr id="esc-q">
+<td>Esc, <code>q</code></td>
+<td>take the selection away, leave</td>
+</tr>
+</tbody></table></div>
 <h2 id="keys-for-programs"><a href="#keys-for-programs">Keys for programs</a></h2>
 <p>ffs tty speaks the <a href="https://sw.kovidgoyal.net/kitty/keyboard-protocol/">kitty keyboard protocol</a>. A program that asks for it can
 tell <kbd>Shift+Enter</kbd> from Enter, <kbd>Ctrl+I</kbd> from Tab and Esc from the start of another key, and hears when a key is let go.
@@ -204,7 +270,7 @@ many characters it copied. <code>ffs program-copy off</code> keeps programs out 
 
 <nav class="near" aria-label="Previous and next page"><a href="commands.html"><span>Before</span>Commands</a><a href="blocks.html"><span>Next</span>Command blocks</a></nav>
 </article>
-<aside class="toc" aria-label="On this page"><h2>On this page</h2><a class="d2" href="#keys-for-programs">Keys for programs</a><a class="d2" href="#pasting">Pasting</a></aside>
+<aside class="toc" aria-label="On this page"><h2>On this page</h2><a class="d2" href="#select-with-the-keyboard">Select with the keyboard</a><a class="d2" href="#keys-for-programs">Keys for programs</a><a class="d2" href="#pasting">Pasting</a></aside>
 </div>
 </main>
 <footer class="foot">

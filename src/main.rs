@@ -161,6 +161,23 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs attach [name]            bring one back
   ffs end <name>               stop one
 
+  ffs panes                    the terminals that are open, with their numbers
+  ffs new right -- npm run dev     a split, or a tab without right or down
+  ffs new --worktree <branch>      in a folder of its own for that branch
+  ffs type <pane> <text>       type in one, or ffs press <pane> Ctrl+C
+  ffs read <pane>              what it shows, once ffs wait <pane> is done
+  ffs close <pane>
+  ffs browser open <address>   a page next to the shell that agents and scripts can
+                               read, click, type, press, scroll, wait, back, close
+  ffs agent-control ask        whether they may: ask, on or off
+
+  ffs ssh <server>             ssh with command blocks, nothing is installed there
+
+  ffs local                    the models on this computer, from Ollama or others
+  ffs local claude             an agent with one, or codex, opencode, aider, goose
+  ffs local use <model>        the one to take, and ffs local at <address>
+  ffs local ask <words>        ask it for a command
+
   ffs agents on                show what AI agents change next to them, and tell the
                                agents on this computer about ffs show
   ffs default-terminal on      open programs and scripts in ffs (Windows 11)
@@ -183,6 +200,8 @@ const HELP: &str = "ffs, a fast, animated terminal
   ffs font ~/Downloads/Hack.ttf   add a font file and use it
   ffs start-folder ~/code         where new terminals open
   ffs zen on                      only the terminal, with nothing around it
+  ffs restore all                 what opens again after a restart: all, tabs, off
+  ffs sidebar-info off            no pull requests and ports in the sidebar
   ffs window here                 new windows open with this size, in this place
   ffs pin-to-top on               stay in front of the windows of other programs
   ffs prompt agnoster             what stands before a command

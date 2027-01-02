@@ -64,3 +64,12 @@ the agent again:
 ```sh
 ffs agents on
 ```
+
+Then give it an address, and it reads the page next to the conversation, clicks and types there. You are asked first:
+
+```
+scan these docs: https://docs.example.com
+```
+
+No account for an agent? With [Ollama](https://ollama.com) and a model that can use tools, `ffs local claude` or
+`ffs local opencode` works on your computer alone. See [Local models](#local-models).

@@ -31,7 +31,7 @@
 </header>
 <main id="main">
 <div class="book">
-<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html" aria-current="page">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
+<nav class="side" aria-label="Docs"><details open><summary>All pages</summary><h2>Get started</h2><a href="index.html">What ffs tty is</a><a href="install.html">Install and update</a><a href="first-steps.html">First steps</a><h2>Use it</h2><a href="commands.html">Commands</a><a href="keys.html">Keys</a><a href="blocks.html">Command blocks</a><a href="suggestions.html">Suggestions and search</a><a href="sessions.html">Sessions</a><a href="readers.html">Screen readers, right to left</a><a href="pictures.html">Pictures from programs</a><a href="panes.html">Panes, tabs and pins</a><a href="git.html">Git</a><a href="previews.html">Previews</a><a href="recording.html">Recording</a><h2>Agents and devices</h2><a href="agents.html">AI agents</a><a href="browser.html">Browser pane</a><a href="control.html">Scripts and terminals</a><a href="local-models.html">Local models</a><a href="ssh.html">Servers</a><a href="remote.html">ffs remote</a><h2>Make it yours</h2><a href="settings.html" aria-current="page">Settings</a><a href="themes.html">Themes and backgrounds</a><a href="fonts.html">Fonts</a><a href="prompts.html">Prompts</a><a href="zen.html">Zen mode</a><a href="animations.html">Animations</a><a href="packs.html">Packs</a><a href="shells.html">Shells</a><h2>Reference</h2><a href="safety.html">Safety</a><a href="files.html">What it installs</a><a href="troubleshooting.html">Troubleshooting</a><a href="build.html">Build from source</a></details></nav>
 <article class="prose">
 <header><div><h1>Settings</h1></div></header>
 <figure class="cel"><img class="shot" src="../images/settings.webp" alt="The settings panel, with the two themes of ffs tty first" loading="lazy"></figure>
@@ -56,6 +56,11 @@ background = true        <i># stay in the background for a fast next window</i>
 prewarm = true           <i># keep a shell ready for the next tab</i>
 paste_warning = true     <i># ask before a shell without bracketed paste runs what you paste</i>
 program_copy = true      <i># let the program you are in copy to the clipboard</i>
+restore = &quot;all&quot;          <i># open tabs, splits and agents again after a restart, or only &quot;tabs&quot;, or &quot;off&quot;</i>
+agent_control = &quot;ask&quot;    <i># may scripts and agents use the terminals: &quot;ask&quot;, &quot;on&quot;, &quot;off&quot;</i>
+local_model = &quot;&quot;         <i># for ffs local. Empty is the first one there is</i>
+local_model_address = &quot;http://127.0.0.1:11434&quot; <i># Ollama, or another server</i>
+pin_to_top = false       <i># stays in front of the windows of other programs</i>
 drop_down_key = &quot;off&quot;    <i># opens a window at the top of the screen from everywhere, like &quot;F12&quot; or &quot;Ctrl+`&quot;</i>
 drop_down_height = 50    <i># percent of the screen, from 10</i>
 notifications = true
@@ -89,6 +94,7 @@ animation = &quot;off&quot;        <i># ripple, echo, sparkle, fire, bubbles, or
 [tabs]
 place = &quot;top/left&quot;       <i># the row of the tabs and the side of the sidebar: top/right, bottom/left, bottom/right</i>
 sidebar = true           <i># false puts the tabs in the row</i>
+info = true              <i># pull requests, ports and the last words of agents in the sidebar</i>
 style = &quot;pill&quot;           <i># line, block, plain</i>
 label = &quot;shell&quot;          <i># folder, both</i>
 width = &quot;fit&quot;            <i># equal</i>
@@ -129,7 +135,15 @@ new-tab = &quot;Ctrl+Alt+N&quot;   <i># any command of the palette, by its name<
 
 [shell]                  <i># default: PowerShell, or your login shell</i>
 program = &quot;C:/Program Files/Git/bin/bash.exe&quot;
-args = [&quot;-l&quot;, &quot;-i&quot;]</code></pre><button type="button" class="copy">Copy</button></div>
+args = [&quot;-l&quot;, &quot;-i&quot;]
+
+[[commands]]             <i># as many as you like, in the command palette</i>
+name = &quot;Follow a log&quot;
+command = &quot;tail -n {{lines=100}} -f {{file}}&quot;
+
+[[links]]                <i># as many as you like, what to click in the output</i>
+pattern = &quot;PROJ-[0-9]+&quot;
+address = &quot;https://example.com/browse/$0&quot;</code></pre><button type="button" class="copy">Copy</button></div>
 <p>Programs like vim can still ask for another cursor shape.</p>
 
 <nav class="near" aria-label="Previous and next page"><a href="remote.html"><span>Before</span>ffs remote</a><a href="themes.html"><span>Next</span>Themes and backgrounds</a></nav>

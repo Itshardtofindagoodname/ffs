@@ -90,6 +90,14 @@ shell is ready first in every case, because ffs tty starts it while the window i
 <li><strong>Shell</strong> is the time until the shell in it has run its first command.</li>
 <li>kitty, Ghostty and iTerm2 do not run on Windows and Warp was not measured, so they are compared on features only.</li>
 </ul>
+<p><strong>ffs tty 7.0.0</strong> starts faster than the 5.4.0 in the table. On the same laptop on 2 January 2027, the median of 9 cold starts, which
+took turns:</p>
+<ul>
+<li>ffs tty 7.0.0 shows its window after <strong>159 ms</strong>, ffs tty 6.3.0 after 255 ms, and Alacritty 0.17.0 after 136 ms.</li>
+<li>From the background it is 54 ms, as before.</li>
+<li>50 MB of output take 0.60 s instead of 0.95 s, with 40 % less work for the processor.</li>
+<li>The program is 32 MB instead of 41 MB. Alacritty, which has no previews, fonts, themes or videos in it, is 6 MB.</li>
+</ul>
 </details>
 </section>
 <section class="sheet split" id="memory-with-a-page-and-a-pdf-open">
@@ -133,7 +141,7 @@ profile and without extensions.</li>
 </section>
 <section class="sheet" id="features">
   <h2>What each does without add-ons</h2>
-  <div class="prose compare"><p>What each terminal does without add-ons, from its own documentation in December 2026.</p>
+  <div class="prose compare"><p>What each terminal does without add-ons, from its own documentation in December 2026 and January 2027.</p>
 <div class="scroll" tabindex="0"><table>
 <thead>
 <tr>
@@ -248,6 +256,28 @@ profile and without extensions.</li>
 <td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
 </tr>
 <tr>
+<td>Tabs and splits come back after a restart</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> and agents go on</td>
+<td>once turned on</td>
+<td>–</td>
+<td>–</td>
+<td>with session files</td>
+<td>on macOS</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+</tr>
+<tr>
+<td>Scripts can open terminals and type in them</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> also agents over MCP, asks first</td>
+<td>opens tabs</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>–</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+<td>on macOS</td>
+<td>–</td>
+<td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg></td>
+</tr>
+<tr>
 <td>Pictures from programs</td>
 <td><svg class="yes" viewBox="0 0 16 16" role="img" aria-label="Yes"><path d="M3 8.500 6.500 12 13 4.500"/></svg> sixel, kitty, iTerm2</td>
 <td>sixel</td>
@@ -293,10 +323,13 @@ profile and without extensions.</li>
 </tr>
 </tbody></table></div>
 <p>Sources: <a href="https://learn.microsoft.com/en-us/windows/terminal/tutorials/shell-integration">Windows Terminal shell integration and suggestions</a>,
-<a href="https://wezterm.org/features.html">WezTerm</a>, <a href="https://wezterm.org/multiplexing.html">WezTerm multiplexing</a>,
+<a href="https://learn.microsoft.com/en-us/windows/terminal/customize-settings/startup">Windows Terminal startup</a>,
+<a href="https://wezterm.org/features.html">WezTerm</a>, <a href="https://wezterm.org/cli/cli/index.html">WezTerm command line</a>, <a href="https://wezterm.org/multiplexing.html">WezTerm multiplexing</a>,
 <a href="https://sw.kovidgoyal.net/kitty/overview/">kitty</a>,
 <a href="https://sw.kovidgoyal.net/kitty/graphics-protocol/">kitty graphics protocol</a>,
-<a href="https://ghostty.org/docs/features">Ghostty</a>, <a href="https://docs.warp.dev/changelog/2025/">Warp</a>,
+<a href="https://sw.kovidgoyal.net/kitty/remote-control/">kitty remote control</a>,
+<a href="https://ghostty.org/docs/features">Ghostty</a>, <a href="https://ghostty.org/docs/features/applescript">Ghostty AppleScript</a>,
+<a href="https://docs.warp.dev/terminal/sessions/session-restoration">Warp session restoration</a>, <a href="https://docs.warp.dev/changelog/2025/">Warp</a>,
 <a href="https://docs.warp.dev/terminal/more-features/markdown-viewer">Warp Markdown viewer</a>,
 <a href="https://docs.warp.dev/agents/cli-agents/remote-control/">Warp session sharing</a>,
 <a href="https://iterm2.com/documentation-one-page.html">iTerm2 features</a>,
@@ -321,13 +354,13 @@ Corrections are welcome as issues.</p>
 <td>on a computer with 4 GB, or with many windows that only hold a shell</td>
 </tr>
 <tr>
-<td>Alacritty shows its first window about 100 ms sooner on a cold start</td>
+<td>Alacritty shows its first window about 25 ms sooner on a cold start</td>
 <td>ffs tty prepares more before it shows one. It stays in the background, so this happens once</td>
 <td>if you turn <code>background</code> off</td>
 </tr>
 <tr>
-<td>Detached sessions end when the computer restarts</td>
-<td>they live in ffs tty, on your computer</td>
+<td>Detached sessions and the output in your tabs end when the computer restarts</td>
+<td>they live in ffs tty, on your computer. Only the tabs themselves come back</td>
 <td>for work on a server that must survive your laptop. Run tmux there, it works in ffs tty like anywhere</td>
 </tr>
 <tr>
