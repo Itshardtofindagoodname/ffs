@@ -223,24 +223,34 @@ fn default_shell() -> (String, Vec<String>) {
 }
 
 pub fn branch(folder: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(git_folder(folder)?.join("HEAD")).ok()?;
+    let head = head.trim();
+    Some(match head.strip_prefix("ref: refs/heads/") {
+        Some(branch) => branch.to_owned(),
+        None => head.get(..7)?.to_owned(),
+    })
+}
+
+/// The settings of its repository.
+pub fn git_config(folder: &Path) -> Option<PathBuf> {
+    let git = git_folder(folder)?;
+    // Worktrees share them.
+    let shared = std::fs::read_to_string(git.join("commondir")).ok().map(|text| git.join(text.trim()));
+    Some(shared.filter(|dir| !is_away(&dir.to_string_lossy())).unwrap_or(git).join("config"))
+}
+
+fn git_folder(folder: &Path) -> Option<PathBuf> {
     let git = folder.ancestors().map(|dir| dir.join(".git")).find(|git| git.exists())?;
-    let git = if git.is_file() {
+    if git.is_file() {
         let text = std::fs::read_to_string(&git).ok()?;
         let git = git.parent()?.join(text.strip_prefix("gitdir:")?.trim());
         // Whoever made the folder chose this path, the user did not.
         if is_away(&git.to_string_lossy()) && !is_away(&folder.to_string_lossy()) {
             return None;
         }
-        git
-    } else {
-        git
-    };
-    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
-    let head = head.trim();
-    Some(match head.strip_prefix("ref: refs/heads/") {
-        Some(branch) => branch.to_owned(),
-        None => head.get(..7)?.to_owned(),
-    })
+        return Some(git);
+    }
+    Some(git)
 }
 
 #[cfg(test)]

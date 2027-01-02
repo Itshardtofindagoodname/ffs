@@ -27,6 +27,7 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId, WindowLevel};
 
 use crate::agents::{self, Agent, Past, Place, Told};
+use crate::aside::{self, Aside};
 use crate::bidi::Order;
 use crate::blocks::{Boxed, Field, Row};
 use crate::command::{self, Command};
@@ -80,6 +81,9 @@ const BLINK_FOR: Duration = Duration::from_secs(15);
 pub struct App {
     proxy: EventLoopProxy<UserEvent>,
     config: Config,
+    /// When to look again at what the sidebar says, and whether that is going on.
+    look_at_asides: Option<Instant>,
+    looking: bool,
     config_broken: bool,
     fonts: Fonts,
     gpu: Option<Box<Gpu>>,
@@ -204,6 +208,9 @@ struct Pane {
     typed: Option<Typed>,
     ghost: Option<(String, Instant)>,
     shell_suggests: bool,
+    /// What the sidebar says about it, and what it told the user last.
+    aside: Aside,
+    told: Option<String>,
     /// What the agent changes that runs here, or the last one that did.
     edits: Option<Edits>,
 }
@@ -310,6 +317,19 @@ struct Win {
 }
 
 impl Tab {
+    /// More lines for the sidebar: the pull request and the ports, then what an agent said.
+    fn more(&self) -> Vec<String> {
+        let Some(pane) = self.panes.get(self.focus) else { return Vec::new() };
+        let mut ports: Vec<u16> = self.panes.iter().flat_map(|pane| pane.aside.ports.iter().copied()).collect();
+        ports.sort();
+        ports.dedup();
+        // A few are enough to know which one it is.
+        let ports = ports.iter().take(3).map(|port| format!(":{port}"));
+        let facts: Vec<String> = pane.aside.request.clone().into_iter().chain(ports).collect();
+        let said = pane.told.clone().or(pane.aside.said.clone());
+        (!facts.is_empty()).then(|| facts.join(" · ")).into_iter().chain(said).collect()
+    }
+
     fn new(pane: Option<Pane>, preview: Option<Preview>) -> Self {
         let tree = pane.as_ref().map(|p| Tree::Pane(p.session.id));
         let panes = pane.into_iter().collect();
@@ -1165,7 +1185,8 @@ impl Win {
                 (None, Some(preview)) => (ui::icon::PAGE, preview.target.to_string()),
                 (None, None) => (ui::icon::SHELL, String::new()),
             };
-            view.tabs.push(ui::Tab { label, about, icon, dot, pinned: tab.pin.is_some() });
+            let more = if config.tabs.info { tab.more() } else { Vec::new() };
+            view.tabs.push(ui::Tab { label, about, more, icon, dot, pinned: tab.pin.is_some() });
             if !active {
                 continue;
             }
@@ -1618,6 +1639,8 @@ impl App {
             keeper: restore::Keeper::new(&config),
             proxy,
             config,
+            look_at_asides: None,
+            looking: false,
             config_broken: config_error.is_some(),
             fonts,
             gpu: None,
@@ -1930,6 +1953,8 @@ impl App {
                 ghost: None,
                 shell_suggests: false,
                 edits: None,
+                aside: Aside::default(),
+                told: None,
             }),
             Err(e) => {
                 self.notice = Some(e);
@@ -2465,6 +2490,10 @@ impl App {
                 return Ok(all.into_iter().map(|e| format!("{} {}", e.1, e.2)).collect::<Vec<_>>().join("\n"));
             }
             (Some((&"choose", _)), Some(id)) => self.choose(event_loop, id, 0),
+            (Some((&"more", _)), Some(id)) => {
+                let all: Vec<_> = self.windows[&id].tabs.iter().map(Tab::more).collect();
+                return Ok(format!("{all:?}"));
+            }
             (Some((&"asks", _)), _) => return Ok(self.asks()),
             (Some((&"answer", [yes])), Some(id)) => {
                 let what = self.windows[&id].form.as_ref().and_then(Form::asks_for).ok_or("Nothing is asked.")?;
@@ -5124,6 +5153,50 @@ impl App {
     }
 
     /// Looks at what agents change from the moment they start.
+    /// Something has changed that the sidebar could say.
+    fn look_soon(&mut self, after: Duration) {
+        let at = Instant::now() + after;
+        self.look_at_asides = Some(self.look_at_asides.map_or(at, |old| old.min(at)));
+    }
+
+    /// Asks for what the sidebar says when it is time. Returns when that is next. Nothing is asked while no window shows
+    /// it, and only once while nothing runs.
+    fn look_aside(&mut self) -> Option<Instant> {
+        let at = self.look_at_asides.filter(|_| self.config.tabs.info && !self.looking)?;
+        if at > Instant::now() {
+            return Some(at);
+        }
+        self.look_at_asides = None;
+        let shown = |win: &&Win| !win.hidden && win.window.is_minimized() != Some(true);
+        let side = self.windows.values().filter(shown).filter(|win| win.tabs_at.is_side());
+        let panes = side.flat_map(|win| &win.tabs).flat_map(|tab| &tab.panes).filter(|pane| !pane.session.elsewhere());
+        let about = |pane: &Pane| {
+            // Both look at the blocks, which only one can at a time.
+            let agent = pane.agent().map(|(agent, _, since)| (agent.program, since));
+            let running = pane.session.blocks().running();
+            aside::About {
+                session: pane.session.id,
+                pid: pane.session.pid,
+                running,
+                folder: pane.place().map(|place| place.folder),
+                branch: pane.session.branch.clone(),
+                agent,
+            }
+        };
+        let all: Vec<_> = panes.map(about).collect();
+        if all.is_empty() {
+            return None;
+        }
+        let again = all.iter().any(|one| one.running);
+        self.looking = true;
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || drop(proxy.send_event(UserEvent::Aside(aside::look(all)))));
+        if again {
+            self.look_soon(aside::EVERY);
+        }
+        None
+    }
+
     fn follow_agents(&mut self) {
         for pane in self.windows.values_mut().flat_map(|w| &mut w.tabs).flat_map(|t| &mut t.panes) {
             let runs = self.config.agents && pane.agent().is_some();
@@ -5286,8 +5359,11 @@ impl App {
                         self.call_user(session, &finished(&command, took, failed));
                     }
                 }
-                ShellEvent::Message(text) => self.call_user(session, &text),
-                ShellEvent::Started => {}
+                ShellEvent::Message(text) => {
+                    pane.told = Some(text.clone());
+                    self.call_user(session, &text);
+                }
+                ShellEvent::Started => pane.told = None,
             }
             return;
         }
@@ -5311,6 +5387,9 @@ impl App {
                 pane.at(Some(folder), branch, None);
                 pane.begin();
                 win.seen();
+                // A new prompt: the branch may be another one, and ports are free again.
+                let soon = Instant::now() + Duration::from_millis(300);
+                self.look_at_asides = Some(self.look_at_asides.map_or(soon, |old| old.min(soon)));
                 trace("prompt");
                 if self.history.is_none() {
                     self.history = Some(History::load(Config::data_dir().map(|d| d.join("history.txt"))));
@@ -5330,8 +5409,15 @@ impl App {
                 }
                 self.follow_agents();
             }
-            ShellEvent::Started => self.follow_agents(),
-            ShellEvent::Message(text) => self.call_user(session, &text),
+            ShellEvent::Started => {
+                pane.told = None;
+                self.follow_agents();
+                self.look_soon(Duration::from_secs(2));
+            }
+            ShellEvent::Message(text) => {
+                pane.told = Some(text.clone());
+                self.call_user(session, &text);
+            }
         }
     }
 
@@ -5643,13 +5729,14 @@ impl ApplicationHandler<UserEvent> for App {
             self.redraw_all();
         }
         let keeps = self.keep_windows();
+        let looks = self.look_aside();
         let next = self.windows.values().filter(|w| w.blinking(&self.config)).map(|w| {
             let blinks = w.typed.elapsed().as_millis() / BLINK.as_millis();
             w.typed + BLINK * (blinks as u32 + 1)
         });
         let next = next.chain(self.windows.values().filter(|w| !w.hidden).filter_map(|w| w.next_frame));
         let next = next.chain(self.told.as_ref().map(|told| told.1));
-        let next = next.chain(keeps);
+        let next = next.chain(keeps).chain(looks);
         event_loop.set_control_flow(next.min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -5723,6 +5810,18 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some(win) = self.windows.get_mut(&id) {
                     win.form.iter_mut().for_each(|form| form.take_file(&file.to_string_lossy()));
                     win.window.request_redraw();
+                }
+            }
+            UserEvent::Aside(all) => {
+                self.looking = false;
+                for (session, aside) in all {
+                    let Some((id, i, j)) = self.find(session) else { continue };
+                    let Some(win) = self.windows.get_mut(&id) else { continue };
+                    let pane = &mut win.tabs[i].panes[j];
+                    if pane.aside != aside {
+                        pane.aside = aside;
+                        win.window.request_redraw();
+                    }
                 }
             }
             UserEvent::Answer(id, answer) => {
@@ -5902,6 +6001,9 @@ impl ApplicationHandler<UserEvent> for App {
                     win.let_go();
                 }
                 win.typed = Instant::now();
+                if focused {
+                    self.look_at_asides = Some(Instant::now());
+                }
                 if let Some(pane) = win.pane_mut()
                     && pane.session.term.lock().mode().contains(TermMode::FOCUS_IN_OUT)
                 {

@@ -6,6 +6,7 @@ mod log;
 mod access;
 mod agents;
 mod app;
+mod aside;
 mod backdrop;
 mod bidi;
 mod blocks;
@@ -112,6 +113,8 @@ pub enum UserEvent {
     Sessions(String, std::sync::mpsc::SyncSender<Result<String, String>>),
     /// What a script or an agent wants, and where the answer goes.
     Control(Box<serde_json::Value>, app::Reply),
+    /// What the sidebar says about these sessions.
+    Aside(Vec<(u64, aside::Aside)>),
     /// The command that a local model made, or why there is none.
     Answer(WindowId, Result<String, String>),
     /// What to type in these sessions, so that their agents go on.

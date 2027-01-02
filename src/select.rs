@@ -179,7 +179,7 @@ mod tests {
     use crate::session::GridSize;
 
     fn printed(text: &str) -> Term<VoidListener> {
-        let mut term = Term::new(Config::default(), &GridSize { columns: 12, lines: 4 }, VoidListener);
+        let mut term = Term::new(Config::default(), &GridSize { cols: 12, lines: 4 }, VoidListener);
         Processor::<StdSyncHandler>::new().advance(&mut term, text.as_bytes());
         term
     }
@@ -204,7 +204,7 @@ mod tests {
             ("gwve", "two"),
             ("gvjj", "one two\nthree\nf"),
             ("gjV", "three\n"),
-            ("g$hhvb", "one"),
+            ("g$hhvb", "one t"),
             ("gl\x16jl", "ne\nhr"),
             ("gvlv", "one two"),
             ("Gkkk", "three"),

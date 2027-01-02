@@ -105,6 +105,8 @@ pub struct Session {
     pub away: Option<String>,
     /// The key for the marks from there.
     pub guest: Guest,
+    /// Its shell, if that runs on this computer.
+    pub pid: Option<u32>,
     /// Windows started the program and put it here.
     pub adopted: bool,
 }
@@ -158,10 +160,14 @@ impl Session {
         let listener = Listener { id, proxy: proxy.clone() };
         let term = Arc::new(FairMutex::new(Term::new(term_config(config), &size, listener)));
         let pty = tty::new(&options, size.window_size(cell), id).map_err(|e| format!("Could not start {name}: {e}"))?;
+        #[cfg(windows)]
+        let pid = pty.child_watcher().pid().map(Into::into);
+        #[cfg(not(windows))]
+        let pid = Some(pty.child().id());
         let guest = Guest::default();
         let source = pty::Source::Shell(pty, key, guest.clone());
         let mut session = Self::attach(id, name, has_marks, term, proxy, source)?;
-        session.guest = guest;
+        (session.guest, session.pid) = (guest, pid);
         session.pictures().unit = pictures::unit(cell);
         Ok(session)
     }
@@ -297,6 +303,7 @@ impl Session {
             peer: false,
             away: None,
             guest: Guest::default(),
+            pid: None,
             adopted: false,
         })
     }
@@ -510,7 +517,7 @@ mod tests {
             lock(&marked).apply(&mark, term);
             None
         };
-        let source = pty::Source::Shell(tty::new(&options, cell(wide), 0).unwrap(), launch.key);
+        let source = pty::Source::Shell(tty::new(&options, cell(wide), 0).unwrap(), launch.key, Guest::default());
         let shell = pty::spawn(source, term.clone(), Arc::default(), VoidListener, on_mark, || {}).unwrap();
         let wait = |what: &dyn Fn() -> bool| {
             let start = std::time::Instant::now();

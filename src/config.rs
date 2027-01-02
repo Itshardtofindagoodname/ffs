@@ -175,6 +175,8 @@ pub struct Tabs {
     pub place: TabPlaces,
     /// Whether the sidebar is open. The tabs are in it then, not in their row.
     pub sidebar: bool,
+    /// It also says the pull request, open ports and the last words of agents.
+    pub info: bool,
     pub style: TabStyle,
     pub label: TabLabel,
     pub width: TabWidth,
@@ -185,6 +187,7 @@ impl Default for Tabs {
         Self {
             place: TabPlaces::TopLeft,
             sidebar: true,
+            info: true,
             style: TabStyle::Pill,
             label: TabLabel::Shell,
             width: TabWidth::Fit,

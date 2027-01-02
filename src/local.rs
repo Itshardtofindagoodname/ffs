@@ -96,8 +96,11 @@ fn line_of(answer: &str) -> Option<String> {
     (!line.trim().is_empty()).then(|| line.trim().to_owned())
 }
 
+/// Variables and arguments.
+type Start = (Vec<(&'static str, String)>, Vec<String>);
+
 /// What an agent needs to use this model and no other: variables and arguments.
-fn start(agent: &str, address: &str, model: &str) -> Option<(Vec<(&'static str, String)>, Vec<String>)> {
+fn start(agent: &str, address: &str, model: &str) -> Option<Start> {
     let address = address.trim_end_matches('/');
     let (api, text) = (format!("{address}/v1"), |text: &str| text.to_owned());
     Some(match agent {
@@ -148,6 +151,19 @@ fn start(agent: &str, address: &str, model: &str) -> Option<(Vec<(&'static str, 
         }
         _ => return None,
     })
+}
+
+/// Since version 2 opencode has one server for all its windows, which would not get to know about the model.
+fn shares_server(opencode: &std::path::Path) -> bool {
+    let mut command = Command::new(opencode);
+    platform::no_window(&mut command);
+    let said = command.arg("--version").stdin(Stdio::null()).output().map(|done| done.stdout).unwrap_or_default();
+    let number: String = String::from_utf8_lossy(&said)
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    number.parse::<u32>().is_ok_and(|major| major >= 2)
 }
 
 /// What to type to start an agent with one of them.
@@ -204,6 +220,10 @@ fn answer(args: &[&str]) -> Result<ExitCode, String> {
             }
             let program = agents::program(agent).ok_or_else(|| format!("{agent} is not installed."))?;
             let (env, args) = start(agent, &config.local_model_address, &model).ok_or("This agent cannot do that.")?;
+            let mut args = args;
+            if *agent == "opencode" && shares_server(&program) {
+                args.push("--standalone".into());
+            }
             let done = Command::new(program).envs(env).args(args).args(rest).status();
             let done = done.map_err(|e| format!("Could not start {agent}: {e}"))?;
             return Ok(ExitCode::from(done.code().unwrap_or(1) as u8));

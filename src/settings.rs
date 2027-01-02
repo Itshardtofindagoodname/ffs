@@ -59,7 +59,7 @@ const CURSOR_ANIMATIONS: [&str; 10] =
 const NOTCHES: [&str; 7] =
     ["top-left", "top-middle", "top-right", "bottom-left", "bottom-middle", "bottom-right", "off"];
 
-static SETTINGS: [Setting; 64] = [
+static SETTINGS: [Setting; 65] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -88,6 +88,7 @@ static SETTINGS: [Setting; 64] = [
     setting("cursor-animation", &["cursor", "animation"], "When it moves", Choice(&CURSOR_ANIMATIONS)),
     setting("tabs", &["tabs", "place"], "Position", Choice(&["top/left", "top/right", "bottom/left", "bottom/right"])),
     setting("sidebar", &["tabs", "sidebar"], "Sidebar", Switch),
+    setting("sidebar-info", &["tabs", "info"], "More in the sidebar", Switch),
     setting("tab-style", &["tabs", "style"], "Style", Choice(&["pill", "line", "block", "plain"])),
     setting("tab-label", &["tabs", "label"], "Name", Choice(&["shell", "folder", "both"])),
     setting("tab-width", &["tabs", "width"], "Width", Choice(&["fit", "equal"])),
@@ -687,7 +688,7 @@ impl Panel {
             2 => {
                 let mut pins = vec![Row::Pins(config.pins.clone())];
                 pins.extend(self.pin.and_then(|k| Some(Row::PinLook(k, config.pins.get(k)?.clone()))));
-                let place = section("Layout", named(&["tabs", "sidebar", "tab-style"]));
+                let place = section("Layout", named(&["tabs", "sidebar", "sidebar-info", "tab-style"]));
                 place.chain(section("Pins", pins)).chain(section("Names", named(&["tab-label", "tab-width"]))).collect()
             }
             3 => {
@@ -1787,6 +1788,7 @@ fn hint(name: &str) -> &'static str {
         "suggestions" => "From what you ran before",
         "tabs" => "The row of the tabs, and the side the sidebar opens at",
         "sidebar" => "The tabs move into it, with their folders",
+        "sidebar-info" => "The pull request of the branch, open ports, and what an agent said last",
         "tab-label" => "What a tab says while no program runs",
         "cursor-glow" => "A soft light around it",
         "cursor-motion" => "On the way to the next letter",

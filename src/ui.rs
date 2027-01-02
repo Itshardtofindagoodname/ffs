@@ -166,6 +166,8 @@ pub struct Tab {
     pub label: String,
     /// Below the label, when the tabs are at the side.
     pub about: String,
+    /// More lines below that.
+    pub more: Vec<String>,
     pub icon: char,
     pub dot: Option<Rgb>,
     /// Then its pin is shown instead.
@@ -958,6 +960,16 @@ fn tab_end(
     }
 }
 
+/// Which rows are shown, from where and how many. The one in use is always among them.
+fn fitting(heights: &[f32], room: f32, current: Option<usize>) -> (usize, usize) {
+    let fits = |from: usize| {
+        let mut left = room;
+        heights[from..].iter().take_while(|h| (left >= **h).then(|| left -= **h).is_some()).count()
+    };
+    let first = current.map_or(0, |at| (0..=at).find(|&from| from + fits(from) > at).unwrap_or(at));
+    (first, fits(first).max(1).min(heights.len() - first))
+}
+
 /// Tabs below each other, with what is in them, and the settings at the bottom.
 fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui, hits: &mut Vec<(Rect, Action)>) {
     let s = view.scale;
@@ -967,7 +979,7 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
     let edge = if view.tabs_at == TabPlace::Right { 4.0 } else { 8.0 };
     let (x, w) = (area[0] + u(edge), area[2] - u(12.0));
     let (tall, row) = (u(46.0), u(34.0));
-    let step = tall + u(2.0);
+    let high = |i: usize| tall + view.tabs[i].more.len() as f32 * u(15.0);
 
     let mut bottom = area[1] + area[3] - u(8.0) - row;
     let settings = [x, bottom, w, row];
@@ -991,13 +1003,15 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
     // The one in use is always shown.
     let listed: Vec<usize> = (0..view.tabs.len()).filter(|&i| !view.tabs[i].pinned).collect();
     let current = listed.iter().position(|&i| i == view.active);
-    let fit = (((bottom - top - row - u(4.0)) / step) as usize).max(1);
-    let first = current.map_or(0, |at| (at + 1).saturating_sub(fit));
-    let place = |i: usize| [x, top + (i - first) as f32 * step, w, tall];
+    let heights: Vec<f32> = listed.iter().map(|&i| high(i) + u(2.0)).collect();
+    let (first, shown) = fitting(&heights, bottom - top - row - u(4.0), current);
+    let place = |at: usize| {
+        let y = top + heights[first..at].iter().sum::<f32>();
+        [x, y, w, heights[at] - u(2.0)]
+    };
     if let Some(at) = current {
         mark_tab(frame, view, place(at), theme, ui);
     }
-    let shown = listed.len().min(first + fit) - first;
     for (at, &i) in listed.iter().enumerate().skip(first).take(shown) {
         let (tab, rect) = (&view.tabs[i], place(at));
         let [x, y, w, h] = rect;
@@ -1010,20 +1024,27 @@ fn side_tabs(frame: &mut Frame, view: &View, area: Rect, theme: &Theme, ui: &Ui,
             frame.veil(rect, 9.0 * s, theme.fg, 0.06 * over);
         }
         let on = if active { 1.0 } else { over };
-        frame.icon(tab.icon, x + u(20.0), y + h / 2.0, ICON * s, mix(ui.muted, theme.fg, on));
+        frame.icon(tab.icon, x + u(20.0), y + tall / 2.0, ICON * s, mix(ui.muted, theme.fg, on));
         let tools = if over > 0.5 { 50.0 } else { 28.0 };
         let (left, room) = (x + u(38.0), w - u(38.0) - u(tools));
         let font = if active { SemiBold } else { Medium };
         let color = mix(ui.muted, theme.fg, on);
         if tab.about.is_empty() {
-            frame.label(&tab.label, (left, y + h / 2.0), font, 13.0 * s, color, room);
+            frame.label(&tab.label, (left, y + tall / 2.0), font, 13.0 * s, color, room);
         } else {
             frame.label(&tab.label, (left, y + u(15.5)), font, 13.0 * s, color, room);
             frame.label(&tab.about, (left, y + u(32.0)), Medium, 11.0 * s, ui.muted, room);
         }
-        tab_end(frame, view, i, rect, over, look, hits);
+        for (n, line) in tab.more.iter().enumerate() {
+            let mid = y + u(47.0) + n as f32 * u(15.0);
+            frame.label(line, (left, mid), Medium, 11.0 * s, ui.muted, w - u(38.0) - u(10.0));
+        }
+        tab_end(frame, view, i, [x, y, w, tall], over, look, hits);
+        if h > tall {
+            hits.push(([x, y + tall, w, h - tall], Action::Tab(i)));
+        }
     }
-    let new = [x, top + shown as f32 * step, w, row];
+    let new = [x, top + heights[first..first + shown].iter().sum::<f32>(), w, row];
     side_row(frame, view, icon::ADD, "New tab", new, Action::NewTab, look, hits);
     let other = [x + w - u(32.0), new[1] + u(4.0), u(26.0), u(26.0)];
     button(frame, icon::DOWN, other, Action::OtherShell, view.mouse, look, hits);
@@ -1428,6 +1449,16 @@ fn draw_palette(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tab_in_use_is_always_listed() {
+        let rows = [48.0, 78.0, 48.0, 63.0, 48.0];
+        assert_eq!(fitting(&rows, 500.0, Some(4)), (0, 5));
+        assert_eq!(fitting(&rows, 130.0, Some(0)), (0, 2));
+        assert_eq!(fitting(&rows, 130.0, Some(4)), (3, 2));
+        assert_eq!(fitting(&rows, 10.0, Some(2)), (2, 1));
+        assert_eq!(fitting(&[], 100.0, None), (0, 0));
+    }
 
     #[test]
     fn tabs_and_panes_share_the_window_without_a_gap() {

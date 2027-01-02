@@ -171,7 +171,7 @@ impl App {
     /// Before the first window. Returns the last one that came back.
     pub(super) fn restore(&mut self, event_loop: &ActiveEventLoop) -> Option<WindowId> {
         self.keeper.on = true;
-        let Some(saved) = self.keeper.old.take() else { return None };
+        let saved = self.keeper.old.take()?;
         let (mut last, mut agents) = (None, Vec::new());
         for window in saved.windows {
             let Some(id) = self.new_window(event_loop, false) else { continue };

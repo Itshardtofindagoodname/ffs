@@ -571,11 +571,51 @@ fn edges(file: &Path) -> Option<[Vec<Value>; 2]> {
 }
 
 /// A file for each session, in a folder that is named after the one it ran in.
-fn of_claude(home: &Path, folder: &Path) -> Vec<Saved> {
+fn files_of_claude(home: &Path, folder: &Path) -> impl Iterator<Item = PathBuf> {
     let name = folder.to_string_lossy();
     let name: String =
         name.trim_end_matches(['/', '\\']).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let files = inside(&home.join("projects").join(name)).filter(|f| f.extension().is_some_and(|e| e == "jsonl"));
+    inside(&home.join("projects").join(name)).filter(|f| f.extension().is_some_and(|e| e == "jsonl"))
+}
+
+/// What an agent that runs since then has said last. The others tell it as a notification, if at all.
+pub fn last_words(program: &str, folder: &Path, since: SystemTime) -> Option<String> {
+    let (file, at) = match program {
+        "claude" => newest(files_of_claude(&home("CLAUDE_CONFIG_DIR", ".claude"), folder), 1).pop()?,
+        "codex" => {
+            let days = inside(&home("CODEX_HOME", ".codex").join("sessions"));
+            let files =
+                days.flat_map(|year| inside(&year)).flat_map(|month| inside(&month)).flat_map(|day| inside(&day));
+            newest(files, 20).into_iter().find(|(file, _)| {
+                let first =
+                    std::fs::File::open(file).ok().and_then(|f| std::io::BufReader::new(f).lines().next()?.ok());
+                let first: Option<Value> = first.and_then(|line| serde_json::from_str(&line).ok());
+                first.is_some_and(|first| first["payload"]["cwd"].as_str().is_some_and(|cwd| same_folder(cwd, folder)))
+            })?
+        }
+        _ => return None,
+    };
+    if at < since {
+        return None;
+    }
+    crate::aside::from_the_end(&file)?.iter().find_map(words_of)
+}
+
+/// The text in a line of a session, if the agent said it.
+fn words_of(line: &Value) -> Option<String> {
+    let said = match line["type"].as_str()? {
+        "assistant" if line["isSidechain"] != true => {
+            line["message"]["content"].as_array()?.iter().rev().find_map(|part| part["text"].as_str())?
+        }
+        "event_msg" if line["payload"]["type"] == "agent_message" => line["payload"]["message"].as_str()?,
+        _ => return None,
+    };
+    let first = said.lines().map(|line| line.trim_start_matches(['#', '*', '-', '>', ' '])).find(|l| !l.is_empty())?;
+    Some(one_line(&first.replace("**", "").replace('`', "")))
+}
+
+fn of_claude(home: &Path, folder: &Path) -> Vec<Saved> {
+    let files = files_of_claude(home, folder);
     let read = |(file, at): (PathBuf, SystemTime)| {
         let id = file.file_stem()?.to_str()?.to_owned();
         let [start, end] = edges(&file)?;
@@ -909,6 +949,18 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+
+    #[test]
+    fn the_last_words_of_an_agent() {
+        let claude = json!({ "type": "assistant", "message": { "content": [
+            { "type": "text", "text": "\n## **All** tests `pass`\nmore" }, { "type": "tool_use", "name": "x" }] } });
+        assert_eq!(words_of(&claude).as_deref(), Some("All tests pass"));
+        let codex = json!({ "type": "event_msg", "payload": { "type": "agent_message", "message": "Done." } });
+        assert_eq!(words_of(&codex).as_deref(), Some("Done."));
+        for other in [json!({ "type": "user", "message": { "content": "hi" } }), json!({}), json!([1])] {
+            assert_eq!(words_of(&other), None);
+        }
+    }
 
     #[test]
     fn only_a_new_claude_gets_the_add_on() {
