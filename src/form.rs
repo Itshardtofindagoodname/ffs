@@ -1,5 +1,6 @@
 //! The small dialogs of git: a commit, a branch, a pull request, and questions before something is lost.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,7 @@ pub enum Part {
 }
 
 struct Field {
-    label: &'static str,
+    label: Cow<'static, str>,
     hint: String,
     text: String,
     /// Where the cursor is, in bytes.
@@ -44,8 +45,8 @@ struct Field {
 }
 
 impl Field {
-    fn new(label: &'static str, hint: &str, text: &str) -> Self {
-        Self { label, hint: hint.into(), text: text.into(), at: text.len(), lines: 1, choices: None }
+    fn new(label: impl Into<Cow<'static, str>>, hint: &str, text: &str) -> Self {
+        Self { label: label.into(), hint: hint.into(), text: text.into(), at: text.len(), lines: 1, choices: None }
     }
 
     fn insert(&mut self, text: &str) {
@@ -117,6 +118,12 @@ enum What {
     Allow(String),
     /// A theme for the prompt, from a file or an address.
     Prompt,
+    /// A command with blanks.
+    Fill(String),
+    /// A command to keep.
+    Save,
+    /// What a local model shall make a command for.
+    Ask,
 }
 
 pub struct Form {
@@ -161,6 +168,39 @@ pub enum Next {
     PromptFile,
     /// Add it, under this name.
     Prompt(String, String),
+    /// Keep this command, under the first name.
+    Save(String, String),
+    Ask(String),
+}
+
+/// The blanks of a command, {{name}} or {{name=what it usually is}}. Each one once.
+pub fn blanks(command: &str) -> Vec<(&str, &str)> {
+    let mut all: Vec<(&str, &str)> = Vec::new();
+    for part in command.split("{{").skip(1).filter_map(|part| part.split_once("}}")) {
+        let (name, usual) = part.0.split_once('=').unwrap_or((part.0, ""));
+        if !name.trim().is_empty() && !all.iter().any(|(old, _)| *old == name.trim()) {
+            all.push((name.trim(), usual));
+        }
+    }
+    all
+}
+
+/// The command with its blanks filled in, in the order of `blanks`.
+fn fill(command: &str, with: impl Fn(usize) -> String) -> String {
+    let names = blanks(command);
+    let mut out = String::new();
+    for (i, part) in command.split("{{").enumerate() {
+        let blank = part.split_once("}}").filter(|_| i > 0);
+        let at = blank.and_then(|(blank, _)| {
+            let name = blank.split('=').next()?.trim();
+            names.iter().position(|(other, _)| *other == name)
+        });
+        match (blank, at) {
+            (Some((_, rest)), Some(at)) => out += &(with(at) + rest),
+            _ => out += &format!("{}{part}", if i > 0 { "{{" } else { "" }),
+        }
+    }
+    out
 }
 
 /// How long a question that nobody asked for has to be there before Enter counts.
@@ -378,6 +418,35 @@ impl Form {
         form
     }
 
+    pub fn fill(name: &str, command: String) -> Self {
+        let fields: Vec<_> =
+            blanks(&command).into_iter().map(|(name, usual)| Field::new(name.to_owned(), "", usual)).collect();
+        let about = format!("It is typed for you, and runs when you press Enter there: {command}");
+        let mut form = Self::new(PathBuf::new(), What::Fill(command), name.into(), about, vec!["Type it"]);
+        form.fields = fields;
+        form
+    }
+
+    pub fn save(command: &str) -> Self {
+        let about = "It is in the command palette then. A part like {{branch}} or {{branch=main}} is asked for.";
+        let buttons = vec!["Save it"];
+        let mut form = Self::new(PathBuf::new(), What::Save, "Save a command".into(), about.into(), buttons);
+        form.fields = vec![Field::new("Name", "Undo the last commit", ""), Field::new("Command", "", command)];
+        form
+    }
+
+    pub fn ask(address: &str) -> Self {
+        let about = format!("Only the model at {address} gets to know it. The command is typed for you, not run.");
+        let title = "What do you want to do?";
+        let mut form = Self::new(PathBuf::new(), What::Ask, title.into(), about, vec!["Ask"]);
+        form.fields = vec![Field::new("In your words", "find files larger than 100 MB", "")];
+        form
+    }
+
+    pub fn is_ask(&self) -> bool {
+        matches!(self.what, What::Ask)
+    }
+
     /// The file that was chosen for the theme of a prompt.
     pub fn take_file(&mut self, file: &str) {
         if let (What::Prompt, Some(field)) = (&self.what, self.fields.first_mut()) {
@@ -436,7 +505,7 @@ impl Form {
 
     /// For a screen reader.
     pub fn said(&self) -> String {
-        let field = self.fields.get(self.focus).map_or("", |field| field.label);
+        let field = self.fields.get(self.focus).map_or("", |field| &*field.label);
         [self.title.as_str(), &self.about, &self.wrong, field].join("\n").trim().to_owned()
     }
 
@@ -466,7 +535,12 @@ impl Form {
         if matches!(self.what, What::Prompt) && button == 1 {
             return Next::PromptFile;
         }
+        if let What::Fill(command) = &self.what {
+            return Next::Type(fill(command, |i| self.fields.get(i).map(|f| f.text.clone()).unwrap_or_default()));
+        }
         let wrong = match &self.what {
+            What::Save if text(0).is_empty() || text(1).is_empty() => "It needs a name and a command.",
+            What::Ask if text(0).is_empty() => "Say what you want to do.",
             What::Prompt if text(0).is_empty() => "Choose a file, or paste an address.",
             What::Commit if text(0).is_empty() && !self.amend => "A commit needs a message.",
             What::Commit if files().is_empty() && !self.amend && !self.merging => "Choose at least one file.",
@@ -481,6 +555,11 @@ impl Form {
         self.busy = true;
         if matches!(self.what, What::Prompt) {
             return Next::Prompt(text(0), text(1));
+        }
+        match self.what {
+            What::Save => return Next::Save(text(0), text(1)),
+            What::Ask => return Next::Ask(text(0)),
+            _ => {}
         }
         // Nobody types spaces into the name of a branch on purpose.
         let name = || text(0).split_whitespace().collect::<Vec<_>>().join("-");
@@ -498,7 +577,7 @@ impl Form {
             What::Rename(old) => Do::Rename(old.clone(), name()),
             What::Request => Do::Request { title: text(0), about: text(1), base: text(2) },
             What::Sure(what) => what.clone(),
-            What::Paste(_) | What::Page(..) | What::Allow(_) | What::Worktree(_) | What::Prompt => return Next::Stay,
+            _ => return Next::Stay,
         })
     }
 
@@ -651,7 +730,7 @@ impl Form {
         }
         let mut chosen = [0.0; 4];
         for (i, field) in self.fields.iter().enumerate() {
-            frame.label(field.label, (left, top + u(8.0)), SemiBold, 12.0 * s, ui.muted, inner);
+            frame.label(&field.label, (left, top + u(8.0)), SemiBold, 12.0 * s, ui.muted, inner);
             let area = [left, top + u(22.0), inner, field.lines as f32 * u(19.0) + u(16.0)];
             let area = if field.choices.is_some() {
                 let refresh = [right - area[3], area[1], area[3], area[3]];

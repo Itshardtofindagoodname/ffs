@@ -32,6 +32,8 @@ pub enum Act {
     Worktree(Place),
     /// The question before the worktree goes.
     AskLeave,
+    /// An agent with a model on this computer.
+    Local(Place),
     /// The list of their sessions, to pin one or to go on with it.
     Sessions(Place, bool),
     Unpin(usize),
@@ -187,7 +189,13 @@ impl Menu {
         let pin = Entry::new(icon::PIN, "Pin an agent or a session...", Act::Sessions(place.clone(), true));
         let tree = Entry::new(icon::BRANCH, "In a worktree of its own...", Act::Worktree(place.clone()));
         let in_git = crate::shell::branch(&place.folder).is_some();
-        entries.extend([tree.only_if(in_git).apart(), old.only_if(any), pin.only_if(any && pins < PINS)]);
+        let local = Entry::new(icon::LAPTOP, "With a local model...", Act::Local(place.clone()));
+        entries.extend([
+            tree.only_if(in_git).apart(),
+            local.only_if(any),
+            old.only_if(any),
+            pin.only_if(any && pins < PINS),
+        ]);
         Self { title: "Open with agent".into(), about, ..Self::new(at, entries) }
     }
 

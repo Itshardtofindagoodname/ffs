@@ -71,7 +71,8 @@ impl Keeper {
 }
 
 fn save_pane(pane: &Pane) -> SavedPane {
-    let agent = pane.agent();
+    let local = pane.session.blocks().current().is_some_and(|(line, _)| Agent::is_local(line));
+    let agent = pane.agent().filter(|_| !local);
     let since = agent.as_ref().and_then(|agent| agent.2.duration_since(SystemTime::UNIX_EPOCH).ok());
     SavedPane {
         folder: own_folder(pane),

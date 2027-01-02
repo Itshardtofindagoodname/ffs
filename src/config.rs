@@ -332,6 +332,28 @@ pub struct Config {
     pub shell: Option<Shell>,
     /// More to choose from than ffs finds.
     pub shells: Vec<Named>,
+    /// Commands to choose from, with blanks like {{name}}.
+    pub commands: Vec<Saved>,
+    /// More than addresses and files that can be clicked.
+    pub links: Vec<Pattern>,
+    /// The one to take, or the first that is there.
+    pub local_model: String,
+    pub local_model_address: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saved {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pattern {
+    pub pattern: String,
+    /// What was found is $0, and its groups are $1 and so on.
+    pub address: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -409,6 +431,10 @@ impl Default for Config {
             keys: Keys::new(),
             shell: None,
             shells: Vec::new(),
+            commands: Vec::new(),
+            links: Vec::new(),
+            local_model: String::new(),
+            local_model_address: "http://127.0.0.1:11434".into(),
         }
     }
 }
@@ -498,6 +524,18 @@ impl Config {
             if let Some(session) = pin.session.as_ref().filter(|session| !agents::is_session(session)) {
                 return Err(format!("ffs.toml: \"{session}\" cannot be the session of a pin"));
             }
+        }
+        for Saved { name, command } in &config.commands {
+            if name.trim().is_empty() || command.trim().is_empty() || command.contains(|c: char| c.is_control()) {
+                return Err(format!("ffs.toml: the command \"{name}\" needs a name, and one line to type"));
+            }
+        }
+        crate::links::Own::new(&config.links).map_err(|e| format!("ffs.toml: {e}"))?;
+        if !config.local_model.is_empty() && !crate::local::is_model(&config.local_model) {
+            return Err(format!("ffs.toml: \"{}\" cannot be the name of a model", config.local_model));
+        }
+        if !crate::local::is_address(&config.local_model_address) {
+            return Err("ffs.toml: local_model_address has to be like http://127.0.0.1:11434".into());
         }
         // This backdrop was there until 4.0.
         if config.wallpaper.image == "bubbles" {

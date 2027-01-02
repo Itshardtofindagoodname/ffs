@@ -261,6 +261,26 @@ fn edit(text: &str, path: &[&str], mut value: Value) -> Result<String, String> {
     Ok(text)
 }
 
+/// For `ffs local`.
+pub fn write_local(text: &str, key: &str, value: &str) -> Result<String, String> {
+    edit(text, &[key], value.into())
+}
+
+/// Adds one to the commands of the user.
+pub fn write_command(text: &str, name: &str, command: &str) -> Result<String, String> {
+    Config::parse(text)?;
+    let mut doc: DocumentMut = text.parse().map_err(|e| format!("ffs.toml: {e}"))?;
+    let all = doc.entry("commands").or_insert(Item::ArrayOfTables(Default::default()));
+    let all = all.as_array_of_tables_mut().ok_or("Write [[commands]] in ffs.toml first, one for each command.")?;
+    let mut table = Table::new();
+    table.insert("name", toml_edit::value(name));
+    table.insert("command", toml_edit::value(command));
+    all.push(table);
+    let text = doc.to_string();
+    Config::parse(&text)?;
+    Ok(text)
+}
+
 pub fn write_key(text: &str, id: &str, chord: &str) -> Result<String, String> {
     edit(text, &["keys", id], chord.into())
 }

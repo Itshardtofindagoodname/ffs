@@ -3,6 +3,7 @@ mod restore;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -12,6 +13,7 @@ use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{ClipboardType, TermMode};
+use alacritty_terminal::vi_mode::ViMotion;
 use alacritty_terminal::vte::ansi::Rgb as TermRgb;
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -49,6 +51,7 @@ use crate::remote::peer::Peer;
 use crate::remote::{self, Ask, Info, Newcomer, Wire};
 use crate::resident::Request;
 use crate::search::Search;
+use crate::select::{self, Select, Step};
 use crate::session::{GridSize, Session, ShellEvent};
 use crate::settings::{self, Kind, Panel, Row as SettingRow};
 use crate::theme::{Rgb, Theme};
@@ -56,7 +59,7 @@ use crate::ui::{self, Action, Find, Show};
 use crate::update::{self, State};
 use crate::video::{self, Player};
 use crate::warm::{self, Spare};
-use crate::{UserEvent, access, blocks, draw, font, keys, packs, platform, prompt, shell, trace, tray};
+use crate::{UserEvent, access, blocks, draw, font, form, keys, local, packs, platform, prompt, shell, trace, tray};
 
 pub use control::Reply;
 
@@ -228,6 +231,8 @@ struct Palette {
     branches: Option<(PathBuf, Want, Vec<git::Branch>)>,
     /// The server is being asked for more of them.
     refreshing: bool,
+    /// Lists agents with the local models they can use.
+    local: Option<(Place, Vec<(&'static Agent, String)>)>,
     /// Lists agents and their sessions, to pin one or to go on with it.
     agents: Option<(Place, bool, Vec<Past>)>,
     /// Lists detached tabs: the first session of each, its name, and what it does.
@@ -241,6 +246,10 @@ struct Suggest {
 }
 
 struct Win {
+    /// While the keys select in the scrollback.
+    select: Option<Select>,
+    /// What the user wants to click besides addresses and files.
+    own: Rc<links::Own>,
     // Declared before `window`, so it is dropped first.
     surface: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
     /// For screen readers, and what they have said.
@@ -836,7 +845,7 @@ impl Win {
             return None;
         }
         let at = Point::new(row.line, Column(column));
-        let link = links::at(&pane.session.term.lock(), at, pane.session.folder.as_deref());
+        let link = links::at(&pane.session.term.lock(), at, pane.session.folder.as_deref(), &self.own);
         link.filter(|link| !(pane.session.elsewhere() && matches!(link.target, Target::File(..))))
     }
 
@@ -875,29 +884,36 @@ impl Win {
     fn reveal_hit(&mut self, config: &Config) {
         self.window.request_redraw();
         let Some(search) = &self.search else { return };
-        let (Some(hit), Some(pane)) = (search.hits.get(search.current), self.pane()) else { return };
+        let Some(hit) = search.hits.get(search.current) else { return };
+        self.reveal(hit[0].0, config);
+    }
+
+    /// Shows a line, counted from the top of the scrollback. Returns the first column of it that can be seen, if any.
+    fn reveal(&self, line: i32, config: &Config) -> Option<usize> {
+        let pane = self.pane()?;
         let mut term = pane.session.term.lock();
         let mut blocks = pane.session.blocks();
-        let line = hit[0].0 - term.history_size() as i32;
+        let line = line - term.history_size() as i32;
         let shown = |term: &_, blocks: &blocks::Blocks| {
             let field = Field { columns: usize::MAX, lines: config.input_lines, lead: 2, back: 0 };
             let rows = if pane.boxed { blocks.boxed_rows(term, field).rows } else { blocks.rows(term) };
-            (rows.iter().any(|r| r.line.0 == line), rows.first().map_or(line, |r| r.line.0))
+            (rows.iter().find(|r| r.line.0 == line).map(|r| r.skip), rows.first().map_or(line, |r| r.line.0))
         };
-        if shown(&term, &blocks).0 {
-            return;
+        if let (Some(column), _) = shown(&term, &blocks) {
+            return Some(column);
         }
         blocks.unfold(&term, line);
         let middle = pane.grid.lines as i32 / 2;
         let offset = (middle - line).clamp(0, term.history_size() as i32) - term.grid().display_offset() as i32;
         term.scroll_display(Scroll::Delta(offset));
         // The layout with an input box counts from the last line of output.
-        while let (false, first) = shown(&term, &blocks)
+        while let (None, first) = shown(&term, &blocks)
             && first < line
             && term.grid().display_offset() > 0
         {
             term.scroll_display(Scroll::Delta(-1));
         }
+        shown(&term, &blocks).0
     }
 
     /// Column and line as programs count them.
@@ -1255,6 +1271,10 @@ impl Win {
                             found.extend(hit.iter().map(part));
                         }
                     }
+                    if let Some(select) = self.select.as_ref().filter(|select| select.session == pane.session.id) {
+                        let at = select.point(&term);
+                        found.push((at.line.0, at.column.0..at.column.0 + 1, true));
+                    }
                     let link = self.link.as_ref().map_or(&[][..], |link| &link.cells);
                     draw::highlights(&mut frame, &drawing, &found, link, theme);
                 }
@@ -1523,6 +1543,18 @@ impl Win {
                 })
                 .collect();
         }
+        if let Some((_, all)) = &palette.local {
+            let query = palette.query.to_lowercase();
+            return all
+                .iter()
+                .enumerate()
+                .map(|(i, (agent, model))| (ui::icon::ROBOT, agent.name.into(), model.clone(), Command::Local(i)))
+                .filter(|(_, name, model, _): &(char, String, String, Command)| {
+                    let text = format!("{name} {model}").to_lowercase();
+                    query.split_whitespace().all(|word| text.contains(word))
+                })
+                .collect();
+        }
         if let Some(sessions) = &palette.sessions {
             let query = palette.query.to_lowercase();
             let all = sessions.iter().enumerate();
@@ -1557,7 +1589,14 @@ impl Win {
                 .collect();
         }
         let tabs: Vec<String> = self.tabs.iter().map(|t| t.label(TabLabel::Both)).collect();
-        command::search(&palette.query, if tabs.len() > 1 { &tabs } else { &[] }, &config.keys)
+        let mut all = command::search(&palette.query, if tabs.len() > 1 { &tabs } else { &[] }, &config.keys);
+        let query = palette.query.to_lowercase();
+        let saved = config.commands.iter().enumerate().filter(|(_, saved)| {
+            let text = format!("{} {}", saved.name, saved.command).to_lowercase();
+            query.split_whitespace().all(|word| text.contains(word))
+        });
+        all.extend(saved.map(|(i, s)| (ui::icon::HISTORY, s.name.clone(), "saved".into(), Command::Saved(i))));
+        all
     }
 }
 
@@ -1789,6 +1828,8 @@ impl App {
             overview: None,
             search: None,
             link: None,
+            select: None,
+            own: own_links(&self.config),
             dragging: None,
             held: None,
             tabs_at: self.config.tabs_at(false),
@@ -2382,6 +2423,48 @@ impl App {
             }
             (Some((&"state", _)), _) => {}
             (Some((&"leave", _)), Some(id)) => self.ask_git(id, self.folder(id), git::Ask::Leave),
+            (Some((&"form", text)), Some(id)) => {
+                let form = self.windows.get_mut(&id).and_then(|win| win.form.as_mut()).ok_or("There is no form.")?;
+                let next = match text {
+                    [] => return Ok(form.said()),
+                    ["Enter"] => form.key(&Key::Named(NamedKey::Enter), None, ModifiersState::empty()),
+                    ["Tab"] => form.key(&Key::Named(NamedKey::Tab), None, ModifiersState::empty()),
+                    text => {
+                        form.insert(&text.join(" "));
+                        Next::Stay
+                    }
+                };
+                self.form_next(event_loop, id, next);
+            }
+            (Some((&"key", keys)), Some(id)) => {
+                for key in keys {
+                    let (mods, key) = match key.strip_prefix('^') {
+                        Some(key) if !key.is_empty() => (ModifiersState::CONTROL, key),
+                        _ => (ModifiersState::empty(), *key),
+                    };
+                    let key = match key {
+                        "Escape" => Key::Named(NamedKey::Escape),
+                        "Enter" => Key::Named(NamedKey::Enter),
+                        key => Key::Character(key.into()),
+                    };
+                    self.select_key(id, &key, mods);
+                }
+                let win = &self.windows[&id];
+                let text = win.pane().and_then(|pane| pane.session.term.lock().selection_to_string());
+                return Ok(format!("{:?} {:?}", win.select.as_ref().map(|select| select.at), text));
+            }
+            (Some((&"find", query)), Some(id)) => {
+                let win = self.windows.get_mut(&id).ok_or("There is no window.")?;
+                win.search.as_mut().ok_or("Nothing is searched.")?.query = query.join(" ");
+                self.search_again(id);
+            }
+            (Some((&"list", query)), Some(id)) => {
+                let win = self.windows.get_mut(&id).ok_or("There is no window.")?;
+                win.palette.get_or_insert_default().query = query.join(" ");
+                let all = self.windows[&id].entries(self.windows[&id].palette.as_ref().unwrap(), &self.config);
+                return Ok(all.into_iter().map(|e| format!("{} {}", e.1, e.2)).collect::<Vec<_>>().join("\n"));
+            }
+            (Some((&"choose", _)), Some(id)) => self.choose(event_loop, id, 0),
             (Some((&"asks", _)), _) => return Ok(self.asks()),
             (Some((&"answer", [yes])), Some(id)) => {
                 let what = self.windows[&id].form.as_ref().and_then(Form::asks_for).ok_or("Nothing is asked.")?;
@@ -2534,6 +2617,10 @@ impl App {
         if shell(&old) != shell(&self.config) {
             // Also one that is still starting.
             (self.spare, self.warming) = (None, None);
+        }
+        if old.links != self.config.links {
+            let own = own_links(&self.config);
+            self.windows.values_mut().for_each(|win| win.own = own.clone());
         }
         if old.drop_down_key != self.config.drop_down_key {
             self.take_hotkey();
@@ -2852,6 +2939,10 @@ impl App {
                 win.palette = Some(Palette { agents: Some((place, pin, all)), ..Palette::default() });
                 self.news = None;
             }
+            agents::News::Local(_, Err(e)) => return self.complain(&e),
+            agents::News::Local(place, Ok(all)) => {
+                win.palette = Some(Palette { local: Some((place, all)), ..Palette::default() });
+            }
             agents::News::Worktree(place, all) => win.form = Some(Form::worktree(place.folder, place.shell, &all)),
             agents::News::Pin(..) => {}
         }
@@ -2968,6 +3059,10 @@ impl App {
             }
             Act::Agent(agent, place) => self.open_agent(id, &place, agent, None),
             Act::Worktree(place) => self.ask_agents(id, move || agents::News::Worktree(place, agents::installed())),
+            Act::Local(place) => {
+                let config = self.config.clone();
+                self.ask_agents(id, move || agents::News::Local(place, agents::with_local(&config)));
+            }
             Act::AskLeave => win.form = Some(Form::leave(repo)),
             Act::Sessions(place, pin) => {
                 self.say("Looking for sessions...");
@@ -3110,6 +3205,22 @@ impl App {
                 std::thread::spawn(move || {
                     let done = prompt::add(&from, Some(name.as_str()).filter(|name| !name.is_empty()));
                     let _ = proxy.send_event(UserEvent::Prompt(id, done));
+                });
+            }
+            Next::Save(name, command) => {
+                win.form = None;
+                let text = settings::file_text().and_then(|text| settings::write_command(&text, &name, &command));
+                let good = text.is_ok();
+                self.change(text, true);
+                if good && self.notice.is_none() {
+                    self.say(&format!("Saved. {name} is in the command palette now."));
+                }
+            }
+            Next::Ask(question) => {
+                let shell = win.pane().map_or(String::new(), |pane| pane.session.shell.clone());
+                let (config, proxy) = (self.config.clone(), self.proxy.clone());
+                std::thread::spawn(move || {
+                    let _ = proxy.send_event(UserEvent::Answer(id, local::ask(&config, &shell, &question)));
                 });
             }
             Next::Worktree(branch, what) => {
@@ -3504,6 +3615,7 @@ impl App {
                 win.palette = Some(Palette { sessions: Some(sessions), ..Palette::default() });
                 win.window.request_redraw();
             }
+            Command::Find if win.select.is_some() && win.search.is_some() => self.find_action(id, Find::Close),
             Command::Find => {
                 win.search = match win.search.take() {
                     None if win.pane().is_some() => {
@@ -3515,10 +3627,12 @@ impl App {
                 };
                 self.search_again(id);
             }
+            Command::Select => self.start_select(id),
             Command::Links => {
                 let Some(pane) = win.pane() else { return };
                 let lines: Vec<i32> = pane.rows.iter().map(|r| r.line.0).collect();
-                let mut links = links::all(&pane.session.term.lock(), &lines, pane.session.folder.as_deref());
+                let folder = pane.session.folder.as_deref();
+                let mut links = links::all(&pane.session.term.lock(), &lines, folder, &win.own);
                 // Files with these names here are other files.
                 links.retain(|link| !(pane.session.elsewhere() && matches!(link, Target::File(..))));
                 if links.is_empty() {
@@ -3529,6 +3643,8 @@ impl App {
             }
             // Only the palette knows which one, see `choose`.
             Command::Link(_) | Command::Join(_) | Command::Branch(_) | Command::Agent(_) | Command::Session(_) => {}
+            Command::Local(_) => {}
+            Command::Save | Command::Saved(_) | Command::Ask => self.use_saved(id, command),
             Command::MovePreview => self.move_preview(id),
             Command::Changes => self.show_changes(id),
             Command::Palette => {
@@ -3661,7 +3777,15 @@ impl App {
                 return win.reveal_hit(&self.config);
             }
             Find::Close => {
-                win.search = None;
+                let search = win.search.take();
+                if let Some(select) = &mut win.select {
+                    if let Some(hit) = search.as_ref().and_then(|search| search.hits.get(search.current)) {
+                        select.at = (hit[0].0, hit[0].1.start);
+                    }
+                    select.search = search;
+                    self.show_select(id);
+                }
+                let Some(win) = self.windows.get_mut(&id) else { return };
                 return win.window.request_redraw();
             }
         }
@@ -3703,6 +3827,123 @@ impl App {
                 if search.query.len() > before {
                     self.search_again(id);
                 }
+            }
+        }
+        true
+    }
+
+    /// Starts to select with the keys, at the last line of the output.
+    fn start_select(&mut self, id: WindowId) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        win.window.request_redraw();
+        if win.select.is_some() {
+            return self.leave_select(id);
+        }
+        let Some(pane) = win.pane() else { return };
+        let Some(row) = pane.rows.iter().rfind(|row| row.skip == 0).or(pane.rows.last()) else { return };
+        let at = (row.line.0 + pane.session.term.lock().history_size() as i32, row.skip);
+        win.select = Some(Select { session: pane.session.id, at, from: None, search: None });
+        (win.search, win.link) = (None, None);
+        self.show_select(id);
+        self.say("The keys select now: h j k l or arrows move, v starts, y copies, / searches, q leaves.");
+    }
+
+    fn leave_select(&mut self, id: WindowId) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        if let Some(select) = win.select.take()
+            && let Some(pane) = win.pane().filter(|pane| pane.session.id == select.session)
+        {
+            pane.session.term.lock().selection = None;
+        }
+        win.window.request_redraw();
+        self.notice = None;
+    }
+
+    /// Scrolls to where the keys are, and selects up to there.
+    fn show_select(&mut self, id: WindowId) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        let Some(at) = win.select.as_ref().map(|select| select.at) else { return };
+        let first = win.reveal(at.0, &self.config);
+        let Some(select) = &mut win.select else { return };
+        // What a prompt covers cannot be seen with an input box.
+        select.at.1 = at.1.max(first.unwrap_or(0));
+        let select = win.select.as_ref().expect("it is there");
+        if let Some(pane) = win.pane() {
+            select.mark(&mut pane.session.term.lock());
+        }
+        win.window.request_redraw();
+    }
+
+    /// The keys while they select. Returns whether this one is not for the shell.
+    fn select_key(&mut self, id: WindowId, key: &Key, mods: ModifiersState) -> bool {
+        let Some(win) = self.windows.get_mut(&id) else { return false };
+        let Some(session) = win.select.as_ref().map(|select| select.session) else { return false };
+        if win.pane().is_none_or(|pane| pane.session.id != session) {
+            win.select = None;
+            return false;
+        }
+        if win.search.is_some() || mods.alt_key() && !mods.control_key() || mods.super_key() {
+            return false;
+        }
+        let page = win.pane().map_or(1, |pane| pane.rows.len().max(2) as i32);
+        let Some(step) = select::step(key, mods, page) else {
+            // Shortcuts go on working.
+            return !mods.control_key();
+        };
+        match step {
+            Step::Leave => self.leave_select(id),
+            Step::Back => match win.select.as_mut().filter(|select| select.from.is_some()) {
+                Some(select) => {
+                    select.from = None;
+                    self.show_select(id);
+                }
+                None => self.leave_select(id),
+            },
+            Step::Copy => {
+                let (Some(select), Some(pane)) = (&win.select, win.pane()) else { return true };
+                let text = select.text(&pane.session.term.lock());
+                self.leave_select(id);
+                if !text.is_empty() {
+                    self.copy(text);
+                    self.say("Copied.");
+                }
+            }
+            Step::Find => {
+                win.search = Some(Search::new(String::new()));
+                win.window.request_redraw();
+            }
+            Step::Hit(newer) => {
+                let Some(select) = &mut win.select else { return true };
+                if let Some(search) = select.search.as_mut().filter(|search| !search.hits.is_empty()) {
+                    search.step(newer);
+                    let hit = &search.hits[search.current][0];
+                    select.at = (hit.0, hit.1.start);
+                    self.show_select(id);
+                }
+            }
+            Step::Start(kind) => {
+                if let Some(select) = &mut win.select {
+                    select.start(kind);
+                }
+                self.show_select(id);
+            }
+            step => {
+                // A line that is not shown, like a prompt above an input box, is stepped over.
+                for _ in 0..20 {
+                    let Some(win) = self.windows.get_mut(&id) else { return true };
+                    let Some(mut select) = win.select.take() else { return true };
+                    let before = select.at;
+                    if let Some(pane) = win.pane() {
+                        select.go(&mut pane.session.term.lock(), &step);
+                    }
+                    let at = select.at;
+                    win.select = Some(select);
+                    let moves = matches!(step, Step::Move(ViMotion::Up | ViMotion::Down));
+                    if at == before || win.reveal(at.0, &self.config).is_some() || !moves {
+                        break;
+                    }
+                }
+                self.show_select(id);
             }
         }
         true
@@ -3860,6 +4101,33 @@ impl App {
             let _ = proxy.send_event(UserEvent::Recorded(done));
         }));
         self.say("Saving the recording...");
+    }
+
+    /// Saves a command, types a saved one, or asks for one. None of them runs by itself.
+    fn use_saved(&mut self, id: WindowId, command: Command) {
+        let Some(win) = self.windows.get_mut(&id) else { return };
+        let Some(session) = win.pane().map(|p| &p.session) else { return };
+        let form = if let Command::Save = command {
+            let blocks = session.blocks();
+            let last = blocks.target().and_then(|id| blocks.get(id)).map(|block| block.command.clone());
+            Form::save(&last.unwrap_or_default())
+        } else {
+            if session.marked && !session.blocks().at_prompt() {
+                return self.say("Wait until the command that runs now has ended.");
+            }
+            match command {
+                Command::Saved(i) => {
+                    let Some(saved) = self.config.commands.get(i).cloned() else { return };
+                    if form::blanks(&saved.command).is_empty() {
+                        return self.paste(id, &saved.command);
+                    }
+                    Form::fill(&saved.name, saved.command)
+                }
+                _ => Form::ask(&self.config.local_model_address),
+            }
+        };
+        win.form = Some(form);
+        win.window.request_redraw();
     }
 
     fn use_block(&mut self, id: WindowId, command: Command) {
@@ -4355,6 +4623,12 @@ impl App {
                     self.open_agent(id, &place, past.agent, past.id.as_deref());
                 }
             }
+            Some(&(.., Command::Local(n))) => {
+                let Some((place, all)) = palette.local else { return };
+                let Some((agent, model)) = all.get(n) else { return };
+                let line = local::line(agent.program, model);
+                self.open_tab_with(id, &place.folder, platform::current_env(), place.shell, Some(line), None);
+            }
             Some(&(.., Command::Session(n))) => {
                 // Another one may have ended while the list was open.
                 let session = palette.sessions.and_then(|all| all.get(n).map(|s| s.0));
@@ -4459,6 +4733,9 @@ impl App {
             return self.panel_key(id, &event);
         }
         let at_prompt = win.pane().is_some_and(|p| p.session.blocks().at_prompt());
+        if self.select_key(id, &event.logical_key, mods) {
+            return;
+        }
         if let Some(command) = shortcut.filter(|c| at_prompt || !matches!(c, Command::Suggest)) {
             return self.run(event_loop, id, command);
         }
@@ -4557,6 +4834,7 @@ impl App {
         }
         let mut clicks = 1;
         if pressed && button == MouseButton::Left {
+            win.select = None;
             if let Some(edge) = win.edge() {
                 return drop(win.window.drag_resize_window(edge));
             }
@@ -5161,6 +5439,10 @@ impl Pane {
     }
 }
 
+fn own_links(config: &Config) -> Rc<links::Own> {
+    Rc::new(links::Own::new(&config.links).unwrap_or_default())
+}
+
 /// Where the shell of a pane is. The folders of another computer are not here.
 fn own_folder(pane: &Pane) -> Option<PathBuf> {
     pane.session.folder.clone().filter(|_| !pane.session.elsewhere())
@@ -5443,6 +5725,20 @@ impl ApplicationHandler<UserEvent> for App {
                     win.window.request_redraw();
                 }
             }
+            UserEvent::Answer(id, answer) => {
+                // Without the question on the screen the user does not want it any more.
+                let form = self.windows.get_mut(&id).map(|win| &mut win.form);
+                let Some(slot) = form.filter(|form| form.as_ref().is_some_and(Form::is_ask)) else { return };
+                match (answer, slot.as_mut()) {
+                    (Ok(line), _) => {
+                        *slot = None;
+                        self.paste(id, &line);
+                    }
+                    (Err(e), Some(form)) => form.fail(e),
+                    _ => {}
+                }
+                self.redraw_all();
+            }
             UserEvent::Prompt(id, done) => {
                 let win = self.windows.get_mut(&id);
                 let form = win.map(|win| &mut win.form).filter(|form| form.as_ref().is_some_and(Form::is_prompt));
@@ -5643,7 +5939,7 @@ impl ApplicationHandler<UserEvent> for App {
                 } else if let Some(search) = &mut win.search {
                     search.query.push_str(&text);
                     return self.search_again(id);
-                } else {
+                } else if win.select.is_none() {
                     self.type_in(id, |_| Some(text.clone().into_bytes()));
                     return self.redraw_all();
                 }

@@ -27,6 +27,7 @@ mod handoff;
 mod history;
 mod keys;
 mod links;
+mod local;
 mod marks;
 mod menu;
 mod motion;
@@ -42,6 +43,7 @@ mod record;
 mod remote;
 mod resident;
 mod search;
+mod select;
 mod session;
 mod settings;
 mod shell;
@@ -110,6 +112,8 @@ pub enum UserEvent {
     Sessions(String, std::sync::mpsc::SyncSender<Result<String, String>>),
     /// What a script or an agent wants, and where the answer goes.
     Control(Box<serde_json::Value>, app::Reply),
+    /// The command that a local model made, or why there is none.
+    Answer(WindowId, Result<String, String>),
     /// What to type in these sessions, so that their agents go on.
     Resume(Vec<(u64, String)>),
     /// A slow folder was read, so there may be more to suggest.
@@ -225,6 +229,7 @@ fn main() -> ExitCode {
             };
         }
         ["ssh", ref rest @ ..] => return ssh::run(rest),
+        ["local", ref rest @ ..] => return local::run(rest),
         ["drop-down"] => return open(None, Some(resident::Request::DropDown)),
         ["mcp"] => {
             agents::serve();

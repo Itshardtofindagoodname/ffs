@@ -9,6 +9,8 @@ use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::Flags;
 use regex::Regex;
 
+use crate::config::Pattern;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
     Web(String),
@@ -44,6 +46,78 @@ pub struct Link {
     pub target: Target,
     /// The cells it covers, line by line.
     pub cells: Vec<(i32, Range<usize>)>,
+}
+
+/// What the user wants to click besides addresses and files, like the number of a ticket.
+#[derive(Default)]
+pub struct Own(Vec<(Regex, String)>);
+
+impl Own {
+    pub fn new(patterns: &[Pattern]) -> Result<Self, String> {
+        let one = |Pattern { pattern, address }: &Pattern| {
+            let wrong = |e: String| format!("the pattern \"{pattern}\" {e}");
+            let regex = regex::RegexBuilder::new(pattern).size_limit(1 << 20).build();
+            let regex = regex.map_err(|_| wrong("is not a regular expression".into()))?;
+            if regex.is_match("") {
+                return Err(wrong("also finds nothing, so it would be everywhere".into()));
+            }
+            // What is on the screen must not choose the site.
+            let site =
+                host(address).filter(|host| !host.contains('$') && !address.split("://").next().unwrap().contains('$'));
+            if site.is_none() || !matches!(resolve(address, None), Some(Target::Web(_))) {
+                return Err(wrong("needs an address like https://example.com/$0".into()));
+            }
+            Ok((regex, address.clone()))
+        };
+        patterns.iter().map(one).collect::<Result<_, _>>().map(Self)
+    }
+
+    /// The address for what is at this place, and which part of the text it is.
+    fn at(&self, chars: &[char], at: usize) -> Option<(String, Range<usize>)> {
+        if self.0.is_empty() {
+            return None;
+        }
+        // The second half of a wide letter has no letter of its own.
+        let (mut text, mut places) = (String::new(), Vec::new());
+        for (i, &c) in chars.iter().enumerate().filter(|(_, c)| **c != '\0') {
+            places.push((text.len(), i));
+            text.push(c);
+        }
+        let cell = |byte: usize| places.partition_point(|place| place.0 < byte);
+        self.0.iter().find_map(|(regex, address)| {
+            regex.captures_iter(&text).find_map(|found| {
+                let whole = found.get(0)?;
+                let start = places.get(cell(whole.start()))?.1;
+                let end = places.get(cell(whole.end())).map_or(chars.len(), |place| place.1);
+                let end = if cell(whole.end()) == places.len() { places.last()?.1 + 1 } else { end };
+                (start..end).contains(&at).then(|| (fill(address, &found), start..end))
+            })
+        })
+    }
+}
+
+/// Puts what was found into the address. Nothing in it can become another part of the address.
+fn fill(address: &str, found: &regex::Captures) -> String {
+    let (mut out, mut rest) = (String::new(), address);
+    while let Some((before, after)) = rest.split_once('$') {
+        out += before;
+        rest = match after.chars().next().and_then(|c| c.to_digit(10)) {
+            Some(n) => {
+                for byte in found.get(n as usize).map_or("", |m| m.as_str()).bytes() {
+                    match byte {
+                        b if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) => out.push(b as char),
+                        b => out += &format!("%{b:02X}"),
+                    }
+                }
+                &after[1..]
+            }
+            None => {
+                out.push('$');
+                after
+            }
+        };
+    }
+    out + rest
 }
 
 /// A line of text, which may go over several lines of the grid. One char per cell.
@@ -185,7 +259,7 @@ pub fn resolve(word: &str, folder: Option<&Path>) -> Option<Target> {
     Some(Target::File(file(&place[1])?, Some(line)))
 }
 
-pub fn at<T: EventListener>(term: &Term<T>, point: Point, folder: Option<&Path>) -> Option<Link> {
+pub fn at<T: EventListener>(term: &Term<T>, point: Point, folder: Option<&Path>, own: &Own) -> Option<Link> {
     let text = Text::around(term, point.line.0);
     let i = (point.line.0 - text.start) as usize * text.columns + point.column.0;
     let named = |i: usize| {
@@ -198,24 +272,29 @@ pub fn at<T: EventListener>(term: &Term<T>, point: Point, folder: Option<&Path>)
         let end = (i..text.chars.len()).take_while(same).last().unwrap_or(i) + 1;
         return Some(Link { target: resolve(link.uri(), None)?, cells: text.cells(start..end) });
     }
-    let range = candidate(&text.chars, i)?;
-    Some(Link { target: resolve(&text.word(&range), folder)?, cells: text.cells(range) })
+    // An address that is there stays what it is.
+    let usual = candidate(&text.chars, i).and_then(|range| Some((resolve(&text.word(&range), folder)?, range)));
+    let own = || own.at(&text.chars, i).map(|(address, range)| (Target::Web(address), range));
+    let (target, range) = usual.or_else(own)?;
+    Some(Link { target, cells: text.cells(range) })
 }
 
 /// Every link in these lines, the last one first.
-pub fn all<T: EventListener>(term: &Term<T>, lines: &[i32], folder: Option<&Path>) -> Vec<Target> {
+pub fn all<T: EventListener>(term: &Term<T>, lines: &[i32], folder: Option<&Path>, own: &Own) -> Vec<Target> {
     let mut found: Vec<Target> = Vec::new();
     for &line in lines {
         let text = Text::around(term, line);
         let first = (line - text.start) as usize * text.columns;
         let mut column = 0;
         while column < text.columns {
-            let Some(range) = candidate(&text.chars, first + column) else {
-                column += 1;
-                continue;
+            let link = at(term, Point::new(Line(line), Column(column)), folder, own);
+            let range = candidate(&text.chars, first + column);
+            // One of the user can be a part of a word.
+            column = match (&link, range) {
+                (None, Some(range)) if own.0.is_empty() => range.end - first,
+                (Some(link), _) => link.cells.iter().rfind(|cell| cell.0 == line).map_or(column + 1, |cell| cell.1.end),
+                _ => column + 1,
             };
-            let link = at(term, Point::new(Line(line), Column(column)), folder);
-            column = range.end - first;
             if let Some(link) = link.filter(|link| !found.contains(&link.target)) {
                 found.push(link.target);
             }
@@ -250,6 +329,26 @@ mod tests {
             assert!(!is_here(url), "{url}");
         }
         assert_eq!(host("https://me@A.b:80/c?d").as_deref(), Some("a.b:80"));
+    }
+
+    #[test]
+    fn own_patterns_lead_to_their_address_and_nowhere_else() {
+        let own =
+            |pattern: &str, address: &str| Own::new(&[Pattern { pattern: pattern.into(), address: address.into() }]);
+        let tickets = own(r"\b([A-Z]+)-(\d+)\b", "https://x.y/$1/browse?q=$0").unwrap();
+        let chars: Vec<char> = "ü see ABC-12, and".chars().collect();
+        assert_eq!(tickets.at(&chars, 8), Some(("https://x.y/ABC/browse?q=ABC-12".into(), 6..12)));
+        assert_eq!(tickets.at(&chars, 3), None);
+        let end: Vec<char> = "ABC-1".chars().collect();
+        assert_eq!(tickets.at(&end, 4).unwrap().1, 0..5);
+        let quoted = own("'(.+)'", "https://x.y/$1").unwrap();
+        let chars: Vec<char> = "'../a?b#c@d'".chars().collect();
+        assert_eq!(quoted.at(&chars, 2).unwrap().0, "https://x.y/..%2Fa%3Fb%23c%40d");
+        for (pattern, address) in
+            [("(", "https://x.y"), ("a*", "https://x.y"), ("a", "https://$0/"), ("a", "$0://x.y"), ("a", "file:///$0")]
+        {
+            assert!(own(pattern, address).is_err(), "{pattern} {address}");
+        }
     }
 
     #[test]
@@ -295,13 +394,13 @@ mod tests {
         let mut term = Term::new(Config::default(), &size, VoidListener);
         let text = "go https://example.com/long/way ok\r\n\x1b]8;;https://b.c/\x1b\\here\x1b]8;;\x1b\\ there";
         Processor::<StdSyncHandler>::new().advance(&mut term, text.as_bytes());
-        let link = at(&term, Point::new(Line(1), Column(3)), None).unwrap();
+        let link = at(&term, Point::new(Line(1), Column(3)), None, &Own::default()).unwrap();
         assert_eq!(link.target, Target::Web("https://example.com/long/way".into()));
         assert_eq!(link.cells, [(0, 3..20), (1, 0..11)]);
-        let named = at(&term, Point::new(Line(2), Column(2)), None).unwrap();
+        let named = at(&term, Point::new(Line(2), Column(2)), None, &Own::default()).unwrap();
         assert_eq!((named.target, named.cells), (Target::Web("https://b.c/".into()), vec![(2, 0..4)]));
-        assert_eq!(at(&term, Point::new(Line(2), Column(6)), None), None);
-        let all = all(&term, &[0, 1, 2, 3, 4], None);
+        assert_eq!(at(&term, Point::new(Line(2), Column(6)), None, &Own::default()), None);
+        let all = all(&term, &[0, 1, 2, 3, 4], None, &Own::default());
         assert_eq!(all, [Target::Web("https://b.c/".into()), Target::Web("https://example.com/long/way".into())]);
     }
 }

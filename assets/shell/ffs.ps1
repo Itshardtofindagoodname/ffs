@@ -69,9 +69,9 @@ if (-not (Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Ctrl+v')) { Se
 # PowerShell does not wait for GUI programs unless their output is piped.
 if ($env:FFS_EXE) {
     function global:ffs {
-        # ssh has to see that this is a terminal. PowerShell waits for ffs.com by itself.
+        # These have to see that this is a terminal. PowerShell waits for ffs.com by itself.
         $cli = [IO.Path]::ChangeExtension($env:FFS_EXE, 'com')
-        if ($args[0] -eq 'ssh') { & $(if (Test-Path -LiteralPath $cli) { $cli } else { $env:FFS_EXE }) @args }
+        if ($args[0] -in 'ssh', 'local') { & $(if (Test-Path -LiteralPath $cli) { $cli } else { $env:FFS_EXE }) @args }
         else { & $env:FFS_EXE @args 2>&1 | Out-Host }
     }
 }

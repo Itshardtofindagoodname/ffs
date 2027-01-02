@@ -247,10 +247,20 @@ impl Agent {
         words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
     }
 
+    /// Whether it starts one with a local model. ffs must not go on with such a session at the usual one.
+    pub fn is_local(command: &str) -> bool {
+        let mut words = command.split_whitespace().map(|word| word.trim_matches('\''));
+        let ours = words.next().and_then(|word| word.rsplit(['/', '\\']).next());
+        matches!(ours, Some("ffs" | "ffs.exe" | "ffs.com")) && words.next() == Some("local")
+    }
+
     /// Which agent a command starts, and the session if it says so.
     pub fn of_command(command: &str) -> Option<(&'static Agent, Option<String>)> {
         let mut words = command.split_whitespace();
-        let program = words.next()?.rsplit(['/', '\\']).next()?;
+        let mut program = words.next()?.trim_matches('\'').rsplit(['/', '\\']).next()?;
+        if Self::is_local(command) {
+            program = words.nth(1)?;
+        }
         let agent = by_program(program.trim_end_matches(".exe").trim_end_matches(".cmd"))?;
         let mut rest = words.skip_while(|word| *word != agent.resume);
         let session = rest.nth(1).filter(|id| is_session(id));
@@ -299,11 +309,27 @@ pub enum News {
     Pin(u64, Pin),
     /// The agents that can be started in a new worktree.
     Worktree(Place, Vec<&'static Agent>),
+    /// Those that work with local models, and the models.
+    Local(Place, Result<Vec<(&'static Agent, String)>, String>),
 }
 
 pub fn installed() -> Vec<&'static Agent> {
     let path = path();
     ALL.iter().filter(|a| find(a.program, &path).is_some()).filter_map(|a| by_program(a.program)).collect()
+}
+
+/// Every agent here that can work with a local model, with every model.
+pub fn with_local(config: &crate::config::Config) -> Result<Vec<(&'static Agent, String)>, String> {
+    let models = crate::local::models(config)?;
+    let mut agents = installed();
+    agents.retain(|agent| crate::local::AGENTS.contains(&agent.program));
+    if agents.is_empty() {
+        return Err(format!(
+            "Install an agent first that works with local models: {}",
+            crate::local::AGENTS.join(", ")
+        ));
+    }
+    Ok(models.iter().flat_map(|model| agents.iter().map(move |agent| (*agent, model.clone()))).collect())
 }
 
 /// The agents on this computer, and whether they know about ffs.
@@ -664,6 +690,20 @@ fn ago(at: SystemTime) -> String {
 fn path() -> OsString {
     let now = crate::platform::current_env().into_iter().find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
     now.map(|(_, path)| path.into()).or_else(|| std::env::var_os("PATH")).unwrap_or_default()
+}
+
+/// Where the program of an agent is, for a shell that may have folders of its own on the PATH.
+pub fn program(name: &str) -> Option<PathBuf> {
+    find(name, &std::env::var_os("PATH").unwrap_or_default()).or_else(|| find(name, &path()))
+}
+
+/// What to type to start ffs itself.
+pub fn our_name() -> String {
+    // PowerShell has a function for it, and an installed one is on the PATH.
+    if cfg!(windows) || find("ffs", &path()).is_some() {
+        return "ffs".into();
+    }
+    us().map_or("ffs".into(), |exe| format!("'{}'", exe.display()))
 }
 
 /// An app that was not started from a shell does not have the folders that the shell adds.

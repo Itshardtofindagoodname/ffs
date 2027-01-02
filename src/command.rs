@@ -36,6 +36,7 @@ pub enum Command {
     /// One of them.
     Session(usize),
     Find,
+    Select,
     Links,
     /// One of the links that the palette lists.
     Link(usize),
@@ -49,6 +50,12 @@ pub enum Command {
     /// Shows what the agent in this pane has changed.
     Changes,
     Palette,
+    Save,
+    /// One of the commands that the user has saved.
+    Saved(usize),
+    Ask,
+    /// An agent with a local model, from the list.
+    Local(usize),
     Settings,
     Sidebar,
     /// Only the terminal, without anything around it.
@@ -88,7 +95,7 @@ const fn listed(icon: char, name: &'static str, id: &'static str, key: &'static 
     Listed { icon, name, id, key, command }
 }
 
-const LISTED: [Listed; 34] = [
+const LISTED: [Listed; 37] = [
     listed(icon::ADD, "New tab", "new-default-tab", "T", Command::NewTab),
     listed(icon::ADD, "New tab in this folder", "new-tab", "T", Command::CopyTab),
     listed(icon::ADD, "New tab with another shell", "other-shell", "Y", Command::OtherShell),
@@ -101,6 +108,7 @@ const LISTED: [Listed; 34] = [
     listed(icon::MINIMIZE, "Detach this tab, it goes on in the background", "detach", "H", Command::Detach),
     listed(icon::TAB, "Attach a detached session", "sessions", "U", Command::Sessions),
     listed(icon::SEARCH, "Search in the output", "find", "F", Command::Find),
+    listed(icon::COPY, "Select with the keys, as in vi", "select", "F10", Command::Select),
     listed(icon::WINDOW, "Look at a link or file on the screen", "links", "L", Command::Links),
     listed(icon::TAB, "Move the preview to a tab, or back", "move-preview", "P", Command::MovePreview),
     listed(icon::FILE, "See what the agent changed", "changes", "A", Command::Changes),
@@ -122,6 +130,8 @@ const LISTED: [Listed; 34] = [
     listed(icon::ZOOM_IN, "Larger text", "larger", "+", Command::Zoom(1.0)),
     listed(icon::ZOOM_OUT, "Smaller text", "smaller", "-", Command::Zoom(-1.0)),
     listed(icon::SEARCH, "Normal text size", "normal-size", "0", Command::Zoom(0.0)),
+    listed(icon::ADD, "Save a command, with blanks to fill in", "save-command", "F9", Command::Save),
+    listed(icon::ROBOT, "Ask a local model for a command", "ask-model", "F8", Command::Ask),
     listed(icon::SEARCH, "Command palette", "palette", "K", Command::Palette),
 ];
 
@@ -258,7 +268,7 @@ pub fn of_tmux(key: &Key) -> Option<Command> {
             "p" => Command::PreviousTab,
             "d" => Command::Detach,
             "s" => Command::Sessions,
-            "[" => Command::Find,
+            "[" => Command::Select,
             "]" => Command::Paste,
             digit => Command::Tab(digit.parse::<usize>().ok()?.checked_sub(1)?),
         },
