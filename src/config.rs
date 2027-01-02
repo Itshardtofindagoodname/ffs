@@ -43,6 +43,16 @@ pub enum Control {
     Off,
 }
 
+/// What is opened again after ffs or the computer was started again.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Restore {
+    /// Tabs and splits, and the agents in them go on with their sessions.
+    All,
+    Tabs,
+    Off,
+}
+
 /// What the input box looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -283,6 +293,7 @@ pub struct Config {
     pub start_folder: String,
     pub padding: f32,
     pub background: bool,
+    pub restore: Restore,
     pub prewarm: bool,
     pub notifications: bool,
     pub updates: bool,
@@ -371,6 +382,7 @@ impl Default for Config {
             start_folder: String::new(),
             padding: 16.0,
             background: true,
+            restore: Restore::All,
             prewarm: true,
             notifications: true,
             updates: true,

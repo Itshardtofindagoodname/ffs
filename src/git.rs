@@ -76,6 +76,8 @@ pub enum Do {
         name: String,
         remote: bool,
     },
+    /// The folder of a worktree. Not if something in it was not committed.
+    RemoveWorktree(PathBuf),
     /// Without a name to start from it is where the user is.
     Create {
         name: String,
@@ -126,6 +128,10 @@ pub enum Ask {
     Draft,
     Changes,
     History,
+    /// A worktree with this branch, for what is started in it.
+    Worktree(String, String),
+    /// Whether the worktree that the folder is in can go.
+    Leave,
     Do(Do),
 }
 
@@ -140,6 +146,10 @@ pub enum News {
     Show(Result<PathBuf, String>),
     /// This branch has commits that would be lost.
     Unmerged(String),
+    /// Where it is, and what to start there.
+    Worktree(Result<PathBuf, String>, String),
+    /// The folder of the repository, and that of the worktree which can go.
+    Leave(Result<(PathBuf, PathBuf), String>),
     Done(Result<String, String>),
 }
 
@@ -171,6 +181,8 @@ pub fn ask(folder: &Path, ask: Ask) -> News {
         Ask::Draft => News::Draft(git.draft()),
         Ask::Changes => News::Show(git.changes().and_then(|text| page("changes.diff", &text))),
         Ask::History => News::Show(git.history().and_then(|text| page("history.txt", &text))),
+        Ask::Worktree(branch, what) => News::Worktree(add_worktree(folder, &branch), what),
+        Ask::Leave => News::Leave(git.leave()),
         Ask::Do(what) => match git.run(&what) {
             Err(e) if matches!(&what, Do::Delete(_, false)) && e.contains("not fully merged") => {
                 let Do::Delete(name, _) = what else { unreachable!("it was just matched") };
@@ -205,6 +217,14 @@ pub fn add_worktree(folder: &Path, branch: &str) -> Result<PathBuf, String> {
         git.git(&["worktree", "add", "-b", &branch, &text])?;
     }
     Ok(place)
+}
+
+/// Whether the folder is in a worktree that was added to a repository. Modules look almost the same.
+pub fn in_worktree(folder: &Path) -> bool {
+    let git = folder.ancestors().map(|dir| dir.join(".git")).find(|git| git.exists());
+    git.filter(|git| git.is_file())
+        .and_then(|git| std::fs::read_to_string(git).ok())
+        .is_some_and(|text| text.replace('\\', "/").contains("/worktrees/"))
 }
 
 /// The folders of `git worktree list --porcelain`, with their branches. The first one is the repository itself.
@@ -472,8 +492,47 @@ impl Git<'_> {
                 self.top(&["restore", "--worktree", "."], None)?;
                 Ok("Your changes are gone. New files are still here.".into())
             }
+            Do::RemoveWorktree(root) => self.remove_worktree(root),
             Do::Init => self.git(&["init"]).map(done("This folder is a repository now.".into())),
             Do::Request { title, about, base } => self.request(title, about, base),
+        }
+    }
+
+    /// The repository, and the worktree here if nothing in it would be lost.
+    fn leave(&self) -> Result<(PathBuf, PathBuf), String> {
+        let all = worktrees(&self.git(&["worktree", "list", "--porcelain"])?);
+        let main = all.first().map(|tree| tree.0.clone()).ok_or("This is not a repository.")?;
+        let root = self.root()?;
+        let root = if cfg!(windows) { PathBuf::from(root.to_string_lossy().replace('/', "\\")) } else { root };
+        if root == main {
+            return Err("This is the repository itself, not a worktree of it.".into());
+        }
+        if !self.status()?.files.is_empty() {
+            return Err("It has changes that are not committed. Commit or discard them first.".into());
+        }
+        Ok((main, root))
+    }
+
+    fn remove_worktree(&self, root: &Path) -> Result<String, String> {
+        // The shells that were in it may still be ending, and Windows keeps their folder until then.
+        let (text, mut done) = (root.to_string_lossy(), Err(String::new()));
+        for _ in 0..6 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            done = self.git(&["worktree", "remove", &text]);
+            if !done.as_ref().is_err_and(|e| e.contains("ermission denied") || e.contains("failed to delete")) {
+                break;
+            }
+        }
+        match done {
+            Ok(_) => Ok("The worktree is gone. Its branch is still there.".into()),
+            // git has let go of it, and only the folder is left.
+            Err(_) if !root.join(".git").exists() => {
+                let _ = self.git(&["worktree", "prune"]);
+                let left = root.exists() && std::fs::remove_dir(root).is_err();
+                let more = if left { format!(" Something still uses {text}.") } else { String::new() };
+                Ok(format!("The worktree is gone. Its branch is still there.{more}"))
+            }
+            Err(e) => Err(e),
         }
     }
 
@@ -771,6 +830,30 @@ mod tests {
         assert_eq!(repo.signs(), [".M a"]);
         repo.git().run(&Do::Undo).unwrap();
         assert_eq!((repo.sh(&["log", "--format=%s"]).as_str(), repo.signs()), ("first\n", vec!["MM a".to_owned()]));
+    }
+
+    #[test]
+    fn worktrees_come_and_go_without_losing_anything() {
+        let repo = Repo::new("trees");
+        repo.write("a", "1\n");
+        repo.commit("first", &["a"]).unwrap();
+        assert!(add_worktree(&repo.0, "--force").is_err() && add_worktree(&repo.0, "a..b").is_err());
+        let tree = add_worktree(&repo.0, "fix/one thing").unwrap();
+        assert!(tree.ends_with("fix-one-thing") && tree.join("a").exists());
+        assert!(in_worktree(&tree) && !in_worktree(&repo.0));
+        assert_eq!(add_worktree(&tree, "fix/one-thing").unwrap(), tree, "the one that is there");
+        let there = Git { folder: &tree };
+        assert!(repo.git().leave().is_err(), "not the repository itself");
+        std::fs::write(tree.join("new"), "mine").unwrap();
+        assert!(there.leave().unwrap_err().contains("not committed"));
+        // Also if it was written after that question.
+        assert!(repo.git().run(&Do::RemoveWorktree(tree.clone())).is_err() && tree.join("new").exists());
+        std::fs::remove_file(tree.join("new")).unwrap();
+        let (main, root) = there.leave().unwrap();
+        assert_eq!((main.file_name(), &root), (repo.0.file_name(), &tree));
+        repo.git().run(&Do::RemoveWorktree(root)).unwrap();
+        assert!(!tree.exists() && repo.git().branches().unwrap().iter().any(|b| b.name == "fix/one-thing"));
+        let _ = std::fs::remove_dir(tree.parent().unwrap());
     }
 
     #[test]

@@ -90,6 +90,8 @@ pub struct Session {
     pub took: Option<Duration>,
     /// It runs on another computer, which has the size and answers what programs ask.
     pub peer: bool,
+    /// Windows started the program and put it here.
+    pub adopted: bool,
 }
 
 impl Session {
@@ -160,7 +162,8 @@ impl Session {
         let term = Arc::new(FairMutex::new(Term::new(term_config(config), &size, listener)));
         let name = std::path::Path::new(&guest.title).file_stem().map(|n| n.to_string_lossy().into_owned());
         let name = name.filter(|n| !n.is_empty()).unwrap_or("program".into());
-        let session = Self::attach(id, name, false, term, proxy, pty::Source::Guest(guest.pipes))?;
+        let mut session = Self::attach(id, name, false, term, proxy, pty::Source::Guest(guest.pipes))?;
+        session.adopted = true;
         session.pty.send(Msg::Resize(size.window_size(cell)));
         Ok(session)
     }
@@ -264,6 +267,7 @@ impl Session {
             branch: None,
             took: None,
             peer: false,
+            adopted: false,
         })
     }
 

@@ -297,6 +297,8 @@ pub enum News {
     Sessions(Place, bool, Vec<Past>),
     /// For the tab with this shell.
     Pin(u64, Pin),
+    /// The agents that can be started in a new worktree.
+    Worktree(Place, Vec<&'static Agent>),
 }
 
 pub fn installed() -> Vec<&'static Agent> {
@@ -441,6 +443,31 @@ pub fn pin_of_running(folder: &Path, agent: &'static Agent, session: Option<Stri
         Some(past) => past.pin(folder),
         None => Past { agent, id: session, title, at: since }.pin(folder),
     }
+}
+
+/// An agent that ran before ffs was started again.
+pub struct Resume {
+    pub pane: u64,
+    pub agent: &'static Agent,
+    pub session: Option<String>,
+    pub since: SystemTime,
+    pub folder: PathBuf,
+}
+
+/// What to type in each pane. Two agents in one folder do not get the same session.
+pub fn resume(all: Vec<Resume>) -> Vec<(u64, String)> {
+    let mut used: Vec<String> = all.iter().filter_map(|one| one.session.clone()).collect();
+    let mut lines = Vec::new();
+    for one in all {
+        let session = one.session.or_else(|| {
+            let newest = sessions_of(one.agent, &one.folder).into_iter().filter(|past| past.at >= one.since);
+            let found = newest.filter_map(|past| past.id).find(|id| !used.contains(id))?;
+            used.push(found.clone());
+            Some(found)
+        });
+        lines.push((one.pane, one.agent.line(session.as_deref())));
+    }
+    lines
 }
 
 /// How many sessions of one agent are listed.

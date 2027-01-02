@@ -109,6 +109,8 @@ pub enum UserEvent {
     Sessions(String, std::sync::mpsc::SyncSender<Result<String, String>>),
     /// What a script or an agent wants, and where the answer goes.
     Control(Box<serde_json::Value>, app::Reply),
+    /// What to type in these sessions, so that their agents go on.
+    Resume(Vec<(u64, String)>),
     /// A slow folder was read, so there may be more to suggest.
     FolderRead,
     /// From a screen reader.

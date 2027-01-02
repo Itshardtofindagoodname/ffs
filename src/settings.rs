@@ -59,7 +59,7 @@ const CURSOR_ANIMATIONS: [&str; 10] =
 const NOTCHES: [&str; 7] =
     ["top-left", "top-middle", "top-right", "bottom-left", "bottom-middle", "bottom-right", "off"];
 
-static SETTINGS: [Setting; 63] = [
+static SETTINGS: [Setting; 64] = [
     setting("theme", &["theme"], "Theme", Kind::Theme),
     setting("input", &["input"], "Type commands", Choice(&["bottom", "inline"])),
     setting("input-width", &["input_width"], "Width of the input box", Number(30.0, 100.0, 5.0, "%")),
@@ -110,6 +110,7 @@ static SETTINGS: [Setting; 63] = [
     setting("start-folder", &["start_folder"], "Default terminal location", Folder),
     setting("scrollback", &["scrollback"], "Lines to scroll back", Number(0.0, 100_000.0, 1000.0, "")),
     setting("background", &["background"], "Keep running for a fast next start", Switch),
+    setting("restore", &["restore"], "Open your tabs again after a restart", Choice(&["all", "tabs", "off"])),
     setting("keep-sessions", &["keep_sessions"], "Keep shells when a window closes", Switch),
     setting("tmux-keys", &["tmux_keys"], "Keys of tmux", Switch),
     setting("paste-warning", &["paste_warning"], "Ask before a paste that runs by itself", Switch),
@@ -1783,6 +1784,7 @@ fn hint(name: &str) -> &'static str {
         "sign-in" => "Without a window, so devices find it",
         "updates" => "Asks GitHub once a day",
         "background" => "Windows open at once, even after you closed the last one",
+        "restore" => "All also goes on with the sessions of your agents. What ran otherwise is not started again",
         "keep-sessions" => "They go on in the background, ffs attach brings them back",
         "tmux-keys" => "Ctrl+B, then d detaches, s lists sessions, % and \" split",
         "program-copy" => "Only the one you are in, and ffs tells you",

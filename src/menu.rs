@@ -28,6 +28,10 @@ pub enum Act {
     /// The menu of agents, to start one here.
     Agents(Place),
     Agent(&'static Agent, Place),
+    /// The dialog for a worktree, and something that starts in it.
+    Worktree(Place),
+    /// The question before the worktree goes.
+    AskLeave,
     /// The list of their sessions, to pin one or to go on with it.
     Sessions(Place, bool),
     Unpin(usize),
@@ -181,7 +185,9 @@ impl Menu {
         let mut entries: Vec<_> = agents.into_iter().map(start).collect();
         let old = Entry::new(icon::HISTORY, "Go on with an old session...", Act::Sessions(place.clone(), false));
         let pin = Entry::new(icon::PIN, "Pin an agent or a session...", Act::Sessions(place.clone(), true));
-        entries.extend([old.only_if(any).apart(), pin.only_if(any && pins < PINS)]);
+        let tree = Entry::new(icon::BRANCH, "In a worktree of its own...", Act::Worktree(place.clone()));
+        let in_git = crate::shell::branch(&place.folder).is_some();
+        entries.extend([tree.only_if(in_git).apart(), old.only_if(any), pin.only_if(any && pins < PINS)]);
         Self { title: "Open with agent".into(), about, ..Self::new(at, entries) }
     }
 
@@ -235,6 +241,12 @@ impl Menu {
             Entry::new(icon::BRANCH, "See active branches...", Act::Branches(Want::Look)),
             Entry::new(icon::ADD, "New branch...", Act::NewBranch),
             merge,
+            if crate::git::in_worktree(&repo) {
+                Entry::new(icon::DELETE, "Remove this worktree...", Act::AskLeave).danger()
+            } else {
+                let place = Place { folder: repo.clone(), shell: None };
+                Entry::new(icon::BRANCH, "New worktree...", Act::Worktree(place))
+            },
             Entry::new(icon::REQUEST, "Make a pull request...", Act::Draft),
             Entry::new(icon::FILE, "Show the changes", Act::Changes).apart(),
             Entry::new(icon::HISTORY, "Show the history", Act::History),

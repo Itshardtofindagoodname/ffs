@@ -1,4 +1,5 @@
 mod control;
+mod restore;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -93,6 +94,7 @@ pub struct App {
     denied: HashMap<String, Instant>,
     /// What waits for the user to allow it.
     asked: Option<control::Asked>,
+    keeper: restore::Keeper,
     history: Option<History>,
     recorder: Option<Recorder>,
     /// Behind the text.
@@ -1568,6 +1570,7 @@ impl App {
         let (fonts, font_error) = Fonts::new(&config.font.family);
         Self {
             _watcher: watch_config(proxy.clone()),
+            keeper: restore::Keeper::new(&config),
             proxy,
             config,
             config_broken: config_error.is_some(),
@@ -1631,6 +1634,13 @@ impl App {
     }
 
     fn open_window(&mut self, event_loop: &ActiveEventLoop, dir: &Path, env: HashMap<String, String>) {
+        // Another folder than the usual one was asked for, so it opens too.
+        if let Some(id) = self.restore(event_loop) {
+            if dir != self.config.start_folder() {
+                self.open_tab(id, dir, env, None);
+            }
+            return;
+        }
         if let Some(id) = self.new_window(event_loop, false) {
             self.open_tab(id, dir, env, None);
             trace("shell started");
@@ -2184,6 +2194,7 @@ impl App {
             Request::Update(version) => self.install_update(version),
             Request::DropDown => self.drop_down(event_loop),
             Request::Quit => {
+                self.keep_last();
                 (self.spare, self.tray) = (None, None);
                 self.detached.clear();
                 if let Some(remote) = remote::get() {
@@ -2364,6 +2375,7 @@ impl App {
                 self.mouse_button(event_loop, id, MouseButton::Left, false);
             }
             (Some((&"state", _)), _) => {}
+            (Some((&"leave", _)), Some(id)) => self.ask_git(id, self.folder(id), git::Ask::Leave),
             (Some((&"asks", _)), _) => return Ok(self.asks()),
             (Some((&"answer", [yes])), Some(id)) => {
                 let what = self.windows[&id].form.as_ref().and_then(Form::asks_for).ok_or("Nothing is asked.")?;
@@ -2834,6 +2846,7 @@ impl App {
                 win.palette = Some(Palette { agents: Some((place, pin, all)), ..Palette::default() });
                 self.news = None;
             }
+            agents::News::Worktree(place, all) => win.form = Some(Form::worktree(place.folder, place.shell, &all)),
             agents::News::Pin(..) => {}
         }
         self.redraw_all();
@@ -2948,6 +2961,8 @@ impl App {
                 self.ask_agents(id, move || agents::News::Installed(menu.at, place, agents::installed()));
             }
             Act::Agent(agent, place) => self.open_agent(id, &place, agent, None),
+            Act::Worktree(place) => self.ask_agents(id, move || agents::News::Worktree(place, agents::installed())),
+            Act::AskLeave => win.form = Some(Form::leave(repo)),
             Act::Sessions(place, pin) => {
                 self.say("Looking for sessions...");
                 self.ask_agents(id, move || {
@@ -3091,12 +3106,46 @@ impl App {
                     let _ = proxy.send_event(UserEvent::Prompt(id, done));
                 });
             }
-            Next::Go(what) => {
+            Next::Worktree(branch, what) => {
                 if let Some(repo) = win.form.as_ref().map(|form| form.repo.clone()) {
-                    self.ask_git(id, repo, git::Ask::Do(what));
+                    self.ask_git(id, repo, git::Ask::Worktree(branch, what));
+                }
+            }
+            Next::Go(what) => {
+                let what = if matches!(what, Do::RemoveWorktree(_)) { git::Ask::Leave } else { git::Ask::Do(what) };
+                if let Some(repo) = win.form.as_ref().map(|form| form.repo.clone()) {
+                    self.ask_git(id, repo, what);
                 }
             }
         }
+    }
+
+    /// The repository gets a terminal, those in the worktree are closed, and then it is removed.
+    fn leave_worktree(&mut self, event_loop: &ActiveEventLoop, id: WindowId, main: PathBuf, root: &Path) {
+        if let Some(win) = self.windows.get_mut(&id) {
+            win.form = None;
+        }
+        self.open_tab(id, &main, platform::current_env(), None);
+        let small = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let inside = |pane: &Pane| {
+            pane.place().is_some_and(|place| {
+                if cfg!(windows) {
+                    small(&place.folder).starts_with(small(root))
+                } else {
+                    place.folder.starts_with(root)
+                }
+            })
+        };
+        let all = self.windows.values().flat_map(|w| &w.tabs).flat_map(|t| &t.panes);
+        let gone: Vec<u64> = all.filter(|pane| inside(pane)).map(|pane| pane.session.id).collect();
+        for session in gone {
+            if let Some((id, i, j)) = self.find(session) {
+                self.close_pane(event_loop, id, i, j);
+            }
+        }
+        // A shell that is kept ready may have been there.
+        self.spare = None;
+        self.do_git(id, main, Do::RemoveWorktree(root.into()));
     }
 
     /// Asks the server for the branches that the palette lists.
@@ -3108,7 +3157,7 @@ impl App {
         self.ask_git(id, repo, git::Ask::Branches(want, true));
     }
 
-    fn git_news(&mut self, id: WindowId, repo: PathBuf, news: News) {
+    fn git_news(&mut self, event_loop: &ActiveEventLoop, id: WindowId, repo: PathBuf, news: News) {
         if matches!(news, News::Done(_)) {
             // Other terminals can be in the same repository.
             for pane in self.windows.values_mut().flat_map(|w| &mut w.tabs).flat_map(|t| &mut t.panes) {
@@ -3182,6 +3231,16 @@ impl App {
                 let i = win.active;
                 self.look_at(id, i, Target::File(path, None), false);
             }
+            News::Worktree(Ok(folder), what) => {
+                let shell = win.form.as_ref().and_then(Form::shell);
+                if waiting {
+                    win.form = None;
+                }
+                let line = agents::ALL.iter().find(|agent| agent.name == what).map(|agent| agent.line(None));
+                self.open_tab_with(id, &folder, platform::current_env(), shell, line, None);
+                self.say(&format!("It is in {}", folder.display()));
+            }
+            News::Leave(Ok((main, root))) => self.leave_worktree(event_loop, id, main, &root),
             News::Unmerged(name) => win.form = Some(Form::delete(repo, name, true)),
             News::Done(Ok(done)) => {
                 if waiting {
@@ -3189,7 +3248,7 @@ impl App {
                 }
                 self.say(&done);
             }
-            News::Done(Err(e)) if waiting => {
+            News::Done(Err(e)) | News::Worktree(Err(e), _) | News::Leave(Err(e)) if waiting => {
                 if let Some(form) = &mut win.form {
                     form.fail(e);
                 }
@@ -3200,6 +3259,8 @@ impl App {
             | News::NewBranch(Err(e))
             | News::Draft(Err(e))
             | News::Show(Err(e))
+            | News::Worktree(Err(e), _)
+            | News::Leave(Err(e))
             | News::Done(Err(e)) => self.complain(&e),
         }
     }
@@ -5283,16 +5344,21 @@ impl ApplicationHandler<UserEvent> for App {
             (self.notice, self.news, self.told) = (None, None, None);
             self.redraw_all();
         }
+        let keeps = self.keep_windows();
         let next = self.windows.values().filter(|w| w.blinking(&self.config)).map(|w| {
             let blinks = w.typed.elapsed().as_millis() / BLINK.as_millis();
             w.typed + BLINK * (blinks as u32 + 1)
         });
         let next = next.chain(self.windows.values().filter(|w| !w.hidden).filter_map(|w| w.next_frame));
         let next = next.chain(self.told.as_ref().map(|told| told.1));
+        let next = next.chain(keeps);
         event_loop.set_control_flow(next.min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        if !matches!(event, UserEvent::Term(_, TermEvent::Wakeup) | UserEvent::Frame) {
+            self.windows_changed();
+        }
         match event {
             UserEvent::Term(session, event) => self.term_event(event_loop, session, event),
             UserEvent::Shell(session, event) => self.shell_event(session, event),
@@ -5410,8 +5476,9 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Sessions(words, reply) => {
                 let _ = reply.try_send(self.sessions(event_loop, &words));
             }
+            UserEvent::Resume(lines) => self.resume_agents(lines),
             UserEvent::Control(step, reply) => self.control(event_loop, *step, reply),
-            UserEvent::Git(id, repo, news) => self.git_news(id, repo, *news),
+            UserEvent::Git(id, repo, news) => self.git_news(event_loop, id, repo, *news),
             UserEvent::Agents(id, news) => self.agent_news(id, news),
             UserEvent::StartFolder(folder) => self.set("start-folder", &folder.to_string_lossy(), true),
             UserEvent::Pinned(i, folder) => {
@@ -5473,6 +5540,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::KeyboardInput { .. }) {
+            self.windows_changed();
+        }
         let Some(win) = self.windows.get_mut(&id) else { return };
         if let Some(access) = &mut win.access {
             access.process_event(&win.window, &event);

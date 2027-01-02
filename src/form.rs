@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
+use crate::agents::Agent;
+use crate::config::Shell;
 use crate::font::UiFont::{self, Medium, Mono, SemiBold};
 use crate::fx::ease_out;
 use crate::git::{Change, Do, Draft, Status};
@@ -102,6 +104,8 @@ enum What {
     /// The branch in use, which it starts from unless another one is chosen.
     Branch(String),
     Rename(String),
+    /// A branch in a folder of its own, and the shell for it.
+    Worktree(Option<Shell>),
     Request,
     /// Only a question.
     Sure(Do),
@@ -151,6 +155,8 @@ pub enum Next {
     Type(String),
     Look(u64, String),
     Allow(String),
+    /// The branch, and the name of what to start.
+    Worktree(String, String),
     /// Choose the file of a theme for the prompt.
     PromptFile,
     /// Add it, under this name.
@@ -164,6 +170,8 @@ const FILE: f32 = 28.0;
 const CHOICE: f32 = 30.0;
 const CHOICES: usize = 7;
 const REFRESHING: &str = "Looking for new branches...";
+/// Without an agent.
+const TERMINAL: &str = "Only a terminal";
 /// For a commit without a branch.
 const HERE: &str = "this commit";
 
@@ -319,6 +327,27 @@ impl Form {
         true
     }
 
+    pub fn worktree(repo: PathBuf, shell: Option<Shell>, agents: &[&'static Agent]) -> Self {
+        let about = "A folder next to the repository, with a branch of its own. What works there is in nobody's way.";
+        let buttons = vec!["Make the worktree"];
+        let mut form = Self::new(repo, What::Worktree(shell), "New worktree".into(), about.into(), buttons);
+        let names: Vec<String> = agents.iter().map(|agent| agent.name.into()).chain([TERMINAL.into()]).collect();
+        form.fields = vec![Field::new("Branch, new or not", "fix/something", ""), Field::new("Start", "", &names[0])];
+        form.set_choices(names);
+        form
+    }
+
+    /// The shell for the worktree that is being made.
+    pub fn shell(&self) -> Option<Shell> {
+        if let What::Worktree(shell) = &self.what { shell.clone() } else { None }
+    }
+
+    pub fn leave(repo: PathBuf) -> Self {
+        let about = "Its folder is deleted and the terminals in it are closed. The branch stays, with its commits.";
+        let what = What::Sure(Do::RemoveWorktree(PathBuf::new()));
+        Self::new(repo, what, "Remove this worktree?".into(), about.into(), vec!["Remove it"])
+    }
+
     pub fn rename(repo: PathBuf, name: String) -> Self {
         let mut form =
             Self::new(repo, What::Rename(name.clone()), format!("Rename {name}"), String::new(), vec!["Rename"]);
@@ -441,7 +470,7 @@ impl Form {
             What::Prompt if text(0).is_empty() => "Choose a file, or paste an address.",
             What::Commit if text(0).is_empty() && !self.amend => "A commit needs a message.",
             What::Commit if files().is_empty() && !self.amend && !self.merging => "Choose at least one file.",
-            What::Branch(_) | What::Rename(_) if text(0).is_empty() => "A branch needs a name.",
+            What::Branch(_) | What::Rename(_) | What::Worktree(_) if text(0).is_empty() => "A branch needs a name.",
             What::Request if text(0).is_empty() => "A pull request needs a title.",
             _ => "",
         };
@@ -455,6 +484,9 @@ impl Form {
         }
         // Nobody types spaces into the name of a branch on purpose.
         let name = || text(0).split_whitespace().collect::<Vec<_>>().join("-");
+        if matches!(self.what, What::Worktree(_)) {
+            return Next::Worktree(name(), text(1));
+        }
         Next::Go(match &self.what {
             What::Commit => {
                 let push = self.buttons.get(button) == Some(&"Commit and push");
@@ -466,7 +498,7 @@ impl Form {
             What::Rename(old) => Do::Rename(old.clone(), name()),
             What::Request => Do::Request { title: text(0), about: text(1), base: text(2) },
             What::Sure(what) => what.clone(),
-            What::Paste(_) | What::Page(..) | What::Allow(_) | What::Prompt => return Next::Stay,
+            What::Paste(_) | What::Page(..) | What::Allow(_) | What::Worktree(_) | What::Prompt => return Next::Stay,
         })
     }
 
