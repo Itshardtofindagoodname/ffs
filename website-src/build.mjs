@@ -15,6 +15,7 @@ const slug = (s) => text(s).toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').repl
 const DOCS = [
   ['Get started', [
     ['index', 'What ffs is', 'What the terminal does differently, and when another one suits you better.', ['1. About']],
+    ['new', 'New in 7', 'What is faster than in 6, every new feature, and how to try it.', ['New in 7']],
     ['install', 'Install and update', 'One command for each system, the files of a release, and how updates work.', ['Install', 'Updates']],
     ['first-steps', 'First steps', 'The first ten minutes: the window, the input box, previews and a look of your own.', ['file:first-steps.md']],
   ]],

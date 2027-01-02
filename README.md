@@ -91,6 +91,41 @@ agents and want their documents and pages where the conversation is, or you reco
 It was developed on Windows; on macOS and Linux the automated tests pass and the window opens in CI, but it has seen
 less use there. [When another terminal suits you better](#when-another-terminal-suits-you-better) says what else to know.
 
+### New in 7
+
+ffs 7 lets agents and scripts use web pages and terminals in front of you, works with models on your own computer, and starts
+faster. It asks before anything of yours is used.
+
+#### Faster than 6
+
+| on the same laptop | 6.3.0 | 7.0.0 | |
+|---|---:|---:|---|
+| a cold start, until the window shows | 255 ms | **159 ms** | 38 % less |
+| 50 MB of output | 0.95 s | **0.60 s** | 37 % less |
+| work for the processor during that | 1.19 s | **0.70 s** | 41 % less |
+| the program | 41 MB | **32 MB** | 20 % less |
+| a new window from the background | 53 ms | 54 ms | the same |
+| memory with one shell | 183 MB | 181 MB | the same |
+
+Windows 11, Core i5-11400H, 2 January 2027. The cold starts are the median of 9 that took turns, the output of 3. The
+[comparison](#speed) has other terminals, and Alacritty still opens a little sooner.
+
+#### New features, and how to try them
+
+| what | try it |
+|---|---|
+| [A browser pane for agents](#a-browser-pane-for-agents): they read, click and type in a page next to you | run `ffs agents on`, start your agent again, and say "scan these docs: https://docs.python.org". Or without an agent: `ffs browser open docs.python.org` |
+| [Terminals for scripts and agents](#terminals-for-scripts-and-agents) | `ffs new right -- ping localhost`, then `ffs panes` |
+| [Local models](#local-models) from Ollama, LM Studio or llama.cpp | with Ollama running: `ffs local`, then `ffs local claude` |
+| [A worktree for each agent](#a-worktree-for-each-agent), so they do not write over each other | in a git folder, right-click a tab, "Open with agent", "In a worktree of its own..." |
+| [Your tabs after a restart](#your-tabs-after-a-restart), and the agents in them | open some tabs and splits, run `ffs quit`, start ffs |
+| [More in the sidebar](#panes-and-tabs): pull request, open ports, the last words of agents | start a server, for example `python -m http.server 8000`, and look below the tab |
+| [Command blocks on servers](#servers-with-ffs-ssh) | `ffs ssh` instead of `ssh` |
+| [Select with the keyboard](#select-with-the-keyboard) | Ctrl+F10, `V`, `k`, `y` copies two lines |
+| [Saved commands](#saved-commands) with blanks to fill in | Ctrl+F9, write `ping {{host}}`, then choose it in Ctrl+Shift+K |
+| [Your own words to click](#your-own-words-to-click), like ticket numbers | add `[[links]]` to `ffs.toml` |
+| [Pin to top](#pin-to-top) | Ctrl+F11, and again to take it back |
+
 ## 2. Installation and build
 
 ### Install
